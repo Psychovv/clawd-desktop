@@ -15,6 +15,8 @@ mod rng;
 mod setup;
 mod sim;
 mod sprite;
+#[cfg(windows)]
+mod win;
 
 use std::path::PathBuf;
 
