@@ -1,6 +1,7 @@
 //! Tudo que fala com o Windows.
 
 mod desktop;
+mod system;
 mod text;
 
 pub fn wide(s: &str) -> Vec<u16> {
