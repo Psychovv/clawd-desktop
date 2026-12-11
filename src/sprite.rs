@@ -677,3 +677,23 @@ fn preview() {
     std::fs::write(path, out).unwrap();
 }
 
+/// `CLAWD_ICON_DIR=pasta cargo test icon_rgba -- --ignored`: o rosto do Clawd em RGBA cru (16..256 px).
+#[cfg(test)]
+#[test]
+#[ignore]
+fn icon_rgba() {
+    let Ok(dir) = std::env::var("CLAWD_ICON_DIR") else { return };
+    for size in [16usize, 24, 32, 48, 64, 256] {
+        let mut c = Canvas::new(size, size);
+        let s = size as f32 / 16.0;
+        {
+            let mut p = Painter::new(&mut c, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - 6.0 * s, s, false);
+            draw(&mut p, Idle, 0, (0.0, 0.0));
+        }
+        let mut out = Vec::with_capacity(size * size * 4);
+        for px in &c.px {
+            out.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8, (px >> 24) as u8]);
+        }
+        std::fs::write(format!("{dir}/icon-{size}.rgba"), out).unwrap();
+    }
+}
