@@ -2,6 +2,7 @@
 
 mod agents;
 mod behavior;
+mod canvas;
 mod geom;
 mod inbox;
 mod rng;
