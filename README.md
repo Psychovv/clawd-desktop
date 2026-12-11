@@ -1,0 +1,93 @@
+# Clawd
+
+Um mascote em pixel art que passeia pelo desktop do Windows: anda em cima da barra de tarefas,
+pula para o topo das janelas, cai quando a janela mexe, fecha ou minimiza, e reage ao que os seus
+agentes de IA estão fazendo (Claude Code, Cursor e Codex), inclusive dentro do WSL.
+
+Feito para ser leve: um `.exe` de ~500 KB, em Rust, sem Electron e sem navegador embutido.
+Só redesenha quando o quadro muda e some sozinho quando um jogo ou vídeo está em tela cheia.
+
+## Como usar
+
+1. Baixe o `clawd.exe` (na aba **Actions** ou em **Releases**) e coloque numa pasta fixa,
+   por exemplo `C:\Users\<você>\Apps\Clawd\`.
+2. Abra o `clawd.exe`. O Clawd aparece em cima da barra de tarefas e ganha um ícone perto do relógio.
+3. No menu do ícone (ou com o botão direito no Clawd), clique em
+   **Conectar agentes (Claude Code, Cursor, Codex — Windows e WSL)**.
+4. Abra uma sessão nova do agente.
+
+Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo menu.
+
+### Mexendo com ele
+
+- **Clique** para fazer carinho.
+- **Arraste** para levar o Clawd para onde quiser. Solte em cima de uma janela e ele fica lá.
+- **Clique no balão** para fechar.
+- **Botão direito** abre o menu: pausar, tamanho, reagir aos agentes, conectar e desconectar, sair.
+
+Com "Mostrar animações no Windows" desligado (Acessibilidade › Efeitos visuais), ele não anda, não pula
+e não dança; só faz as animações paradas.
+
+## Agentes de IA
+
+| Agente | O que o Clawd mostra |
+| --- | --- |
+| Claude Code | Vai para cima do terminal (ou do app Claude) e trabalha junto: computador para comandos e edições, lupa para leitura, telescópio para pesquisa na web, malabares para subagentes, prancheta para a lista de tarefas. Acena e chama quando o Claude precisa da sua permissão e comemora quando termina. |
+| Cursor | Programa no computador enquanto o agente edita arquivos e comemora quando ele termina. |
+| Codex | Comemora quando o Codex termina um turno. |
+
+### O que o "Conectar agentes" faz
+
+- Copia o próprio Clawd para `%LOCALAPPDATA%\Clawd\clawd-hook.exe`, para os ganchos continuarem
+  funcionando se você mover o `clawd.exe`.
+- **Windows**: adiciona ganchos em `~\.claude\settings.json`, `~\.cursor\hooks.json` e o `notify` em
+  `~\.codex\config.toml`, mas só para os agentes que estão instalados.
+- **WSL**: em cada distro (menos as do Docker Desktop), cria `~/.clawd/clawd-hook.sh` e faz o mesmo nos
+  arquivos de lá.
+- Antes de mudar um arquivo, guarda uma cópia com o final `.clawd-backup`. Só mexe nas entradas marcadas
+  com `clawd-hook`; o resto continua como estava.
+- No Cursor, usa só ganchos que avisam (`afterFileEdit`, `stop`). Não mexe nos ganchos de permissão.
+- No Codex, se você já tem um `notify`, ele não troca o seu.
+
+O resumo aparece numa janelinha e fica salvo em `%LOCALAPPDATA%\Clawd\setup-log.txt`.
+**Desconectar agentes** tira tudo de volta.
+
+### Como os eventos chegam
+
+Cada gancho grava um arquivo pequeno em `%LOCALAPPDATA%\Clawd\inbox` (no WSL, pelo caminho `/mnt/c/...`)
+e sai na hora, em segundo plano, sem atrasar o agente. O Clawd lê e apaga esses arquivos. Não usa rede
+nem abre portas, então o firewall e a rede do WSL não atrapalham.
+
+Para testar sem agente nenhum, no PowerShell:
+
+```powershell
+'{"hook_event_name":"Stop","session_id":"teste"}' | & "$env:LOCALAPPDATA\Clawd\clawd-hook.exe" hook claude
+```
+
+## Compilar
+
+Precisa de Rust (stable).
+
+```bash
+cargo test
+cargo build --release          # no Windows
+cargo build --release --target x86_64-pc-windows-gnu   # do Linux/WSL, com mingw-w64
+```
+
+A lógica (cérebro, física, animações, agentes, layout) não depende do Windows e é testada em
+qualquer sistema. Só `src/win/` fala com a API do Windows.
+
+| Arquivo | O que faz |
+| --- | --- |
+| `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
+| `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes |
+| `src/sprite.rs` | A pixel art e as 26 animações |
+| `src/render.rs` | Monta o quadro: sprite e balão de fala |
+| `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
+| `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
+| `src/setup.rs` | Edita os arquivos de configuração dos agentes |
+| `src/win/` | Janela, bandeja, monitores, janelas abertas, WSL |
+
+## Licença
+
+MIT.
