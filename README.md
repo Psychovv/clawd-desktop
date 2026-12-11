@@ -9,7 +9,8 @@ Só redesenha quando o quadro muda e some sozinho quando um jogo ou vídeo está
 
 ## Como usar
 
-1. Baixe o `clawd.exe` (na aba **Actions** ou em **Releases**) e coloque numa pasta fixa,
+1. Na página **Releases**, abra a versão mais nova e baixe o `clawd.exe` em **Assets**
+   (os "Source code" são o código-fonte, não o programa). Coloque numa pasta fixa,
    por exemplo `C:\Users\<você>\Apps\Clawd\`.
 2. Abra o `clawd.exe`. O Clawd aparece em cima da barra de tarefas e ganha um ícone perto do relógio.
 3. No menu do ícone (ou com o botão direito no Clawd), clique em
@@ -63,6 +64,11 @@ Para testar sem agente nenhum, no PowerShell:
 ```powershell
 '{"hook_event_name":"Stop","session_id":"teste"}' | & "$env:LOCALAPPDATA\Clawd\clawd-hook.exe" hook claude
 ```
+
+## Lançar uma versão
+
+Crie uma release pelo GitHub (Releases › Draft a new release, com qualquer tag, ex.: `1.1`) e publique.
+O CI compila no Windows e anexa o `clawd.exe` nela em uns minutos.
 
 ## Compilar
 

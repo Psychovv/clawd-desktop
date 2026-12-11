@@ -3,9 +3,16 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
+  # Publicou uma release pelo GitHub: o clawd.exe é anexado nela.
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Anexar o clawd.exe nesta release (tag, ex.: 1.0). Vazio: só compila."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -21,13 +28,15 @@ jobs:
         run: cargo test
       - name: Build
         run: cargo build --release
+      # O GitHub sempre entrega artefatos do Actions como .zip (com o clawd.exe dentro).
       - uses: actions/upload-artifact@v4
         with:
           name: clawd-windows
           path: target/release/clawd.exe
-      - name: Release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Anexar o clawd.exe na release
+        if: github.event_name == 'release' || inputs.release != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/release/clawd.exe --title "Clawd $GITHUB_REF_NAME" --generate-notes
+          TAG: ${{ github.event.release.tag_name || inputs.release }}
+        run: gh release upload "$TAG" target/release/clawd.exe --clobber
