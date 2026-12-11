@@ -7,6 +7,7 @@ mod geom;
 mod inbox;
 mod rng;
 mod setup;
+mod sim;
 mod sprite;
 
 fn main() {}

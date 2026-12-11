@@ -1,0 +1,781 @@
+//! O Clawd andando pela área de trabalho: onde ele está, o que faz e como reage aos agentes.
+//! Não conhece o Windows: lê o mundo por `Desktop`, então dá para testar tudo no Linux.
+
+use crate::agents::{Agent, AgentEvent, Board, Mood, Reaction, Work};
+use crate::behavior::{self, Action, Perch, PickOptions};
+use crate::geom::{clamp, Rect};
+use crate::rng::Rng;
+use crate::sprite;
+
+/// Uma janela que serve de chão para ele.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Win {
+    pub id: u64,
+    pub rect: Rect,
+    /// 0 = janela comum, 1 = terminal ou editor, 2 = terminal com um agente aberto (título).
+    pub host: u8,
+}
+
+pub trait Desktop {
+    /// Área útil (sem a barra de tarefas) do monitor onde fica o ponto.
+    fn work_area(&self, x: f32, y: f32) -> Rect;
+    /// Janelas visíveis, da mais de cima para a mais de baixo.
+    fn windows(&self) -> &[Win];
+    /// Onde a janela está agora; `None` se fechou, minimizou ou sumiu.
+    fn window_rect(&self, id: u64) -> Option<Rect>;
+    /// O ponto (logo abaixo da borda de cima da janela) está visível, sem outra janela por cima?
+    fn is_spot_clear(&self, id: u64, x: f32, y: f32) -> bool;
+    fn cursor(&self) -> (f32, f32);
+    /// Tempo desde a última tecla ou movimento do mouse.
+    fn idle_ms(&self) -> u64;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Ground,
+    Perch { id: u64, rect: Rect },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Leap {
+    from: (f32, f32),
+    to: (f32, f32),
+    start: u64,
+    dur: f32,
+    target: Option<(u64, Rect)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    offset: (f32, f32),
+    down_at: (f32, f32),
+    moved: bool,
+}
+
+/// O que desenhar agora.
+pub struct Frame<'a> {
+    /// Canto esquerdo do sprite e linha dos pés, em pixels de tela.
+    pub x: f32,
+    pub feet: f32,
+    pub action: Action,
+    pub t: u64,
+    pub flip: bool,
+    pub eyes: (f32, f32),
+    pub bubble: Option<&'a str>,
+}
+
+/// Velocidade da caminhada, em pixels do sprite por ms.
+const WALK_SPEED: f32 = 0.04;
+/// Subida do balão, em pixels do sprite por ms.
+const BALLOON_RISE: f32 = 0.012;
+const BUBBLE_MS: u64 = 3200;
+/// Chamando você de novo enquanto o agente espera (até `NAG_TIMES` vezes; depois só acena).
+const NAG_EVERY_MS: u64 = 15_000;
+const NAG_TIMES: u32 = 6;
+/// Intervalo entre tentativas de pular para a janela do agente.
+const HOST_RETRY_MS: u64 = 15_000;
+
+pub struct Sim {
+    pub x: f32,
+    pub feet: f32,
+    pub facing: i8,
+    pub scale: f32,
+    pub reduced_motion: bool,
+    pub react_to_agents: bool,
+    action: Action,
+    prev: Option<Action>,
+    started: u64,
+    ends: Option<u64>,
+    place: Place,
+    walk_to: f32,
+    leap: Option<Leap>,
+    vy: f32,
+    drag: Option<Drag>,
+    bubble: Option<(String, u64)>,
+    rng: Rng,
+    board: Board,
+    nag_at: u64,
+    nags: u32,
+    host_try_at: u64,
+    now: u64,
+}
+
+fn work_action(work: Work) -> Action {
+    match work {
+        Work::Think | Work::Shell | Work::Edit => Action::Computer,
+        Work::Read => Action::Inspect,
+        Work::Web => Action::Telescope,
+        Work::Task => Action::Juggle,
+        Work::Todo => Action::Checklist,
+        Work::Compact => Action::Read,
+    }
+}
+
+impl Sim {
+    pub fn new(d: &impl Desktop, scale: f32, seed: u64, now: u64) -> Sim {
+        let (cx, cy) = d.cursor();
+        let work = d.work_area(cx, cy);
+        let mut sim = Sim {
+            x: 0.0,
+            feet: work.bottom,
+            facing: 1,
+            scale,
+            reduced_motion: false,
+            react_to_agents: true,
+            action: Action::Idle,
+            prev: None,
+            started: now,
+            ends: Some(now + 1500),
+            place: Place::Ground,
+            walk_to: 0.0,
+            leap: None,
+            vy: 0.0,
+            drag: None,
+            bubble: None,
+            rng: Rng::new(seed),
+            board: Board::default(),
+            nag_at: 0,
+            nags: 0,
+            host_try_at: 0,
+            now,
+        };
+        sim.x = (work.left + (work.width() - sim.size().0) * (0.2 + 0.6 * sim.rng.next())).round();
+        sim.say("oi!", now);
+        sim
+    }
+
+    pub fn size(&self) -> (f32, f32) {
+        (sprite::W * self.scale, sprite::H * self.scale)
+    }
+
+    pub fn action(&self) -> Action {
+        self.action
+    }
+
+    #[cfg(test)]
+    pub fn place(&self) -> Place {
+        self.place
+    }
+
+    pub fn mood(&self) -> Mood {
+        if self.react_to_agents {
+            self.board.mood()
+        } else {
+            Mood::Idle
+        }
+    }
+
+    pub fn frame(&self, d: &impl Desktop) -> Frame<'_> {
+        let (w, h) = self.size();
+        let (cx, cy) = d.cursor();
+        let (mut ex, ey) = behavior::eye_offset(cx - (self.x + w / 2.0), cy - (self.feet - h * 0.55), 320.0 * self.scale / 3.0);
+        if self.facing < 0 {
+            ex = -ex;
+        }
+        Frame {
+            x: self.x,
+            feet: self.feet,
+            action: self.action,
+            t: self.now.saturating_sub(self.started),
+            flip: self.facing < 0,
+            eyes: (ex, ey),
+            bubble: self.bubble.as_ref().filter(|(_, until)| *until > self.now).map(|(s, _)| s.as_str()),
+        }
+    }
+
+    pub fn say(&mut self, text: &str, now: u64) {
+        self.bubble = Some((text.to_string(), now + BUBBLE_MS));
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Fecha o balão (clique nele).
+    pub fn hush(&mut self) {
+        self.bubble = None;
+    }
+
+    fn start(&mut self, action: Action, now: u64) {
+        if action != self.action {
+            self.prev = Some(self.action);
+        }
+        self.action = action;
+        self.started = now;
+        let mut r = || self.rng.next();
+        self.ends = behavior::duration(action, &mut r).map(|ms| now + ms);
+    }
+
+    fn busy(&self) -> bool {
+        self.drag.is_some() || behavior::airborne(self.action) || self.action == Action::Land
+    }
+
+    /// Limites da borda esquerda do sprite e linha dos pés onde ele está.
+    fn bounds(&self, d: &impl Desktop) -> (f32, f32, f32) {
+        let (w, h) = self.size();
+        match self.place {
+            Place::Perch { rect, .. } => behavior::perch_stand(&Perch { left: rect.left, right: rect.right, top: rect.top }, (w, h)),
+            Place::Ground => {
+                let work = self.work(d);
+                (work.left, (work.right - w).max(work.left), work.bottom)
+            }
+        }
+    }
+
+    fn work(&self, d: &impl Desktop) -> Rect {
+        let (w, h) = self.size();
+        d.work_area(self.x + w / 2.0, self.feet - h / 2.0)
+    }
+
+    fn perches(&self, d: &impl Desktop) -> Vec<(Win, Perch)> {
+        d.windows().iter().map(|w| (*w, Perch { left: w.rect.left, right: w.rect.right, top: w.rect.top })).collect()
+    }
+
+    /* ---------- Mouse ---------- */
+
+    /// Botão apertado em cima dele (o Windows só manda o clique nos pixels visíveis).
+    pub fn grab(&mut self, cursor: (f32, f32), _now: u64) {
+        self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false });
+    }
+
+    pub fn release(&mut self, d: &impl Desktop, now: u64) {
+        let Some(drag) = self.drag.take() else { return };
+        if drag.moved {
+            self.fall(now);
+        } else if !behavior::airborne(self.action) {
+            self.start(Action::Pet, now);
+            let mut r = || self.rng.next();
+            if let Some(line) = behavior::phrase(Action::Pet, &mut r) {
+                self.say(line, now);
+            }
+        }
+        let _ = d;
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn fall(&mut self, now: u64) {
+        self.place = Place::Ground;
+        self.leap = None;
+        self.vy = 0.0;
+        self.start(Action::Fall, now);
+    }
+
+    /* ---------- Agentes ---------- */
+
+    pub fn agent_event(&mut self, ev: &AgentEvent, now: u64) {
+        let reaction = self.board.apply(ev, now);
+        if !self.react_to_agents {
+            return;
+        }
+        let Some(reaction) = reaction else { return };
+        match reaction {
+            Reaction::Hello(agent) => {
+                self.say(&format!("oi, {}!", agent.name()), now);
+                if !self.busy() {
+                    self.start(Action::Wave, now);
+                }
+            }
+            Reaction::Working(_, work) => {
+                self.say(crate::agents::work_line(work), now);
+                if !self.busy() && self.action != work_action(work) {
+                    self.ends = Some(now);
+                }
+            }
+            Reaction::NeedsYou(agent) => {
+                self.nags = 0;
+                self.nag(agent, now);
+            }
+            Reaction::Done(agent) => {
+                self.say(&format!("{} terminou!", agent.name()), now);
+                if !self.busy() {
+                    self.start(Action::Celebrate, now);
+                }
+            }
+            Reaction::Bye(agent) => self.say(&format!("tchau, {}!", agent.name()), now),
+        }
+    }
+
+    fn nag(&mut self, agent: Agent, now: u64) {
+        if self.nags < NAG_TIMES {
+            self.say(&format!("{} precisa de você!", agent.name()), now);
+        }
+        self.nags += 1;
+        self.nag_at = now + NAG_EVERY_MS;
+        if !self.busy() {
+            self.start(Action::Wave, now);
+        }
+    }
+
+    /* ---------- Passo da simulação ---------- */
+
+    pub fn tick(&mut self, d: &impl Desktop, now: u64) {
+        let dt = (now.saturating_sub(self.now) as f32).min(100.0);
+        self.now = now;
+        self.board.expire(now);
+        let (w, h) = self.size();
+
+        if let Some(drag) = &mut self.drag {
+            let c = d.cursor();
+            if (c.0 - drag.down_at.0).abs() + (c.1 - drag.down_at.1).abs() > 6.0 {
+                drag.moved = true;
+            }
+            if drag.moved {
+                self.x = c.0 - drag.offset.0;
+                self.feet = c.1 - drag.offset.1;
+                self.place = Place::Ground;
+                if self.action != Action::Dangle {
+                    self.start(Action::Dangle, now);
+                }
+            }
+            return;
+        }
+
+        // A janela embaixo dele mexeu, fechou ou ficou coberta: cai.
+        if let Place::Perch { id, rect } = self.place {
+            if self.action != Action::Leap {
+                match d.window_rect(id) {
+                    Some(r) if (r.top - rect.top).abs() < 1.0 && (r.left - rect.left).abs() < 1.0 => {
+                        if r.right != rect.right {
+                            self.place = Place::Perch { id, rect: r };
+                            if self.x + w / 2.0 > r.right {
+                                self.fall(now);
+                            }
+                        } else if !d.is_spot_clear(id, self.x + w / 2.0, r.top + 2.0) {
+                            self.fall(now);
+                        }
+                    }
+                    _ => self.fall(now),
+                }
+            }
+        }
+
+        // No chão: segue a barra de tarefas e não sai da tela.
+        if self.place == Place::Ground && !behavior::airborne(self.action) {
+            let work = self.work(d);
+            if self.feet < work.bottom - 1.0 {
+                self.fall(now);
+            } else {
+                self.feet = work.bottom;
+                self.x = clamp(self.x, work.left, (work.right - w).max(work.left));
+            }
+        }
+
+        match self.action {
+            Action::Walk => {
+                let step = WALK_SPEED * self.scale * dt;
+                let (min_x, max_x, _) = self.bounds(d);
+                let target = clamp(self.walk_to, min_x, max_x);
+                if (target - self.x).abs() <= step {
+                    self.x = target;
+                    self.ends = Some(now);
+                } else {
+                    self.facing = if target > self.x { 1 } else { -1 };
+                    self.x += step * self.facing as f32;
+                }
+            }
+            Action::Leap => {
+                if let Some(leap) = self.leap {
+                    let t = (now.saturating_sub(leap.start) as f32 - behavior::CROUCH_MS as f32) / leap.dur;
+                    if t >= 0.0 {
+                        let (x, feet) = behavior::leap_position(leap.from, leap.to, t, 40.0 * self.scale / 3.0);
+                        self.x = x;
+                        self.feet = feet;
+                    }
+                    if t >= 1.0 {
+                        self.leap = None;
+                        match leap.target {
+                            Some((id, rect)) if d.window_rect(id) == Some(rect) => {
+                                self.place = Place::Perch { id, rect };
+                                self.start(Action::Land, now);
+                            }
+                            Some(_) => self.fall(now),
+                            None => {
+                                self.place = Place::Ground;
+                                self.start(Action::Land, now);
+                            }
+                        }
+                    }
+                } else {
+                    self.ends = Some(now);
+                }
+            }
+            Action::Fall => {
+                let gravity = behavior::GRAVITY * self.scale / 3.0;
+                let floor = self.work(d).bottom;
+                let prev = self.feet;
+                let (feet, vy, landed) = behavior::step_fall(self.feet, self.vy, dt, floor, gravity);
+                self.feet = feet;
+                self.vy = vy;
+                let perches = self.perches(d);
+                let list: Vec<Perch> = perches.iter().map(|p| p.1).collect();
+                let work = self.work(d);
+                let hit = behavior::landing_perch(&list, self.x, prev, feet, &work, (w, h))
+                    .filter(|&i| d.is_spot_clear(perches[i].0.id, self.x + w / 2.0, perches[i].0.rect.top + 2.0));
+                if let Some(i) = hit {
+                    let win = perches[i].0;
+                    self.feet = win.rect.top;
+                    self.place = Place::Perch { id: win.id, rect: win.rect };
+                    self.start(Action::Land, now);
+                } else if landed {
+                    self.place = Place::Ground;
+                    self.start(Action::Land, now);
+                }
+            }
+            Action::Balloon => {
+                let top = self.work(d).top + h + 8.0;
+                if self.place != Place::Ground {
+                    self.place = Place::Ground;
+                }
+                self.feet = (self.feet - BALLOON_RISE * self.scale * dt).max(top);
+            }
+            _ => {}
+        }
+
+        if let Mood::NeedsYou { agent } = self.mood() {
+            if now >= self.nag_at && !self.busy() {
+                self.nag(agent, now);
+            }
+        }
+
+        if self.ends.map_or(false, |end| now >= end) {
+            if self.action == Action::Balloon {
+                self.fall(now);
+            } else {
+                self.next(d, now);
+            }
+        }
+        // Dormindo e você voltou: acorda.
+        if self.action == Action::Sleep && d.idle_ms() < 1500 && now.saturating_sub(self.started) > 2000 {
+            self.start(Action::Yawn, now);
+        }
+    }
+
+    fn next(&mut self, d: &impl Desktop, now: u64) {
+        let (w, h) = self.size();
+        let perched = matches!(self.place, Place::Perch { .. });
+        let (min_x, max_x, _) = self.bounds(d);
+        let room = max_x - min_x;
+
+        let mood = self.mood();
+        let action = match mood {
+            Mood::NeedsYou { .. } => Action::Wave,
+            Mood::Working { work, .. } => {
+                if !self.reduced_motion && now >= self.host_try_at && self.try_leap_to_host(d, now) {
+                    return;
+                }
+                work_action(work)
+            }
+            Mood::Idle => {
+                let can_leap = !self.reduced_motion && self.perches(d).iter().any(|(_, p)| behavior::perch_usable(p, &self.work(d), (w, h)));
+                let opts = PickOptions {
+                    reduced_motion: self.reduced_motion,
+                    inactive_ms: d.idle_ms(),
+                    // Mesa e telescópio só em janelas largas.
+                    perched: perched && room < w * 1.6,
+                    can_leap,
+                };
+                let mut r = || self.rng.next();
+                behavior::pick_next(self.prev.or(Some(self.action)), &mut r, opts)
+            }
+        };
+
+        match action {
+            Action::Walk => {
+                let mut r = || self.rng.next();
+                self.walk_to = behavior::pick_walk_target(self.x, min_x, max_x, &mut r);
+                if (self.walk_to - self.x).abs() < 4.0 {
+                    self.start(Action::Idle, now);
+                    return;
+                }
+            }
+            Action::Leap => {
+                if !self.start_leap(d, now, None) {
+                    self.start(Action::Idle, now);
+                }
+                return;
+            }
+            a if behavior::side_prop(a) => self.facing = behavior::facing_with_room(self.x, min_x, max_x),
+            _ => {}
+        }
+        self.start(action, now);
+        if matches!(mood, Mood::Idle) {
+            let mut r = || self.rng.next();
+            if let Some(line) = behavior::phrase(action, &mut r) {
+                self.say(line, now);
+            }
+        }
+    }
+
+    /// Pula para outra janela (ou para o chão, se estiver em cima de uma). `only`: só essas janelas.
+    fn start_leap(&mut self, d: &impl Desktop, now: u64, only: Option<&[u64]>) -> bool {
+        let (w, h) = self.size();
+        let work = self.work(d);
+        let current = match self.place {
+            Place::Perch { id, .. } => Some(id),
+            Place::Ground => None,
+        };
+        let perches = self.perches(d);
+        let list: Vec<Perch> = perches
+            .iter()
+            .map(|(win, p)| {
+                let allowed = only.map_or(true, |ids| ids.contains(&win.id));
+                // Janelas fora da lista viram poleiros impossíveis.
+                if allowed { *p } else { Perch { left: 0.0, right: 0.0, top: f32::MIN } }
+            })
+            .collect();
+        let exclude = current.and_then(|id| perches.iter().position(|(win, _)| win.id == id));
+
+        let down = only.is_none() && current.is_some() && self.rng.chance(0.35);
+        let target = if down {
+            let mut r = || self.rng.next();
+            let x = behavior::pick_walk_target(self.x, work.left, work.right - w, &mut r);
+            Some((None, (x, work.bottom)))
+        } else {
+            let mut found = None;
+            for _ in 0..4 {
+                let mut r = || self.rng.next();
+                let Some((i, x)) = behavior::pick_perch(&list, (self.x, self.feet), &work, (w, h), &mut r, exclude) else { break };
+                let win = perches[i].0;
+                if d.is_spot_clear(win.id, x + w / 2.0, win.rect.top + 2.0) {
+                    found = Some((Some((win.id, win.rect)), (x, win.rect.top)));
+                    break;
+                }
+            }
+            found
+        };
+        let Some((perch, to)) = target else { return false };
+        let from = (self.x, self.feet);
+        self.facing = if to.0 >= from.0 { 1 } else { -1 };
+        self.leap = Some(Leap { from, to, start: now, dur: behavior::leap_duration(to.0 - from.0, to.1 - from.1), target: perch });
+        self.place = Place::Ground;
+        self.start(Action::Leap, now);
+        let mut r = || self.rng.next();
+        if only.is_none() {
+            if let Some(line) = behavior::phrase(Action::Leap, &mut r) {
+                self.say(line, now);
+            }
+        }
+        true
+    }
+
+    /// Enquanto um agente trabalha, ele vai para cima do terminal ou editor (se ainda não está lá).
+    fn try_leap_to_host(&mut self, d: &impl Desktop, now: u64) -> bool {
+        self.host_try_at = now + HOST_RETRY_MS;
+        let best = d.windows().iter().map(|w| w.host).max().unwrap_or(0);
+        if best == 0 {
+            return false;
+        }
+        if let Place::Perch { id, .. } = self.place {
+            if d.windows().iter().any(|w| w.id == id && w.host == best) {
+                return false;
+            }
+        }
+        let ids: Vec<u64> = d.windows().iter().filter(|w| w.host == best).map(|w| w.id).collect();
+        self.start_leap(d, now, Some(&ids))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::parse_event;
+    use std::cell::Cell;
+
+    struct Fake {
+        work: Rect,
+        wins: Vec<Win>,
+        cursor: Cell<(f32, f32)>,
+        idle: u64,
+    }
+
+    impl Desktop for Fake {
+        fn work_area(&self, _: f32, _: f32) -> Rect {
+            self.work
+        }
+        fn windows(&self) -> &[Win] {
+            &self.wins
+        }
+        fn window_rect(&self, id: u64) -> Option<Rect> {
+            self.wins.iter().find(|w| w.id == id).map(|w| w.rect)
+        }
+        fn is_spot_clear(&self, id: u64, x: f32, y: f32) -> bool {
+            for w in &self.wins {
+                if w.rect.contains(x, y) {
+                    return w.id == id;
+                }
+            }
+            true
+        }
+        fn cursor(&self) -> (f32, f32) {
+            self.cursor.get()
+        }
+        fn idle_ms(&self) -> u64 {
+            self.idle
+        }
+    }
+
+    fn desk() -> Fake {
+        Fake {
+            work: Rect::new(0.0, 0.0, 1920.0, 1040.0),
+            wins: vec![Win { id: 7, rect: Rect::new(400.0, 300.0, 1300.0, 900.0), host: 2 }],
+            cursor: Cell::new((1800.0, 100.0)),
+            idle: 0,
+        }
+    }
+
+    fn run(sim: &mut Sim, d: &Fake, from: u64, ms: u64) -> u64 {
+        let mut t = from;
+        while t < from + ms {
+            t += 33;
+            sim.tick(d, t);
+        }
+        t
+    }
+
+    #[test]
+    fn stays_on_screen_for_a_long_time() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 42, 0);
+        let mut t = 0;
+        let mut perched = false;
+        for _ in 0..20_000 {
+            t += 33;
+            sim.tick(&d, t);
+            let (w, h) = sim.size();
+            assert!(sim.x >= -1.0 && sim.x + w <= 1921.0, "x={} {:?}", sim.x, sim.action());
+            assert!(sim.feet - h >= -1.0 && sim.feet <= 1040.5, "feet={} {:?}", sim.feet, sim.action());
+            perched |= matches!(sim.place(), Place::Perch { .. });
+        }
+        assert!(perched, "nunca subiu na janela em 11 minutos");
+    }
+
+    #[test]
+    fn falls_when_the_window_closes_and_lands_on_the_floor() {
+        let mut d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.place = Place::Perch { id: 7, rect: d.wins[0].rect };
+        sim.x = 600.0;
+        sim.feet = 300.0;
+        sim.start(Action::Idle, 0);
+        d.wins.clear();
+        let t = run(&mut sim, &d, 0, 40);
+        assert_eq!(sim.action(), Action::Fall);
+        run(&mut sim, &d, t, 2000);
+        assert_eq!(sim.place(), Place::Ground);
+        assert_eq!(sim.feet, 1040.0);
+    }
+
+    #[test]
+    fn falls_when_the_window_moves() {
+        let mut d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.place = Place::Perch { id: 7, rect: d.wins[0].rect };
+        sim.x = 600.0;
+        sim.feet = 300.0;
+        sim.start(Action::Computer, 0);
+        d.wins[0].rect = Rect::new(450.0, 350.0, 1350.0, 950.0);
+        run(&mut sim, &d, 0, 40);
+        assert_eq!(sim.action(), Action::Fall);
+    }
+
+    #[test]
+    fn a_falling_clawd_lands_on_a_window_below() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.x = 700.0;
+        sim.feet = 100.0;
+        sim.fall(0);
+        run(&mut sim, &d, 0, 1500);
+        assert!(matches!(sim.place(), Place::Perch { id: 7, .. }));
+        assert_eq!(sim.feet, 300.0);
+    }
+
+    #[test]
+    fn drag_and_drop() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.x = 100.0;
+        sim.grab((130.0, 1020.0), 0);
+        d.cursor.set((800.0, 200.0));
+        sim.tick(&d, 33);
+        assert_eq!(sim.action(), Action::Dangle);
+        assert_eq!((sim.x, sim.feet), (770.0, 220.0));
+        sim.release(&d, 40);
+        assert_eq!(sim.action(), Action::Fall);
+        run(&mut sim, &d, 40, 1500);
+        assert!(matches!(sim.place(), Place::Perch { id: 7, .. }));
+    }
+
+    #[test]
+    fn a_click_is_a_pet() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.grab((130.0, 1020.0), 0);
+        d.cursor.set((131.0, 1020.0));
+        sim.tick(&d, 33);
+        sim.release(&d, 60);
+        assert_eq!(sim.action(), Action::Pet);
+    }
+
+    #[test]
+    fn goes_to_the_agent_terminal_and_works_there() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        sim.start(Action::Idle, 0);
+        let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"PreToolUse","tool_name":"Edit","session_id":"s"}}"#).unwrap();
+        sim.agent_event(&ev, 10);
+        assert_eq!(sim.frame(&d).bubble, Some("escrevendo código…"));
+        let t = run(&mut sim, &d, 10, 100);
+        assert_eq!(sim.action(), Action::Leap);
+        let t = run(&mut sim, &d, t, 2500);
+        assert!(matches!(sim.place(), Place::Perch { id: 7, .. }));
+        assert_eq!(sim.action(), Action::Computer);
+
+        let stop = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"Stop","session_id":"s"}}"#).unwrap();
+        sim.agent_event(&stop, t);
+        assert_eq!(sim.action(), Action::Celebrate);
+        assert_eq!(sim.frame(&d).bubble, Some("Claude terminou!"));
+    }
+
+    #[test]
+    fn calls_you_while_the_agent_waits() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        sim.start(Action::Idle, 0);
+        let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"Notification","session_id":"s"}}"#).unwrap();
+        sim.agent_event(&ev, 10);
+        assert_eq!(sim.action(), Action::Wave);
+        let t = run(&mut sim, &d, 10, NAG_EVERY_MS + 100);
+        assert_eq!(sim.action(), Action::Wave);
+        assert_eq!(sim.frame(&d).bubble, Some("Claude precisa de você!"));
+        let _ = t;
+    }
+
+    #[test]
+    fn ignores_agents_when_turned_off() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        sim.react_to_agents = false;
+        sim.start(Action::Idle, 0);
+        let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"Notification","session_id":"s"}}"#).unwrap();
+        sim.agent_event(&ev, 10);
+        assert_eq!(sim.action(), Action::Idle);
+        assert_eq!(sim.mood(), Mood::Idle);
+    }
+
+    #[test]
+    fn reduced_motion_keeps_him_still() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 9, 0);
+        sim.reduced_motion = true;
+        let x = sim.x;
+        let mut t = 0;
+        for _ in 0..5000 {
+            t += 33;
+            sim.tick(&d, t);
+            assert!(!behavior::motion_heavy(sim.action()));
+        }
+        assert_eq!(sim.x, x);
+    }
+}
