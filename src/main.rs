@@ -5,5 +5,6 @@ mod behavior;
 mod geom;
 mod inbox;
 mod rng;
+mod setup;
 
 fn main() {}
