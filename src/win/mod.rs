@@ -1,6 +1,7 @@
 //! Tudo que fala com o Windows.
 
 mod desktop;
+mod setup_win;
 mod system;
 mod text;
 
