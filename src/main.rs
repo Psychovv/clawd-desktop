@@ -3,6 +3,7 @@
 //! `clawd` abre o app. `clawd hook <agente> [json]` é o modo gancho, chamado pelos agentes:
 //! grava o evento na caixa de entrada e sai na hora, sem abrir janela.
 
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod agents;
@@ -47,5 +48,8 @@ fn main() {
         inbox::run_hook(&inbox_dir(), &agent, args.get(3).cloned());
         return;
     }
+    #[cfg(windows)]
+    win::run();
+    #[cfg(not(windows))]
     eprintln!("O Clawd roda no Windows. Aqui só existe o modo gancho: clawd hook <agente> [json]");
 }
