@@ -3,6 +3,7 @@
 mod agents;
 mod behavior;
 mod geom;
+mod inbox;
 mod rng;
 
 fn main() {}
