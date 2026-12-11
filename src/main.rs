@@ -5,6 +5,7 @@ mod behavior;
 mod canvas;
 mod geom;
 mod inbox;
+mod render;
 mod rng;
 mod setup;
 mod sim;
