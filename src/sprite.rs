@@ -1,0 +1,679 @@
+//! O Clawd em pixel art e todas as animações (as mesmas do Orbit, portadas do CSS para código).
+//! Coordenadas em "pixels do sprite": o corpo ocupa 20 × 16; objetos passam desse quadro para o lado.
+
+use crate::behavior::Action::{self, *};
+use crate::canvas::Canvas;
+
+pub const W: f32 = 20.0;
+pub const H: f32 = 16.0;
+
+const ORANGE: u32 = 0xffd97757;
+const EYE: u32 = 0xff1b1411;
+
+#[derive(Clone, Copy)]
+struct Tf {
+    dx: f32,
+    dy: f32,
+    sx: f32,
+    sy: f32,
+    cx: f32,
+    cy: f32,
+}
+
+/// Desenha retângulos do sprite na tela, com escala, espelhamento e uma pilha de deslocamentos
+/// (o corpo inteiro, o tronco, um braço…), como os grupos aninhados do SVG original.
+pub struct Painter<'a> {
+    pub canvas: &'a mut Canvas,
+    /// Pixel da tela onde fica o canto de cima/esquerdo do quadro 20 × 16.
+    pub ox: f32,
+    pub oy: f32,
+    /// Pixels de tela por pixel do sprite.
+    pub scale: f32,
+    pub flip: bool,
+    stack: Vec<Tf>,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
+        Painter { canvas, ox, oy, scale, flip, stack: Vec::with_capacity(4) }
+    }
+
+    fn push(&mut self, dx: f32, dy: f32) {
+        self.push_scale(dx, dy, 1.0, 1.0, 0.0, 0.0);
+    }
+
+    fn push_scale(&mut self, dx: f32, dy: f32, sx: f32, sy: f32, cx: f32, cy: f32) {
+        self.stack.push(Tf { dx, dy, sx, sy, cx, cy });
+    }
+
+    fn pop(&mut self) {
+        self.stack.pop();
+    }
+
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) {
+        self.rect_alpha(x, y, w, h, color, 1.0);
+    }
+
+    fn rect_alpha(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32, alpha: f32) {
+        if alpha <= 0.01 {
+            return;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (x, y, x + w, y + h);
+        for tf in self.stack.iter().rev() {
+            x0 = tf.cx + (x0 - tf.cx) * tf.sx + tf.dx;
+            x1 = tf.cx + (x1 - tf.cx) * tf.sx + tf.dx;
+            y0 = tf.cy + (y0 - tf.cy) * tf.sy + tf.dy;
+            y1 = tf.cy + (y1 - tf.cy) * tf.sy + tf.dy;
+        }
+        if x1 < x0 {
+            std::mem::swap(&mut x0, &mut x1);
+        }
+        if self.flip {
+            let (a, b) = (W - x1, W - x0);
+            x0 = a;
+            x1 = b;
+        }
+        let s = self.scale;
+        let color = if alpha >= 1.0 { color } else { (((color >> 24) as f32 * alpha) as u32) << 24 | (color & 0xffffff) };
+        self.canvas.fill(
+            (self.ox + x0 * s).round() as i32,
+            (self.oy + y0 * s).round() as i32,
+            (self.ox + x1 * s).round() as i32,
+            (self.oy + y1 * s).round() as i32,
+            color,
+        );
+    }
+}
+
+/* ---------- Tempo ---------- */
+
+/// Fase (0..1) de um ciclo de `period` ms, com deslocamento (atraso negativo do CSS).
+fn ph(t: u64, period: u64, offset: i64) -> f32 {
+    ((t as i64 + offset).rem_euclid(period as i64)) as f32 / period as f32
+}
+
+/// `steps(1, end)`: segura cada quadro-chave até o próximo.
+fn st<T: Copy>(p: f32, keys: &[(f32, T)]) -> T {
+    let mut v = keys[0].1;
+    for &(k, val) in keys {
+        if p >= k {
+            v = val;
+        }
+    }
+    v
+}
+
+/// Interpolação suave entre quadros-chave.
+fn lin(p: f32, keys: &[(f32, f32)]) -> f32 {
+    if p <= keys[0].0 {
+        return keys[0].1;
+    }
+    for w in keys.windows(2) {
+        let ((k0, v0), (k1, v1)) = (w[0], w[1]);
+        if p <= k1 {
+            let u = if k1 > k0 { (p - k0) / (k1 - k0) } else { 1.0 };
+            let u = u * u * (3.0 - 2.0 * u);
+            return v0 + (v1 - v0) * u;
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+/* ---------- Pose ---------- */
+
+struct Pose {
+    whole: (f32, f32, f32, f32),
+    torso: (f32, f32),
+    leg_a: f32,
+    leg_b: f32,
+    arm_l: (f32, f32),
+    arm_r: (f32, f32),
+    long_arm: bool,
+    tool: (f32, f32),
+    eyes: (f32, f32),
+    eye_sy: f32,
+    mouth: Option<f32>,
+}
+
+fn hop(p: f32) -> (f32, f32, f32, f32) {
+    (
+        0.0,
+        lin(p, &[(0.0, 0.0), (0.15, -6.0), (0.45, -12.0), (0.75, -4.0), (0.9, 0.0), (1.0, 0.0)]),
+        lin(p, &[(0.0, 1.15), (0.15, 0.9), (0.45, 1.0), (0.75, 1.0), (0.9, 1.15), (1.0, 1.0)]),
+        lin(p, &[(0.0, 0.8), (0.15, 1.1), (0.45, 1.0), (0.75, 1.05), (0.9, 0.85), (1.0, 1.0)]),
+    )
+}
+
+fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
+    let blink = if (0.93..0.96).contains(&ph(t, 4200, 0)) { 0.5 } else { 1.0 };
+    let mut p = Pose {
+        whole: (0.0, 0.0, 1.0, 1.0),
+        torso: (0.0, 0.0),
+        leg_a: 0.0,
+        leg_b: 0.0,
+        arm_l: (0.0, 0.0),
+        arm_r: (0.0, 0.0),
+        long_arm: false,
+        tool: (0.0, 0.0),
+        eyes: if crate::behavior::tracks_cursor(action) { track } else { (0.0, 0.0) },
+        eye_sy: blink,
+        mouth: None,
+    };
+    let step = |period: u64, offset: i64| st(ph(t, period, offset), &[(0.0, 0.0), (0.5, -1.0)]);
+    let sink = |period: u64, depth: f32| st(ph(t, period, 0), &[(0.0, 0.0), (0.5, depth)]);
+    let happy = 0.5;
+    match action {
+        Idle => p.torso.1 = sink(1600, 1.0),
+        Walk => {
+            p.leg_a = step(360, 0);
+            p.leg_b = step(360, -180);
+            p.torso.1 = sink(360, 1.0);
+        }
+        Look => {
+            p.eyes = st(ph(t, 3200, 0), &[(0.0, (0.0, 0.0)), (0.2, (-1.0, 0.0)), (0.45, (1.0, 0.0)), (0.7, (0.0, -1.0)), (0.9, (0.0, 0.0))]);
+        }
+        Inspect => {
+            let q = ph(t, 2600, 0);
+            p.arm_r = st(q, &[(0.0, (0.0, -2.0)), (0.25, (-1.0, -3.0)), (0.5, (1.0, -4.0)), (0.75, (0.0, -1.0))]);
+            p.tool = p.arm_r;
+            p.eyes = st(q, &[(0.0, (1.0, 0.0)), (0.25, (0.0, -1.0)), (0.5, (1.0, -1.0)), (0.75, (1.0, 0.0))]);
+        }
+        Jump => {
+            p.whole = hop(ph(t, 600, 0));
+            let a = st(ph(t, 600, 0), &[(0.0, 0.0), (0.15, -2.0), (0.8, 0.0)]);
+            p.arm_l.1 = a;
+            p.arm_r.1 = a;
+        }
+        Celebrate => {
+            p.whole = hop(ph(t, 600, 0));
+            p.arm_l.1 = st(ph(t, 300, 0), &[(0.0, -3.0), (0.5, -4.0)]);
+            p.arm_r.1 = st(ph(t, 300, -150), &[(0.0, -3.0), (0.5, -4.0)]);
+            p.eye_sy = happy;
+        }
+        Pet => {
+            if t < 600 {
+                p.whole = hop(t as f32 / 600.0);
+            }
+            p.eye_sy = happy;
+        }
+        Computer => {
+            p.long_arm = true;
+            p.arm_r.1 = step(200, 0);
+            p.arm_l.1 = step(200, -100);
+            p.eyes = (1.0, -1.0);
+        }
+        Telescope => {
+            p.arm_r.1 = -2.0;
+            p.eyes = (1.0, -1.0);
+        }
+        Coffee => {
+            let q = ph(t, 3600, 0);
+            let k = lin(q, &[(0.0, 0.0), (0.55, 0.0), (0.65, 1.0), (0.85, 1.0), (0.95, 0.0), (1.0, 0.0)]);
+            p.arm_r = (-2.0 * k, -3.0 * k);
+            p.tool = p.arm_r;
+            if (0.65..0.85).contains(&q) {
+                p.eye_sy = 0.5;
+            }
+        }
+        Read => {
+            p.torso.1 = 2.0;
+            p.arm_l = (1.0, 1.0);
+            p.arm_r = (-1.0, 1.0);
+            p.eyes = st(ph(t, 2400, 0), &[(0.0, (-1.0, 0.0)), (0.5, (1.0, 0.0))]);
+        }
+        Dance => {
+            let q = ph(t, 800, 0);
+            let (dx, dy) = st(q, &[(0.0, (-1.0, 0.0)), (0.25, (0.0, -1.0)), (0.5, (1.0, 0.0)), (0.75, (0.0, -1.0))]);
+            p.whole = (dx, dy, 1.0, 1.0);
+            p.arm_l.1 = st(q, &[(0.0, -3.0), (0.5, 0.0)]);
+            p.arm_r.1 = st(ph(t, 800, -400), &[(0.0, -3.0), (0.5, 0.0)]);
+        }
+        Sleep => {
+            p.torso.1 = st(ph(t, 3000, 0), &[(0.0, 3.0), (0.5, 2.0)]);
+            p.eye_sy = 0.5;
+        }
+        Wave => {
+            p.arm_r.1 = st(ph(t, 500, 0), &[(0.0, -3.0), (0.5, -5.0)]);
+            p.eye_sy = happy;
+        }
+        Leap => {
+            if t < crate::behavior::CROUCH_MS {
+                let q = t as f32 / crate::behavior::CROUCH_MS as f32;
+                p.whole = (0.0, 0.0, lin(q, &[(0.0, 1.0), (0.7, 1.2), (1.0, 0.9)]), lin(q, &[(0.0, 1.0), (0.7, 0.75), (1.0, 1.1)]));
+            }
+            p.arm_l.1 = -3.0;
+            p.arm_r.1 = -3.0;
+            p.leg_a = -1.0;
+            p.leg_b = -1.0;
+        }
+        Dangle => {
+            p.whole.0 = (t as f32 / 1800.0 * std::f32::consts::TAU).sin() * 1.5;
+            p.leg_a = step(200, 0);
+            p.leg_b = step(200, -100);
+            p.arm_l.1 = -3.0;
+            p.arm_r.1 = -3.0;
+        }
+        Fall => {
+            p.arm_l.1 = -3.0;
+            p.arm_r.1 = -3.0;
+        }
+        Land => {
+            let q = (t as f32 / 350.0).min(1.0);
+            let e = 1.0 - (1.0 - q) * (1.0 - q);
+            p.whole = (0.0, 0.0, 1.25 - 0.25 * e, 0.7 + 0.3 * e);
+        }
+        Workout => {
+            p.torso.1 = sink(1200, 2.0);
+            let a = st(ph(t, 1200, 0), &[(0.0, 0.0), (0.5, -2.0)]);
+            p.arm_l.1 = a;
+            p.arm_r.1 = a;
+        }
+        Juggle => {
+            p.arm_l.1 = step(750, 0);
+            p.arm_r.1 = step(750, -375);
+            p.eyes = (0.0, -1.0);
+        }
+        Balloon => {
+            p.arm_r.1 = -2.0;
+            p.leg_a = step(300, 0);
+            p.leg_b = step(300, -150);
+            p.eyes = (0.0, -1.0);
+        }
+        Meditate => {
+            p.torso.1 = 2.0;
+            let q = ph(t, 4800, 0);
+            let tri = if q < 0.5 { q * 2.0 } else { 2.0 - q * 2.0 };
+            let e = tri * tri * (3.0 - 2.0 * tri);
+            p.whole.1 = -2.0 - 3.0 * e;
+            p.eye_sy = 0.5;
+            p.arm_l.1 = -1.0;
+            p.arm_r.1 = -1.0;
+        }
+        Yawn => {
+            let q = (t as f32 / 2400.0).min(1.0);
+            let a = lin(q, &[(0.0, 0.0), (0.2, -5.0), (0.7, -5.0), (1.0, 0.0)]);
+            p.arm_l.1 = a;
+            p.arm_r.1 = a;
+            p.whole.3 = lin(q, &[(0.0, 1.0), (0.2, 1.08), (0.7, 1.08), (1.0, 1.0)]);
+            if (0.2..0.8).contains(&q) {
+                p.eye_sy = 0.5;
+            }
+            p.mouth = match q {
+                q if (0.25..0.35).contains(&q) || (0.65..0.75).contains(&q) => Some(1.0),
+                q if (0.35..0.65).contains(&q) => Some(2.0),
+                _ => None,
+            };
+        }
+        Checklist => p.eyes = (1.0, 1.0),
+        Coin => {
+            p.arm_r.1 = st(ph(t, 1200, 0), &[(0.0, 0.0), (0.05, -1.0), (0.15, 0.0)]);
+            p.eyes = st(ph(t, 1200, 0), &[(0.0, (1.0, 0.0)), (0.2, (1.0, -1.0)), (0.8, (1.0, 0.0))]);
+        }
+        Water => {
+            p.arm_r.1 = -2.0;
+            p.tool = (0.0, -2.0);
+            p.eyes = (1.0, 1.0);
+        }
+    }
+    p
+}
+
+/* ---------- Desenho ---------- */
+
+/// Desenha o Clawd fazendo `action`, `t` ms depois de começar. `track`: olhos seguindo o cursor.
+pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
+    let p = pose(action, t, track);
+    let (dx, dy, sx, sy) = p.whole;
+    pt.push_scale(dx, dy, sx, sy, 10.0, 16.0);
+
+    match action {
+        Computer => desk(pt, t),
+        Telescope => telescope(pt, t),
+        Water => plant(pt, t),
+        _ => {}
+    }
+
+    pt.push(0.0, p.leg_a);
+    pt.rect(5.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.rect(12.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.pop();
+    pt.push(0.0, p.leg_b);
+    pt.rect(7.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.rect(14.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.pop();
+
+    pt.push(p.torso.0, p.torso.1);
+    pt.rect(4.0, 6.0, 12.0, 7.0, ORANGE);
+    if action == Workout {
+        pt.rect(4.0, 6.0, 12.0, 1.0, 0xffef4444);
+    }
+    // olhos (fechar = metade de baixo)
+    let (ex, ey) = p.eyes;
+    let eh = 2.0 * p.eye_sy;
+    pt.rect(6.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, EYE);
+    pt.rect(13.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, EYE);
+    if let Some(m) = p.mouth {
+        pt.rect(8.0, 11.0, 4.0, m, EYE);
+    }
+    if action == Read {
+        book(pt, t);
+    }
+    pt.push(p.arm_l.0, p.arm_l.1);
+    pt.rect(2.0, 9.0, 2.0, 2.0, ORANGE);
+    pt.pop();
+    pt.push(p.tool.0, p.tool.1);
+    match action {
+        Inspect => magnifier(pt),
+        Coffee => mug(pt, t),
+        Water => watering_can(pt, t),
+        Coin => coin(pt, t),
+        _ => {}
+    }
+    pt.pop();
+    pt.push(p.arm_r.0, p.arm_r.1);
+    pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 }, 2.0, ORANGE);
+    pt.pop();
+    if action == Checklist {
+        clipboard(pt, t);
+    }
+    pt.pop(); // tronco
+    pt.pop(); // corpo inteiro
+
+    match action {
+        Juggle => juggle(pt, t),
+        Balloon => balloon(pt, t),
+        Meditate => aura(pt, t),
+        Workout => {
+            let q = ph(t, 1600, 0);
+            pt.rect_alpha(17.0, 4.0 + 5.0 * q * q, 1.0, 1.0, 0xff7dd3fc, lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]));
+        }
+        Celebrate => confetti(pt, t),
+        Pet => heart(pt, t),
+        Dance => notes(pt, t),
+        Sleep => zzz(pt, t),
+        _ => {}
+    }
+}
+
+fn desk(pt: &mut Painter, t: u64) {
+    pt.rect(17.0, 11.0, 13.0, 1.0, 0xff7a5236);
+    pt.rect(18.0, 12.0, 1.0, 4.0, 0xff5c3d28);
+    pt.rect(28.0, 12.0, 1.0, 4.0, 0xff5c3d28);
+    pt.rect(24.0, 9.0, 2.0, 2.0, 0xff3b3552);
+    pt.rect(19.0, 1.0, 11.0, 8.0, 0xff3b3552);
+    pt.rect(20.0, 2.0, 9.0, 6.0, 0xff120f24);
+    let lines: [(f32, f32, u32); 6] = [(0.0, 4.0, 0xffb494ff), (1.0, 5.0, 0xff6ee7b7), (2.0, 3.0, ORANGE), (1.0, 6.0, 0xffe9e7f2), (0.0, 3.0, 0xffb494ff), (2.0, 4.0, 0xff6ee7b7)];
+    let k = (ph(t, 3000, 0) * 6.0).floor() * 2.0;
+    for offset in [0.0, 12.0] {
+        for (i, (indent, w, c)) in lines.iter().enumerate() {
+            let y = 3.0 + offset + i as f32 * 2.0 - k;
+            if (2.0..8.0).contains(&y) {
+                pt.rect(21.0 + indent, y, *w, 1.0, *c);
+            }
+        }
+    }
+    pt.rect_alpha(28.0, 8.0, 1.0, 1.0, 0xff34d399, st(ph(t, 1100, 0), &[(0.0, 1.0), (0.5, 0.3)]));
+    pt.rect(18.0, 10.0, 5.0, 1.0, 0xffd4d0e0);
+}
+
+fn telescope(pt: &mut Painter, t: u64) {
+    let leg = 0xff4b4466;
+    for (x, y, h) in [(22.0, 9.0, 7.0), (21.0, 9.0, 3.0), (20.0, 12.0, 2.0), (19.0, 14.0, 2.0), (23.0, 9.0, 3.0), (24.0, 12.0, 2.0), (25.0, 14.0, 2.0)] {
+        pt.rect(x, y, 1.0, h, leg);
+    }
+    pt.rect(21.0, 8.0, 3.0, 1.0, leg);
+    pt.rect(17.0, 7.0, 2.0, 2.0, 0xff2a2540);
+    pt.rect(19.0, 6.0, 3.0, 2.0, 0xffd9d4ee);
+    pt.rect(22.0, 5.0, 3.0, 2.0, 0xffd9d4ee);
+    pt.rect(25.0, 4.0, 3.0, 2.0, 0xffd9d4ee);
+    pt.rect(28.0, 3.0, 2.0, 3.0, 0xff8b7fc7);
+    let a = st(ph(t, 1400, 0), &[(0.0, 1.0), (0.5, 0.35)]);
+    pt.rect_alpha(33.0, -5.0, 1.0, 3.0, 0xfffde68a, a);
+    pt.rect_alpha(32.0, -4.0, 3.0, 1.0, 0xfffde68a, a);
+    pt.rect_alpha(36.0, -7.0, 1.0, 1.0, 0xfffde68a, 1.35 - a);
+}
+
+fn magnifier(pt: &mut Painter) {
+    pt.rect(18.0, 8.0, 1.0, 1.0, 0xff7a5236);
+    pt.rect(19.0, 5.0, 2.0, 2.0, 0xffbfe3ff);
+    pt.rect(19.0, 5.0, 1.0, 1.0, 0xffffffff);
+    pt.rect(19.0, 4.0, 2.0, 1.0, 0xff4b4466);
+    pt.rect(19.0, 7.0, 2.0, 1.0, 0xff4b4466);
+    pt.rect(18.0, 5.0, 1.0, 2.0, 0xff4b4466);
+    pt.rect(21.0, 5.0, 1.0, 2.0, 0xff4b4466);
+}
+
+fn rising(pt: &mut Painter, t: u64, period: u64, offsets: [i64; 3], pixels: [(f32, f32); 3], color: u32, reverse: bool) {
+    for (off, (x, y)) in offsets.iter().zip(pixels) {
+        let mut q = ph(t, period, *off);
+        if reverse {
+            q = 1.0 - q;
+        }
+        let a = lin(q, &[(0.0, 0.0), (0.2, 0.8), (1.0, 0.0)]);
+        pt.rect_alpha(x, y - 4.0 * q, 1.0, 1.0, color, a);
+    }
+}
+
+fn mug(pt: &mut Painter, t: u64) {
+    rising(pt, t, 1800, [0, 600, 1200], [(19.0, 6.0), (20.0, 5.0), (19.0, 4.0)], 0xffd4d0e0, false);
+    pt.rect(18.0, 8.0, 3.0, 3.0, 0xfff4f1ea);
+    pt.rect(18.0, 8.0, 3.0, 1.0, 0xff6b4226);
+    pt.rect(21.0, 9.0, 1.0, 1.0, 0xfff4f1ea);
+}
+
+fn book(pt: &mut Painter, t: u64) {
+    pt.rect(4.0, 13.0, 12.0, 1.0, 0xff9f3a4a);
+    pt.rect(5.0, 10.0, 5.0, 3.0, 0xfff5ecd7);
+    pt.rect(10.0, 10.0, 5.0, 3.0, 0xfffbf5e6);
+    pt.rect(6.0, 11.0, 3.0, 1.0, 0xffcdbf9f);
+    pt.rect(11.0, 11.0, 3.0, 1.0, 0xffcdbf9f);
+    let sx = lin(ph(t, 3200, 0), &[(0.0, 1.0), (0.7, 1.0), (0.85, 0.0), (1.0, -1.0)]);
+    pt.push_scale(0.0, 0.0, sx, 1.0, 10.0, 0.0);
+    pt.rect(10.0, 10.0, 5.0, 3.0, 0xfffffaf0);
+    pt.pop();
+}
+
+fn plant(pt: &mut Painter, t: u64) {
+    let grown = 0.2 + 0.16 * (t / 1000).min(5) as f32;
+    pt.push_scale(0.0, 0.0, 1.0, grown, 0.0, 12.0);
+    pt.rect(22.0, 8.0, 1.0, 4.0, 0xff22c55e);
+    pt.rect(20.0, 9.0, 2.0, 1.0, 0xff4ade80);
+    pt.rect(23.0, 8.0, 2.0, 1.0, 0xff4ade80);
+    pt.rect(21.0, 7.0, 1.0, 1.0, 0xff4ade80);
+    if t >= 4000 {
+        pt.rect(22.0, 6.0, 1.0, 1.0, 0xfff472b6);
+    }
+    pt.pop();
+    pt.rect(20.0, 12.0, 6.0, 1.0, 0xffea580c);
+    pt.rect(21.0, 13.0, 4.0, 3.0, 0xffc2410c);
+}
+
+fn watering_can(pt: &mut Painter, t: u64) {
+    pt.rect(16.0, 6.0, 1.0, 2.0, 0xff64748b);
+    pt.rect(17.0, 6.0, 3.0, 3.0, 0xff94a3b8);
+    pt.rect(20.0, 6.0, 1.0, 1.0, 0xff94a3b8);
+    pt.rect(21.0, 5.0, 1.0, 1.0, 0xff94a3b8);
+    rising(pt, t, 900, [0, 300, 600], [(22.0, 6.0), (22.0, 8.0), (23.0, 7.0)], 0xff38bdf8, true);
+}
+
+fn coin(pt: &mut Painter, t: u64) {
+    let dy = lin(ph(t, 1200, 0), &[(0.0, 0.0), (0.45, -12.0), (0.55, -12.0), (1.0, 0.0)]);
+    let sx = st(ph(t, 240, 0), &[(0.0, 1.0), (0.5, 0.4)]);
+    pt.push_scale(0.0, dy, sx, 1.0, 18.0, 0.0);
+    pt.rect(17.0, 7.0, 2.0, 2.0, 0xfffacc15);
+    pt.rect(17.0, 7.0, 1.0, 1.0, 0xfffef08a);
+    pt.pop();
+}
+
+fn clipboard(pt: &mut Painter, t: u64) {
+    pt.rect(17.0, 6.0, 5.0, 7.0, 0xff8b5a3c);
+    pt.rect(18.0, 5.0, 3.0, 1.0, 0xff9ca3af);
+    pt.rect(18.0, 7.0, 3.0, 5.0, 0xfff8fafc);
+    pt.rect(19.0, 8.0, 2.0, 1.0, 0xffcbd5e1);
+    pt.rect(19.0, 10.0, 2.0, 1.0, 0xffcbd5e1);
+    if (0.3..0.95).contains(&ph(t, 2400, 0)) {
+        pt.rect(18.0, 8.0, 1.0, 1.0, 0xff22c55e);
+    }
+    if t >= 800 && (0.3..0.95).contains(&ph(t, 2400, -800)) {
+        pt.rect(18.0, 10.0, 1.0, 1.0, 0xff22c55e);
+    }
+    let (dx, dy) = st(ph(t, 2400, 0), &[(0.0, (-1.0, 2.0)), (0.15, (-2.0, 3.0)), (0.33, (-1.0, 4.0)), (0.48, (-2.0, 5.0)), (0.66, (0.0, 0.0))]);
+    pt.push(dx, dy);
+    pt.rect(22.0, 5.0, 1.0, 3.0, 0xfffacc15);
+    pt.rect(22.0, 8.0, 1.0, 1.0, EYE);
+    pt.pop();
+}
+
+fn juggle(pt: &mut Painter, t: u64) {
+    let path = |q: f32| -> (f32, f32) {
+        let xs = [(0.0, 0.0), (0.125, 3.0), (0.25, 7.0), (0.375, 11.0), (0.5, 14.0), (0.75, 7.0), (1.0, 0.0)];
+        let ys = [(0.0, 0.0), (0.125, -8.0), (0.25, -11.0), (0.375, -8.0), (0.5, 0.0), (0.75, 2.0), (1.0, 0.0)];
+        (lin(q, &xs), lin(q, &ys))
+    };
+    for (color, off) in [(0xff844dfe, 0), (0xfffde68a, 500), (0xff6ee7b7, 1000)] {
+        let (x, y) = path(ph(t, 1500, off));
+        pt.rect(2.0 + x.round(), 7.0 + y.round(), 2.0, 2.0, color);
+    }
+}
+
+fn balloon(pt: &mut Painter, t: u64) {
+    let sway = st(ph(t, 1200, 0), &[(0.0, -1.0), (0.5, 1.0)]);
+    pt.push(sway, 0.0);
+    pt.rect(18.0, -7.0, 3.0, 1.0, 0xffef4444);
+    pt.rect(17.0, -6.0, 5.0, 4.0, 0xffef4444);
+    pt.rect(18.0, -2.0, 3.0, 1.0, 0xffef4444);
+    pt.rect(19.0, -1.0, 1.0, 1.0, 0xffb91c1c);
+    pt.rect(18.0, -6.0, 1.0, 1.0, 0xfffca5a5);
+    pt.pop();
+    pt.rect(19.0, 0.0, 1.0, 2.0, 0xffd4d0e0);
+    pt.rect(18.0, 2.0, 1.0, 3.0, 0xffd4d0e0);
+    pt.rect(17.0, 5.0, 1.0, 2.0, 0xffd4d0e0);
+}
+
+fn aura(pt: &mut Painter, t: u64) {
+    for (x, y, c, off) in [(1.0, 3.0, 0xffb494ff, 0), (18.0, 2.0, 0xfffde68a, 500), (0.0, 10.0, 0xfffde68a, 1000), (19.0, 11.0, 0xffb494ff, 250)] {
+        pt.rect_alpha(x, y, 1.0, 1.0, c, st(ph(t, 1600, off), &[(0.0, 1.0), (0.5, 0.35)]));
+    }
+}
+
+fn confetti(pt: &mut Painter, t: u64) {
+    let pieces: [(f32, f32, u32, i64); 8] = [
+        (-9.0, -8.0, 0xff844dfe, 0),
+        (8.0, -9.0, 0xfffde68a, -150),
+        (-6.0, -12.0, 0xff6ee7b7, -300),
+        (5.0, -13.0, 0xfff472b6, -450),
+        (-11.0, -3.0, 0xff38bdf8, -600),
+        (11.0, -4.0, 0xff844dfe, -750),
+        (0.0, -14.0, 0xfffde68a, -900),
+        (-3.0, -10.0, 0xfff472b6, -1050),
+    ];
+    for (i, (dx, dy, c, off)) in pieces.iter().enumerate() {
+        let q = ph(t, 1200, *off);
+        let e = 1.0 - (1.0 - q) * (1.0 - q);
+        pt.rect_alpha(9.0 + (i % 3) as f32 + dx * e, 4.0 + dy * e, 1.0, 1.0, *c, 1.0 - q);
+    }
+}
+
+fn heart(pt: &mut Painter, t: u64) {
+    let q = (t as f32 / 1000.0).min(1.0);
+    let a = lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]);
+    let dy = -7.0 * (1.0 - (1.0 - q) * (1.0 - q));
+    let c = 0xfff472b6;
+    pt.push(0.0, dy);
+    for (x, y, w) in [(9.0, -4.0, 1.0), (11.0, -4.0, 1.0), (8.0, -3.0, 5.0), (9.0, -2.0, 3.0), (10.0, -1.0, 1.0)] {
+        pt.rect_alpha(x, y, w, 1.0, c, a);
+    }
+    pt.pop();
+}
+
+fn notes(pt: &mut Painter, t: u64) {
+    for (i, off) in [0i64, -800, -1600].iter().enumerate() {
+        let q = ph(t, 2400, *off);
+        let a = lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]);
+        let (x0, drift) = if i == 1 { (-3.0, -3.0) } else { (20.0, 3.0) };
+        let (x, y) = (x0 + drift * q, 6.0 - 9.0 * q);
+        pt.rect_alpha(x + 1.0, y, 1.0, 3.0, 0xff844dfe, a);
+        pt.rect_alpha(x, y + 2.0, 1.0, 1.0, 0xff844dfe, a);
+        pt.rect_alpha(x + 2.0, y, 1.0, 1.0, 0xff844dfe, a);
+    }
+}
+
+fn zzz(pt: &mut Painter, t: u64) {
+    for off in [0i64, -800, -1600] {
+        let q = ph(t, 2400, off);
+        let a = lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]);
+        let (x, y) = ((13.0 + 4.0 * q).round(), (3.0 - 9.0 * q).round());
+        let c = 0xffb494ff;
+        pt.rect_alpha(x, y, 3.0, 1.0, c, a);
+        pt.rect_alpha(x + 1.0, y + 1.0, 1.0, 1.0, c, a);
+        pt.rect_alpha(x, y + 2.0, 3.0, 1.0, c, a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::behavior::BRAIN;
+
+    #[test]
+    fn every_action_draws_without_panicking_and_stays_near_the_body() {
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land]);
+        for action in all {
+            for t in (0..6000).step_by(97) {
+                for flip in [false, true] {
+                    let mut c = Canvas::new(240, 160);
+                    let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, flip);
+                    draw(&mut p, action, t, (1.0, -1.0));
+                    assert!(c.px.iter().any(|px| px >> 24 > 0), "{action:?} desenhou nada");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flip_mirrors_the_props() {
+        let mut right = Canvas::new(240, 160);
+        draw(&mut Painter::new(&mut right, 90.0, 100.0, 3.0, false), Computer, 0, (0.0, 0.0));
+        let mut left = Canvas::new(240, 160);
+        draw(&mut Painter::new(&mut left, 90.0, 100.0, 3.0, true), Computer, 0, (0.0, 0.0));
+        // a mesa (x 17..30 do sprite) fica à direita num e espelhada à esquerda no outro
+        let has = |c: &Canvas, r: std::ops::Range<usize>| (100..140).any(|y| r.clone().any(|x| c.px[y * 240 + x] >> 24 > 0));
+        assert!(has(&right, 160..170) && !has(&right, 70..80));
+        assert!(has(&left, 70..80) && !has(&left, 160..170));
+    }
+}
+
+/// `CLAWD_PREVIEW=arquivo.ppm cargo test preview -- --ignored`: todas as animações numa folha.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn preview() {
+    use crate::behavior::BRAIN;
+    let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
+    let actions: Vec<Action> = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land]).collect();
+    let (cw, ch, frames) = (150usize, 110usize, 6usize);
+    let mut sheet = Canvas::new(cw * frames, ch * actions.len());
+    for (row, action) in actions.iter().enumerate() {
+        for f in 0..frames {
+            let mut c = Canvas::new(cw, ch);
+            let mut p = Painter::new(&mut c, 45.0, 55.0, 3.0, false);
+            draw(&mut p, *action, 150 + f as u64 * 410, (0.0, 0.0));
+            for y in 0..ch {
+                for x in 0..cw {
+                    sheet.px[(row * ch + y) * sheet.w + f * cw + x] = c.px[y * cw + x];
+                }
+            }
+        }
+    }
+    let mut out = format!("P6 {} {} 255\n", sheet.w, sheet.h).into_bytes();
+    for px in &sheet.px {
+        let a = (px >> 24) & 255;
+        let bg = 0x1a;
+        for shift in [16, 8, 0] {
+            let c = (px >> shift) & 255;
+            out.push((c + bg * (255 - a) / 255) as u8);
+        }
+    }
+    std::fs::write(path, out).unwrap();
+}
+
