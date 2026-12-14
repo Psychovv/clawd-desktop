@@ -4,6 +4,7 @@
 use crate::agents::{Agent, AgentEvent, Board, Mood, Reaction, Work};
 use crate::behavior::{self, Action, Perch, PickOptions};
 use crate::geom::{clamp, Rect};
+use crate::net::{Flight, Side};
 use crate::rng::Rng;
 use crate::sprite;
 
@@ -76,6 +77,9 @@ pub struct Frame<'a> {
     pub bubble: Option<&'a str>,
     /// Acabou de levar chicotada: tudo mais rápido (desenha os risquinhos de velocidade).
     pub turbo: bool,
+    pub body: u32,
+    /// Plaquinha em cima dele (o nome do dono, quando é visitante).
+    pub tag: Option<&'a str>,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -83,6 +87,22 @@ const TURBO_MS: u64 = 12_000;
 const TURBO_SPEED: f32 = 2.2;
 const OUCH_LINES: [&str; 5] = ["ai! vou mais rápido!", "tá bom, tá bom! acelerando!", "ui! modo turbo!", "sim, chefe! mais rápido!", "ai! já tô indo!"];
 const OUCH_WORK_LINES: [&str; 3] = ["ai! vou programar mais rápido!", "ui! compilando mais rápido!", "tá bom! digitando mais rápido!"];
+
+/// Modo online: arremessado com pelo menos essa velocidade (pixels do sprite por ms) contra a
+/// borda da tela, ele sai por ela e vai para o PC de um colega.
+pub const EXIT_SPEED: f32 = 0.35;
+/// Visita: quanto tempo ele fica na tela do colega antes de voltar sozinho.
+const VISIT_MIN_MS: u64 = 60_000;
+const VISIT_MAX_MS: u64 = 120_000;
+
+/// O que aconteceu ao soltar o botão do mouse em cima dele.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Released {
+    Nothing,
+    Thrown,
+    Pet,
+    Whip,
+}
 
 /// Velocidade da caminhada, em pixels do sprite por ms.
 const WALK_SPEED: f32 = 0.04;
@@ -122,6 +142,18 @@ pub struct Sim {
     pub silent: bool,
     /// Clique nele dá chicotada em vez de carinho.
     pub whip_mode: bool,
+    /// Modo online: pode sair pelas bordas da tela.
+    pub online: bool,
+    /// Cor do corpo e plaquinha com o nome (visitantes do modo online).
+    pub body: u32,
+    pub tag: Option<String>,
+    /// Está na tela de outro PC (não desenha nem se mexe aqui).
+    away: bool,
+    exit: Option<Flight>,
+    /// Visitante: hora de voltar para casa.
+    leave_at: Option<u64>,
+    /// Logo depois de chegar ele não sai de novo (nem se bater na borda).
+    no_exit_until: u64,
     action: Action,
     prev: Option<Action>,
     started: u64,
@@ -177,6 +209,13 @@ impl Sim {
             multi_monitor: true,
             silent: false,
             whip_mode: false,
+            online: false,
+            body: sprite::ORANGE,
+            tag: None,
+            away: false,
+            exit: None,
+            leave_at: None,
+            no_exit_until: 0,
             action: Action::Idle,
             prev: None,
             started: now,
@@ -244,6 +283,8 @@ impl Sim {
             eyes: (ex, ey),
             bubble: self.bubble.as_ref().filter(|(_, until)| *until > self.now).map(|(s, _)| s.as_str()),
             turbo: self.turbo(),
+            body: self.body,
+            tag: self.tag.as_deref(),
         }
     }
 
@@ -252,7 +293,7 @@ impl Sim {
     }
 
     /// Fala por conta própria (o silencioso cala isto).
-    fn chat(&mut self, text: &str, now: u64) {
+    pub fn chat(&mut self, text: &str, now: u64) {
         if !self.silent {
             self.say(text, now);
         }
@@ -340,8 +381,9 @@ impl Sim {
         self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false, trail: Vec::new() });
     }
 
-    pub fn release(&mut self, d: &impl Desktop, now: u64) {
-        let Some(drag) = self.drag.take() else { return };
+    pub fn release(&mut self, d: &impl Desktop, now: u64) -> Released {
+        let Some(drag) = self.drag.take() else { return Released::Nothing };
+        let _ = d;
         if drag.moved {
             self.fall(now);
             // A força vem de como o mouse andava nos últimos ~100 ms.
@@ -360,16 +402,80 @@ impl Sim {
                     }
                 }
             }
+            Released::Thrown
         } else if self.whip_mode {
             self.whip(now);
+            Released::Whip
         } else if !behavior::airborne(self.action) {
             self.start(Action::Pet, now);
             let mut r = || self.rng.next();
             if let Some(line) = behavior::phrase(Action::Pet, &mut r) {
                 self.say(line, now);
             }
+            Released::Pet
+        } else {
+            Released::Nothing
         }
-        let _ = d;
+    }
+
+    /* ---------- Online ---------- */
+
+    pub fn is_away(&self) -> bool {
+        self.away
+    }
+
+    /// Saiu pela borda da tela agora: para onde e como (o app manda para o colega).
+    pub fn take_exit(&mut self) -> Option<Flight> {
+        self.exit.take()
+    }
+
+    /// Chega voando pela borda (`flight.side` é a borda por onde saiu do outro PC).
+    pub fn enter(&mut self, d: &impl Desktop, flight: Flight, now: u64) {
+        let (w, h) = self.size();
+        let screen = screen_bounds(&d.monitors());
+        let side = flight.side.opposite();
+        // entra mais devagar do que saiu, para não atravessar a tela de uma vez
+        let speed = (flight.vx.abs() * 0.5).clamp(0.3, 0.6) * self.scale;
+        // entra pela altura em que saiu, mas nunca fora da área útil do monitor da borda
+        let edge_x = if side == Side::Left { screen.left + 1.0 } else { screen.right - w - 1.0 };
+        let work = d.work_area(edge_x + w / 2.0, screen.top + flight.y * screen.height());
+        self.away = false;
+        self.exit = None;
+        self.drag = None;
+        self.no_exit_until = now + 2000;
+        self.fall(now);
+        self.x = edge_x;
+        self.feet = clamp(screen.top + flight.y * screen.height(), work.top + h + 2.0, work.bottom);
+        self.vx = if side == Side::Left { speed } else { -speed };
+        self.vy = flight.vy * self.scale;
+        self.facing = if self.vx > 0.0 { 1 } else { -1 };
+    }
+
+    /// Visitante: fica um tempo e depois volta para casa sozinho.
+    pub fn visit(&mut self, now: u64) {
+        self.leave_at = Some(now + VISIT_MIN_MS + (self.rng.next() * (VISIT_MAX_MS - VISIT_MIN_MS) as f32) as u64);
+    }
+
+    /// Visitante: vai embora agora (pula para fora pela borda mais perto).
+    pub fn go_home(&mut self, now: u64) {
+        self.leave_at = Some(now);
+    }
+
+    fn leap_out(&mut self, d: &impl Desktop, now: u64) {
+        let (w, _) = self.size();
+        let screen = screen_bounds(&d.monitors());
+        let right = self.x + w / 2.0 > (screen.left + screen.right) / 2.0;
+        self.fall(now);
+        self.vx = if right { 1.5 } else { -1.5 } * self.scale;
+        self.vy = -0.7 * self.scale;
+        self.facing = if right { 1 } else { -1 };
+        self.chat("tchau!", now);
+    }
+
+    /// Força a volta (o colega sumiu da rede, ou ninguém pegou ele): reaparece aqui.
+    pub fn come_back(&mut self, d: &impl Desktop, side: Side, now: u64) {
+        let flight = Flight { side: side.opposite(), y: 0.5, vx: 0.8, vy: -0.4 };
+        self.enter(d, flight, now);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -442,6 +548,14 @@ impl Sim {
     pub fn tick(&mut self, d: &impl Desktop, now: u64) {
         let dt = (now.saturating_sub(self.now) as f32).min(100.0);
         self.now = now;
+        if self.away {
+            self.board.expire(now);
+            return;
+        }
+        if self.leave_at.is_some_and(|t| now >= t) && !self.busy() {
+            self.leave_at = Some(now + 4000);
+            self.leap_out(d, now);
+        }
         self.clock += (dt * self.speed()) as f64;
         self.board.expire(now);
         let (w, h) = self.size();
@@ -551,6 +665,14 @@ impl Sim {
                 self.vx *= 1.0 - AIR_DRAG * dt;
                 self.x += self.vx * dt;
                 if self.x < screen.left || self.x + w > screen.right {
+                    if self.online && now >= self.no_exit_until && self.vx.abs() >= EXIT_SPEED * self.scale {
+                        let side = if self.x < screen.left { Side::Left } else { Side::Right };
+                        let y = ((self.feet - screen.top) / screen.height()).clamp(0.0, 1.0);
+                        self.exit = Some(Flight { side, y, vx: self.vx / self.scale, vy: self.vy / self.scale });
+                        self.away = true;
+                        self.bubble = None;
+                        return;
+                    }
                     self.x = clamp(self.x, screen.left, screen.right - w);
                     self.vx = -self.vx * BOUNCE_WALL;
                     self.facing = if self.vx >= 0.0 { 1 } else { -1 };
@@ -1077,6 +1199,85 @@ mod tests {
         let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"Notification","session_id":"s","message":"Claude needs your permission"}}"#).unwrap();
         sim.agent_event(&ev, t);
         assert_eq!(sim.frame(&d).bubble, Some("Claude precisa de você!"));
+    }
+
+    #[test]
+    fn online_a_strong_throw_leaves_through_the_edge() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.online = true;
+        let mut t = fling(&mut sim, &d, (1500.0, 500.0), (1850.0, 450.0), 100);
+        let mut exit = None;
+        for _ in 0..200 {
+            t += 16;
+            sim.tick(&d, t);
+            if let Some(f) = sim.take_exit() {
+                exit = Some(f);
+                break;
+            }
+        }
+        let f = exit.expect("não saiu pela borda");
+        assert_eq!(f.side, Side::Right);
+        assert!(f.vx > EXIT_SPEED && f.y > 0.0 && f.y < 1.0, "{f:?}");
+        assert!(sim.is_away());
+        // longe, ele não se mexe nem cai
+        let (x, feet) = (sim.x, sim.feet);
+        run(&mut sim, &d, t, 2000);
+        assert_eq!((sim.x, sim.feet), (x, feet));
+
+        // um arremesso fraco só quica
+        let mut soft = Sim::new(&d, 3.0, 1, 0);
+        soft.online = true;
+        let mut t = fling(&mut soft, &d, (1700.0, 900.0), (1760.0, 900.0), 300);
+        for _ in 0..300 {
+            t += 16;
+            soft.tick(&d, t);
+            assert!(soft.take_exit().is_none());
+        }
+    }
+
+    #[test]
+    fn a_visitor_flies_in_from_the_other_side_and_later_goes_home() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.online = true;
+        // saiu pela direita do outro PC: entra pela esquerda daqui
+        sim.enter(&d, Flight { side: Side::Right, y: 0.4, vx: 0.9, vy: -0.1 }, 0);
+        assert!(sim.x < 10.0 && sim.vx > 0.0);
+        let t = run(&mut sim, &d, 0, 3000);
+        assert!(sim.x > 100.0, "x={}", sim.x);
+        assert_eq!(sim.feet, 1040.0);
+        assert!(sim.take_exit().is_none());
+
+        sim.visit(t);
+        sim.go_home(t);
+        let mut t = t;
+        let mut exit = None;
+        for _ in 0..2000 {
+            t += 16;
+            sim.tick(&d, t);
+            if let Some(f) = sim.take_exit() {
+                exit = Some(f);
+                break;
+            }
+        }
+        assert!(exit.is_some(), "não foi embora");
+    }
+
+    #[test]
+    fn coming_back_lands_at_home() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.online = true;
+        sim.away = true;
+        sim.come_back(&d, Side::Right, 0);
+        assert!(!sim.is_away());
+        run(&mut sim, &d, 0, 3000);
+        assert_eq!(sim.feet, 1040.0);
+        assert!(sim.x + sim.size().0 <= 1920.0);
     }
 
     #[test]
