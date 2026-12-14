@@ -7,6 +7,7 @@ mod prompt;
 mod setup_win;
 mod system;
 mod text;
+mod updater;
 
 pub use app::run;
 
