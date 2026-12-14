@@ -47,11 +47,21 @@ pub struct Flight {
     pub vy: f32,
 }
 
+/// Como o seu Clawd aparece na tela dos outros.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// Cor do corpo (0xffRRGGBB).
+    pub color: u32,
+    /// Tamanho do menu (2 = Pequeno … 5 = Enorme, 8 = Troll).
+    pub size: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Hi { id: u64, name: String },
     /// `note`: recado que o Clawd leva junto.
-    Throw { id: u64, seq: u64, name: String, flight: Flight, note: Option<String> },
+    /// `look`: cor e tamanho (versões antigas não mandam).
+    Throw { id: u64, seq: u64, name: String, flight: Flight, note: Option<String>, look: Option<Look> },
     Back { id: u64, seq: u64, flight: Flight, pets: u32, whips: u32 },
     Say { id: u64, text: String },
     /// Recado direto (o seu Clawd não pôde levar), com confirmação.
@@ -88,8 +98,12 @@ pub fn encode(m: &Msg) -> String {
     let id_str = |id: &u64| id.to_string();
     let v = match m {
         Msg::Hi { id, name } => json!({ "t": "hi", "v": 1, "id": id_str(id), "name": name }),
-        Msg::Throw { id, seq, name, flight, note } => {
+        Msg::Throw { id, seq, name, flight, note, look } => {
             let mut v = json!({ "t": "throw", "id": id_str(id), "seq": seq, "name": name, "f": flight_json(flight) });
+            if let Some(l) = look {
+                v["color"] = json!(l.color & 0xff_ffff);
+                v["size"] = json!(l.size);
+            }
             if let Some(n) = note {
                 v["note"] = json!(n);
             }
@@ -124,6 +138,10 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             name: text("name", MAX_NAME)?,
             flight: flight_from(v.get("f")?)?,
             note: text("note", MAX_NOTE).filter(|t| !t.is_empty()),
+            look: v.get("color").and_then(Value::as_u64).map(|c| Look {
+                color: 0xff00_0000 | (c as u32 & 0xff_ffff),
+                size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
+            }),
         },
         "back" => Msg::Back { id, seq: seq()?, flight: flight_from(v.get("f")?)?, pets: count("pets"), whips: count("whips") },
         "say" => Msg::Say { id, text: text("text", MAX_TEXT).filter(|t| !t.is_empty())? },
@@ -167,7 +185,7 @@ pub enum Event {
     PeerUp(Peer),
     PeerDown(Peer),
     /// O Clawd de um colega chegou na sua tela.
-    Arrive { from: Peer, name: String, flight: Flight, note: Option<String> },
+    Arrive { from: Peer, name: String, flight: Flight, note: Option<String>, look: Option<Look> },
     /// O seu Clawd voltou da tela de um colega.
     Returned { from: Peer, flight: Flight, pets: u32, whips: u32 },
     Say { from: Peer, text: String },
@@ -198,6 +216,8 @@ pub struct Lan {
     manual: Vec<SocketAddr>,
     /// Endereços de aviso da rede (o da rede toda, 255.255.255.255, mais os de cada placa).
     pub broadcasts: Vec<SocketAddr>,
+    /// Cor e tamanho que vão junto quando o Clawd é arremessado.
+    pub look: Look,
     seq: u64,
     pending: Vec<Pending>,
     seen: Vec<(u64, u64)>,
@@ -217,6 +237,7 @@ impl Lan {
             peers: Vec::new(),
             manual: Vec::new(),
             broadcasts: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port)],
+            look: Look { color: crate::sprite::ORANGE, size: 3 },
             seq: 0,
             pending: Vec::new(),
             seen: Vec::new(),
@@ -264,7 +285,8 @@ impl Lan {
     pub fn send_throw(&mut self, to: u64, flight: Flight, note: Option<&str>, now: u64) -> bool {
         let (id, name) = (self.id, self.name.clone());
         let note = note.map(|n| clean(n, MAX_NOTE)).filter(|n| !n.is_empty());
-        self.send_reliable(to, Kind::Throw, |seq| Msg::Throw { id, seq, name, flight, note }, now)
+        let look = Some(self.look);
+        self.send_reliable(to, Kind::Throw, |seq| Msg::Throw { id, seq, name, flight, note, look }, now)
     }
 
     /// Recado direto, sem o Clawd levar.
@@ -407,9 +429,9 @@ impl Lan {
             true
         };
         match msg {
-            Msg::Throw { seq, name, flight, note, .. } => {
+            Msg::Throw { seq, name, flight, note, look, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::Arrive { from: peer, name, flight, note });
+                    events.push(Event::Arrive { from: peer, name, flight, note, look });
                 }
             }
             Msg::Note { seq, text, .. } => {
@@ -440,8 +462,8 @@ mod tests {
     fn messages_round_trip() {
         let all = [
             Msg::Hi { id: 1, name: "Vini".into() },
-            Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None },
-            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()) },
+            Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None },
+            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5 }) },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
             Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5 },
             Msg::Say { id: 2, text: "o Claude do Vini terminou!".into() },
@@ -462,6 +484,11 @@ mod tests {
         assert_eq!(decode(&vec![b' '; 5000]), None);
         let m = decode("{\"t\":\"hi\",\"id\":\"1\",\"name\":\"a\\u0007b muito muito muito comprido\"}".as_bytes()).unwrap();
         assert_eq!(m, Msg::Hi { id: 1, name: "ab muito muito muito".into() });
+        // versão antiga (sem cor): sem look; tamanho absurdo vira um válido
+        let old = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
+        assert!(matches!(old, Msg::Throw { look: None, .. }));
+        let big = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","color":4294967295,"size":99,"f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
+        assert!(matches!(big, Msg::Throw { look: Some(Look { color: 0xffffffff, size: 8 }), .. }));
         let wild = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":9,"vx":99,"vy":-99}}"#).unwrap();
         let Msg::Throw { flight, .. } = wild else { panic!() };
         assert_eq!((flight.y, flight.vx, flight.vy), (1.0, 3.0, -3.0));
