@@ -26,7 +26,7 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
-- **Botão direito** abre o menu: pausar, tamanho, ficar parado, pular entre monitores, silencioso,
+- **Botão direito** abre o menu: pausar, tamanho (até o **Troll**, gigante), cor, ficar parado, pular entre monitores, silencioso,
   chicote, reagir aos agentes, modo online, conectar e desconectar, sair.
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
@@ -55,6 +55,9 @@ Jogue o seu Clawd para o PC de um colega da mesma rede (Wi-Fi do escritório, ca
    monitores). Ele aparece voando na tela do colega, de outra cor e com o seu nome em cima.
 4. Lá o colega pode fazer carinho, arrastar ou dar chicotadas. Depois de 1 a 2 minutos ele pula
    de volta e conta o que aconteceu ("Ana me deu 3 carinhos!").
+
+O seu Clawd aparece para os colegas com a **cor** e o **tamanho** que você escolheu no menu (sim, o
+Troll chega Troll na tela deles).
 
 Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mesmo offline). Em cada pessoa:
 
