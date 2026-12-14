@@ -56,6 +56,18 @@ Jogue o seu Clawd para o PC de um colega da mesma rede (Wi-Fi do escritório, ca
 4. Lá o colega pode fazer carinho, arrastar ou dar chicotadas. Depois de 1 a 2 minutos ele pula
    de volta e conta o que aconteceu ("Ana me deu 3 carinhos!").
 
+Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mesmo offline). Em cada pessoa:
+
+- **Mandar mensagem…**: o seu Clawd vai voando levar o recado e fala no balão ("Vinicius diz: bora
+  almoçar?"). O recado fica uns 10 segundos e aparece mesmo no modo silencioso. Quando ele volta, avisa
+  "entreguei o recado!". Se ele já estiver fora, o recado vai direto e o Clawd de lá fala.
+- **Mandar meu Clawd visitar**: vai agora para essa pessoa.
+- **Devolver o Clawd de…**: aparece quando o Clawd dela está na sua tela.
+- **Remover este IP**: para os IPs adicionados em "Conectar por IP".
+
+**Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
+trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
+
 Mais coisas:
 
 - Com vários colegas online, a borda da direita manda para o próximo e a da esquerda para o anterior.
