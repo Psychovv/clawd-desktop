@@ -31,7 +31,7 @@ use crate::canvas::Canvas;
 use crate::net::{self, Event, Flight, Kind, Lan, Side};
 use crate::render::{self, Placed};
 use crate::rng::Rng;
-use crate::sim::{Desktop, Released, Sim};
+use crate::sim::{self, Desktop, Meet, Released, Sim};
 use crate::sprite::{self, Painter};
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -266,6 +266,9 @@ struct App {
     trip: Option<Trip>,
     next_auto: u64,
     rng: Rng,
+    /// Próxima brincadeira entre o seu Clawd e um visitante.
+    next_meet: u64,
+    first_meet: bool,
 }
 
 thread_local! {
@@ -387,6 +390,8 @@ pub fn run() {
             trip: None,
             next_auto: 0,
             rng: Rng::new(seed ^ 0x5eed),
+            next_meet: 0,
+            first_meet: false,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         add_tray(tray, icon, false);
@@ -525,6 +530,8 @@ impl App {
             i += 1;
         }
 
+        self.meet(now);
+
         if now - self.last_topmost >= 2000 {
             self.last_topmost = now;
             for b in self.bodies_mut() {
@@ -641,6 +648,40 @@ impl App {
                 self.home.sim.chat("cansei de esperar… voltei!", now);
             }
         }
+    }
+
+    /// Seu Clawd e um visitante no mesmo chão: de vez em quando brincam juntos.
+    fn meet(&mut self, now: u64) {
+        if self.guests.is_empty() || now < self.next_meet {
+            return;
+        }
+        let home = &self.home.sim;
+        let ready: Vec<usize> = (0..self.guests.len())
+            .filter(|&i| {
+                let g = &self.guests[i].sim;
+                home.can_meet(now) && g.can_meet(now) && sim::same_floor(home, g, &self.desk)
+            })
+            .collect();
+        if ready.is_empty() {
+            self.next_meet = now + 3000;
+            return;
+        }
+        let i = ready[((self.rng.next() * ready.len() as f32) as usize).min(ready.len() - 1)];
+        let kind = if self.first_meet {
+            Meet::Hello
+        } else {
+            Meet::ALL[((self.rng.next() * Meet::ALL.len() as f32) as usize).min(Meet::ALL.len() - 1)]
+        };
+        self.first_meet = false;
+        let guest = &mut self.guests[i];
+        let guest_name = guest.sim.tag.clone().unwrap_or_default();
+        // às vezes é o visitante que puxa a brincadeira
+        if self.rng.chance(0.5) {
+            sim::meet_up(&mut self.home.sim, &mut guest.sim, &self.desk, kind, (&self.cfg.name, &guest_name), now);
+        } else {
+            sim::meet_up(&mut guest.sim, &mut self.home.sim, &self.desk, kind, (&guest_name, &self.cfg.name), now);
+        }
+        self.next_meet = now + 25_000 + (self.rng.next() * 25_000.0) as u64;
     }
 
     fn roll_auto(&mut self, now: u64) {
@@ -848,6 +889,9 @@ impl App {
                 }
                 sim.tag = Some(name);
                 self.guests.push(Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 })));
+                // chegou visita: dá um oi logo que ela pousar
+                self.next_meet = now + 3000;
+                self.first_meet = true;
                 self.sync_own();
             }
             Event::Returned { from, flight, pets, whips } => {
