@@ -19,6 +19,9 @@ pub struct Config {
     pub reduced: bool,
     /// Pode pular para os outros monitores.
     pub monitors: bool,
+    pub silent: bool,
+    /// Clique no Clawd dá chicotada.
+    pub whip: bool,
 }
 
 impl Config {
@@ -34,12 +37,14 @@ impl Config {
             paused: v["paused"].as_bool().unwrap_or(false),
             reduced: v["reduced"].as_bool().unwrap_or(false),
             monitors: v["monitors"].as_bool().unwrap_or(true),
+            silent: v["silent"].as_bool().unwrap_or(false),
+            whip: v["whip"].as_bool().unwrap_or(false),
         }
     }
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

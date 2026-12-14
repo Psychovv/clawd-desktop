@@ -42,6 +42,8 @@ mod cmd {
     pub const REACT: usize = 2;
     pub const STILL: usize = 3;
     pub const MONITORS: usize = 4;
+    pub const SILENT: usize = 5;
+    pub const WHIP: usize = 6;
     pub const SIZE: usize = 10; // 10 + tamanho
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -53,6 +55,7 @@ struct App {
     hwnd: HWND,
     tray: HWND,
     icon: HICON,
+    whip_cursor: HCURSOR,
     desk: WinDesktop,
     sim: Sim,
     canvas: Canvas,
@@ -157,12 +160,15 @@ pub fn run() {
         sim.react_to_agents = cfg.react;
         sim.reduced_motion = cfg.reduced;
         sim.multi_monitor = cfg.monitors;
+        sim.silent = cfg.silent;
+        sim.whip_mode = cfg.whip;
 
         let mem_dc = CreateCompatibleDC(null_mut());
         let app = App {
             hwnd,
             tray,
             icon,
+            whip_cursor: make_whip_cursor(),
             desk,
             sim,
             canvas: Canvas::new(1, 1),
@@ -377,6 +383,22 @@ impl App {
                 self.sim.reduced_motion = self.cfg.reduced;
                 self.cfg.save();
             }
+            cmd::SILENT => {
+                self.cfg.silent = !self.cfg.silent;
+                self.sim.silent = self.cfg.silent;
+                if self.cfg.silent {
+                    self.sim.hush();
+                }
+                self.cfg.save();
+            }
+            cmd::WHIP => {
+                self.cfg.whip = !self.cfg.whip;
+                self.sim.whip_mode = self.cfg.whip;
+                self.cfg.save();
+                if self.cfg.whip {
+                    self.sim.say("ih… o chicote não!", now);
+                }
+            }
             cmd::MONITORS => {
                 self.cfg.monitors = !self.cfg.monitors;
                 self.sim.multi_monitor = self.cfg.monitors;
@@ -422,6 +444,7 @@ impl Drop for App {
             }
             DeleteDC(self.mem_dc);
             DestroyIcon(self.icon);
+            DestroyCursor(self.whip_cursor);
         }
     }
 }
@@ -458,20 +481,14 @@ fn remove_tray(tray: HWND) {
     }
 }
 
-/// Ícone da bandeja: o próprio Clawd, desenhado na hora.
-fn make_icon() -> HICON {
+/// Transforma um desenho num ícone (ou cursor, com o ponto quente em `hot`). Nulo se falhar.
+fn icon_from(canvas: &Canvas, is_icon: bool, hot: (u32, u32)) -> HICON {
     unsafe {
-        let size = GetSystemMetrics(SM_CXSMICON).max(16);
-        let mut canvas = Canvas::new(size as usize, size as usize);
-        let s = size as f32 / 16.0;
-        {
-            let mut p = Painter::new(&mut canvas, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - 6.0 * s, s, false);
-            sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
-        }
+        let (w, h) = (canvas.w as i32, canvas.h as i32);
         let mut bmi: BITMAPINFO = zeroed();
         bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = size;
-        bmi.bmiHeader.biHeight = -size;
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
@@ -480,20 +497,64 @@ fn make_icon() -> HICON {
         let color = CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
         ReleaseDC(null_mut(), screen);
         if color.is_null() || bits.is_null() {
-            return LoadIconW(null_mut(), IDI_APPLICATION);
+            return null_mut();
         }
         std::ptr::copy_nonoverlapping(canvas.px.as_ptr(), bits as *mut u32, canvas.px.len());
-        let zeros = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
-        let mask = CreateBitmap(size, size, 1, 1, zeros.as_ptr() as *const c_void);
-        let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let zeros = vec![0u8; ((w + 15) / 16 * 2 * h) as usize];
+        let mask = CreateBitmap(w, h, 1, 1, zeros.as_ptr() as *const c_void);
+        let info = ICONINFO { fIcon: is_icon as i32, xHotspot: hot.0, yHotspot: hot.1, hbmMask: mask, hbmColor: color };
         let icon = CreateIconIndirect(&info);
         DeleteObject(color as HGDIOBJ);
         DeleteObject(mask as HGDIOBJ);
-        if icon.is_null() {
-            LoadIconW(null_mut(), IDI_APPLICATION)
-        } else {
-            icon
-        }
+        icon
+    }
+}
+
+/// Ícone da bandeja: o próprio Clawd, desenhado na hora.
+fn make_icon() -> HICON {
+    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
+    let mut canvas = Canvas::new(size as usize, size as usize);
+    let s = size as f32 / 16.0;
+    {
+        let mut p = Painter::new(&mut canvas, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - 6.0 * s, s, false);
+        sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
+    }
+    let icon = icon_from(&canvas, true, (0, 0));
+    if icon.is_null() {
+        unsafe { LoadIconW(null_mut(), IDI_APPLICATION) }
+    } else {
+        icon
+    }
+}
+
+/// Cursor de chicotinho (modo Chicote), em pixel art. A ponta da corda é o ponto do clique.
+fn make_whip_cursor() -> HCURSOR {
+    let size = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32);
+    let u = size / 32;
+    let mut c = Canvas::new(size as usize, size as usize);
+    let px = |c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32| c.fill(x * u, y * u, (x + w) * u, (y + h) * u, color);
+    // contorno escuro para aparecer em qualquer fundo, depois as cores
+    let handle = [(2, 27), (3, 26), (4, 25), (5, 24), (6, 23), (7, 22), (8, 21)];
+    let lash = [(10, 20), (12, 19), (14, 17), (15, 15), (16, 13), (18, 11), (20, 10), (22, 9), (24, 7), (25, 5), (26, 3)];
+    for &(x, y) in &handle {
+        px(&mut c, x - 1, y - 1, 4, 4, 0xff120b06);
+    }
+    for &(x, y) in &lash {
+        px(&mut c, x - 1, y - 1, 4, 3, 0xff120b06);
+    }
+    for &(x, y) in &handle {
+        px(&mut c, x, y, 2, 2, 0xff5c3a1e);
+    }
+    px(&mut c, 2, 28, 2, 1, 0xff3b2516);
+    for &(x, y) in &lash {
+        px(&mut c, x, y, 2, 1, 0xffb07a4a);
+    }
+    px(&mut c, 27, 2, 1, 1, 0xfffde68a);
+    let cursor = icon_from(&c, false, ((27 * u) as u32, (2 * u) as u32));
+    if cursor.is_null() {
+        unsafe { LoadCursorW(null_mut(), IDC_HAND) }
+    } else {
+        cursor
     }
 }
 
@@ -505,6 +566,8 @@ fn show_menu() {
         react: bool,
         still: bool,
         monitors: bool,
+        silent: bool,
+        whip: bool,
         size: u8,
         busy: bool,
     }
@@ -515,6 +578,8 @@ fn show_menu() {
         react: a.cfg.react,
         still: a.cfg.reduced,
         monitors: a.cfg.monitors,
+        silent: a.cfg.silent,
+        whip: a.cfg.whip,
         size: a.cfg.size,
         busy: a.setup_running,
     }) else {
@@ -538,6 +603,8 @@ fn show_menu() {
         item(menu, MF_POPUP, sizes as usize, "Tamanho");
         item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
         item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
+        item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");
+        item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let busy = if st.busy { MF_GRAYED } else { 0 };
@@ -581,6 +648,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
+        WM_SETCURSOR => {
+            if let Some(Some(cursor)) = with_app(|a| (a.cfg.whip && hwnd == a.hwnd).then_some(a.whip_cursor)) {
+                SetCursor(cursor);
+                return 1;
+            }
+        }
         WM_LBUTTONDOWN => {
             with_app(|a| a.mouse_down(loword(lp), hiword(lp)));
             return 0;

@@ -26,8 +26,13 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
-- **Botão direito** abre o menu: pausar, tamanho, ficar parado, pular entre monitores, reagir aos agentes,
-  conectar e desconectar, sair.
+- **Botão direito** abre o menu: pausar, tamanho, ficar parado, pular entre monitores, silencioso,
+  chicote, reagir aos agentes, conectar e desconectar, sair.
+- **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
+  você mexe nele e avisa quando o agente precisa de você.
+- **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
+  Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
+  12 segundos, com risquinhos de velocidade.
 
 Com mais de um monitor, de vez em quando ele dá um pulão para o monitor do lado. Dá para desligar em
 **Pular entre monitores**.
