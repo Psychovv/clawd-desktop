@@ -1436,6 +1436,8 @@ mod tests {
         guest.x = 1200.0;
         home.start(Action::Idle, t);
         guest.start(Action::Idle, t);
+        home.hush();
+        guest.hush();
         assert!(home.can_meet(t) && guest.can_meet(t) && same_floor(&home, &guest, &d));
         meet_up(&mut home, &mut guest, &d, Meet::Dance, ("Vini", "Ana"), t);
         let mut t = t;
@@ -1455,6 +1457,8 @@ mod tests {
         assert!(home.x < guest.x && guest.x - home.x < w * 1.3, "home={} guest={}", home.x, guest.x);
         assert_eq!((home.facing, guest.facing), (1, -1));
         assert_eq!(home.frame(&d).bubble, Some("dança comigo, Ana!"));
+        // falando (um recado, por exemplo), ele não começa outra brincadeira
+        assert!(!home.can_meet(t));
     }
 
     #[test]
