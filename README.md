@@ -27,7 +27,7 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
 - **Botão direito** abre o menu: pausar, tamanho, ficar parado, pular entre monitores, silencioso,
-  chicote, reagir aos agentes, conectar e desconectar, sair.
+  chicote, reagir aos agentes, modo online, conectar e desconectar, sair.
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
@@ -43,6 +43,28 @@ marque **Ficar parado (sem andar nem pular)** no menu.
 Quando você abre um terminal ou editor (Windows Terminal, app Claude, VS Code, Cursor…), ele pula para
 cima dele, de preferência no que tem "Claude" no título, mesmo antes de conectar os agentes. Janelas maximizadas não têm espaço em
 cima; nesse caso ele fica na barra de tarefas.
+
+## Modo online (rede local)
+
+Jogue o seu Clawd para o PC de um colega da mesma rede (Wi-Fi do escritório, casa…).
+
+1. Os dois ligam **Modo online (rede local)** no menu. Na primeira vez o Windows pergunta sobre o
+   firewall: clique em **Permitir** (rede privada).
+2. Em alguns segundos o menu mostra **Online: nome do colega**.
+3. **Arremesse** o seu Clawd com força para fora da borda da tela (a borda de fora, não a entre os seus
+   monitores). Ele aparece voando na tela do colega, de outra cor e com o seu nome em cima.
+4. Lá o colega pode fazer carinho, arrastar ou dar chicotadas. Depois de 1 a 2 minutos ele pula
+   de volta e conta o que aconteceu ("Ana me deu 3 carinhos!").
+
+Mais coisas:
+
+- Com vários colegas online, a borda da direita manda para o próximo e a da esquerda para o anterior.
+- **Chamar meu Clawd de volta** traz ele na hora. Ele também volta sozinho se o colega fechar o app,
+  se ninguém receber o arremesso ou se um agente seu precisar de você.
+- **Meu nome** muda o nome que aparece para os colegas (começa com o seu usuário do Windows).
+- **Conectar por IP**: se o colega não aparecer (algumas redes bloqueiam os avisos), digite o IP dele
+  (no PC dele: `ipconfig`, linha "Endereço IPv4" do Wi-Fi ou Ethernet).
+- Usa a porta UDP 47474. Só funciona na mesma rede local, nada passa pela internet. Desligado por padrão.
 
 ## Agentes de IA
 
