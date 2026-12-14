@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,12 +24,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::desktop::WinDesktop;
 use super::system::{self, Config};
 use super::text::GdiText;
-use super::{setup_win, wide};
-use crate::agents::{parse_event, work_line, Mood};
+use super::{lan_win, prompt, setup_win, wide};
+use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
+use crate::net::{self, Event, Flight, Kind, Lan, Side};
 use crate::render::{self, Placed};
-use crate::sim::{Desktop, Sim};
+use crate::sim::{Desktop, Released, Sim};
 use crate::sprite::{self, Painter};
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -48,18 +50,39 @@ mod cmd {
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
     pub const AUTOSTART: usize = 30;
+    pub const ONLINE: usize = 40;
+    pub const NAME: usize = 41;
+    pub const ADD_IP: usize = 42;
+    pub const RECALL: usize = 43;
     pub const QUIT: usize = 99;
 }
 
-struct App {
+/// Quantos Clawds de colegas cabem na tela ao mesmo tempo.
+const MAX_GUESTS: usize = 4;
+/// Se o colega não devolver o seu Clawd nesse tempo, ele volta sozinho.
+const AWAY_GIVE_UP_MS: u64 = 180_000;
+/// De quanto em quanto tempo relê as placas de rede (Wi-Fi trocou, cabo entrou…).
+const ADAPTERS_EVERY_MS: u64 = 30_000;
+
+/// Visitante: o Clawd de um colega passeando na sua tela.
+struct Guest {
+    from: u64,
+    pets: u32,
+    whips: u32,
+}
+
+/// Seu Clawd está na tela de um colega.
+struct Away {
+    to: u64,
+    side: Side,
+    since: u64,
+}
+
+/// Uma janela com um Clawd dentro (o seu ou o de um colega).
+struct Body {
     hwnd: HWND,
-    tray: HWND,
-    icon: HICON,
-    whip_cursor: HCURSOR,
-    desk: WinDesktop,
     sim: Sim,
     canvas: Canvas,
-    text: GdiText,
     mem_dc: HDC,
     dib: HBITMAP,
     bits: *mut u32,
@@ -67,233 +90,45 @@ struct App {
     last_fp: u64,
     last_place: (i32, i32, i32, i32),
     placed: Option<Placed>,
-    cfg: Config,
-    clock: Instant,
-    inbox: PathBuf,
-    last_inbox: u64,
-    last_slow: u64,
-    last_windows: u64,
-    last_topmost: u64,
-    fullscreen: bool,
     shown: bool,
-    timer_ms: u32,
-    setup: Arc<Mutex<Option<String>>>,
-    setup_running: bool,
+    guest: Option<Guest>,
 }
 
-thread_local! {
-    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-}
-
-/// Mexe no app se ninguém estiver mexendo (o Windows chama a janela de dentro de menus e caixas).
-fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|cell| cell.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
-}
-
-fn loword(v: isize) -> i32 {
-    (v & 0xffff) as i16 as i32
-}
-
-fn hiword(v: isize) -> i32 {
-    ((v >> 16) & 0xffff) as i16 as i32
-}
-
-pub fn run() {
-    unsafe {
-        let name = wide("Local\\ClawdDesktopApp");
-        let _mutex = CreateMutexW(null(), 1, name.as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            message("O Clawd já está rodando. Procure o ícone dele perto do relógio.");
-            return;
-        }
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
-
-        let instance = GetModuleHandleW(null());
-        let class = wide("ClawdDesktop");
-        let icon = make_icon();
-        let wc = WNDCLASSW {
-            style: 0,
-            lpfnWndProc: Some(wndproc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: instance,
-            hIcon: icon,
-            hCursor: LoadCursorW(null_mut(), IDC_HAND),
-            hbrBackground: null_mut(),
-            lpszMenuName: null(),
-            lpszClassName: class.as_ptr(),
-        };
-        RegisterClassW(&wc);
-        let title = wide("Clawd");
-        let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP,
-            0,
-            0,
-            1,
-            1,
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        );
-        let tray = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), instance, null());
-        if hwnd.is_null() || tray.is_null() {
-            message("Não consegui criar a janela do Clawd.");
-            return;
-        }
-
-        let inbox = crate::inbox_dir();
-        let _ = std::fs::create_dir_all(&inbox);
-        let _ = crate::inbox::drain(&inbox);
-        let cfg = Config::load();
-        let mut desk = WinDesktop::new(hwnd);
-        desk.refresh();
-        let clock = Instant::now();
-        let (cx, cy) = desk.cursor();
-        let scale = scale_for(cfg.size, cx, cy);
-        let seed = GetTickCount64() ^ (hwnd as usize as u64);
-        let mut sim = Sim::new(&desk, scale, seed, 0);
-        sim.react_to_agents = cfg.react;
-        sim.reduced_motion = cfg.reduced;
-        sim.multi_monitor = cfg.monitors;
-        sim.silent = cfg.silent;
-        sim.whip_mode = cfg.whip;
-
-        let mem_dc = CreateCompatibleDC(null_mut());
-        let app = App {
+impl Body {
+    fn new(hwnd: HWND, sim: Sim, guest: Option<Guest>) -> Body {
+        Body {
             hwnd,
-            tray,
-            icon,
-            whip_cursor: make_whip_cursor(),
-            desk,
             sim,
             canvas: Canvas::new(1, 1),
-            text: GdiText::default(),
-            mem_dc,
+            mem_dc: unsafe { CreateCompatibleDC(null_mut()) },
             dib: null_mut(),
             bits: null_mut(),
             dib_size: (0, 0),
             last_fp: 0,
             last_place: (0, 0, 0, 0),
             placed: None,
-            cfg,
-            clock,
-            inbox,
-            last_inbox: 0,
-            last_slow: 0,
-            last_windows: 0,
-            last_topmost: 0,
-            fullscreen: false,
             shown: false,
-            timer_ms: 0,
-            setup: Arc::new(Mutex::new(None)),
-            setup_running: false,
-        };
-        APP.with(|c| *c.borrow_mut() = Some(app));
-        add_tray(tray, icon, false);
-        with_app(|a| {
-            a.set_timer(33);
-            a.tick();
-        });
-
-        let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        remove_tray(tray);
-        APP.with(|c| c.borrow_mut().take());
-    }
-}
-
-fn scale_for(size: u8, x: f32, y: f32) -> f32 {
-    (size as f32 * system::dpi_scale(x, y)).round().max(1.0)
-}
-
-fn message(text: &str) {
-    unsafe {
-        MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Clawd").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
-    }
-}
-
-impl App {
-    fn now(&self) -> u64 {
-        self.clock.elapsed().as_millis() as u64
-    }
-
-    fn set_timer(&mut self, ms: u32) {
-        if ms != self.timer_ms {
-            self.timer_ms = ms;
-            unsafe {
-                SetTimer(self.hwnd, TIMER, ms, None);
-            }
+            guest,
         }
     }
 
-    fn tick(&mut self) {
-        let now = self.now();
-        if now - self.last_inbox >= 250 || self.last_inbox == 0 {
-            self.last_inbox = now;
-            for line in crate::inbox::drain(&self.inbox) {
-                if let Some(ev) = parse_event(&line) {
-                    self.sim.agent_event(&ev, now);
-                }
-            }
+    fn hide(&mut self) {
+        if self.shown {
+            unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+            self.shown = false;
         }
-        if now - self.last_slow >= 1000 {
-            self.last_slow = now;
-            self.fullscreen = system::fullscreen_app();
-            let (w, h) = self.sim.size();
-            let scale = scale_for(self.cfg.size, self.sim.x + w / 2.0, self.sim.feet - h / 2.0);
-            if scale != self.sim.scale && !self.sim.dragging() {
-                self.sim.scale = scale;
-            }
-        }
+    }
 
-        let visible = !self.cfg.paused && !self.fullscreen;
-        if !visible {
-            if self.shown {
-                unsafe { ShowWindow(self.hwnd, SW_HIDE) };
-                self.shown = false;
-            }
-            self.set_timer(250);
+    fn draw(&mut self, desk: &WinDesktop, text: &mut GdiText) {
+        if self.sim.is_away() {
+            self.hide();
+            self.placed = None;
             return;
         }
-
-        if now - self.last_windows >= 300 {
-            self.last_windows = now;
-            self.desk.refresh();
-        }
-        self.sim.tick(&self.desk, now);
-        self.draw();
-
-        if now - self.last_topmost >= 2000 {
-            self.last_topmost = now;
-            unsafe {
-                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            }
-        }
-
-        let action = self.sim.action();
-        let ms = if self.sim.dragging() || behavior::airborne(action) || action == Action::Walk {
-            16
-        } else if action == Action::Sleep {
-            100
-        } else {
-            40
-        };
-        self.set_timer(ms);
-    }
-
-    fn draw(&mut self) {
-        let frame = self.sim.frame(&self.desk);
+        let frame = self.sim.frame(desk);
         let (w, h) = self.sim.size();
-        let work = self.desk.work_area(frame.x + w / 2.0, frame.feet - h / 2.0);
-        let placed = render::render(&mut self.canvas, &frame, self.sim.scale, &work, &mut self.text);
+        let work = desk.work_area(frame.x + w / 2.0, frame.feet - h / 2.0);
+        let placed = render::render(&mut self.canvas, &frame, self.sim.scale, &work, text);
         let fp = self.canvas.fingerprint();
         let place = (placed.left, placed.top, placed.w, placed.h);
         if fp == self.last_fp && place == self.last_place && self.shown {
@@ -338,32 +173,595 @@ impl App {
         self.placed = Some(placed);
     }
 
-    fn mouse_down(&mut self, x: i32, y: i32) {
+    /// Intervalo do relógio que esse Clawd precisa agora.
+    fn timer_ms(&self) -> u32 {
+        let action = self.sim.action();
+        if self.sim.is_away() {
+            250
+        } else if self.sim.dragging() || behavior::airborne(action) || action == Action::Walk {
+            16
+        } else if action == Action::Sleep {
+            100
+        } else {
+            40
+        }
+    }
+
+    fn keep_on_top(&self) {
+        if self.shown {
+            unsafe {
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+        }
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.dib.is_null() {
+                DeleteObject(self.dib as HGDIOBJ);
+            }
+            DeleteDC(self.mem_dc);
+            if self.guest.is_some() {
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+struct App {
+    tray: HWND,
+    icon: HICON,
+    whip_cursor: HCURSOR,
+    desk: WinDesktop,
+    home: Body,
+    guests: Vec<Body>,
+    text: GdiText,
+    cfg: Config,
+    clock: Instant,
+    inbox: PathBuf,
+    last_inbox: u64,
+    last_slow: u64,
+    last_windows: u64,
+    last_topmost: u64,
+    last_adapters: u64,
+    fullscreen: bool,
+    timer_ms: u32,
+    setup: Arc<Mutex<Option<String>>>,
+    setup_running: bool,
+    lan: Option<Lan>,
+    lan_id: u64,
+    away: Option<Away>,
+    next_peer: usize,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Mexe no app se ninguém estiver mexendo (o Windows chama a janela de dentro de menus e caixas).
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|cell| cell.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+fn loword(v: isize) -> i32 {
+    (v & 0xffff) as i16 as i32
+}
+
+fn hiword(v: isize) -> i32 {
+    ((v >> 16) & 0xffff) as i16 as i32
+}
+
+const CLASS: &str = "ClawdDesktop";
+
+/// Janela em camadas, sempre por cima, que não rouba o foco.
+fn clawd_window() -> HWND {
+    unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            wide(CLASS).as_ptr(),
+            wide("Clawd").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        )
+    }
+}
+
+pub fn run() {
+    unsafe {
+        let name = wide("Local\\ClawdDesktopApp");
+        let _mutex = CreateMutexW(null(), 1, name.as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            message("O Clawd já está rodando. Procure o ícone dele perto do relógio.");
+            return;
+        }
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
+
+        let instance = GetModuleHandleW(null());
+        let class = wide(CLASS);
+        let icon = make_icon();
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: icon,
+            hCursor: LoadCursorW(null_mut(), IDC_HAND),
+            hbrBackground: null_mut(),
+            lpszMenuName: null(),
+            lpszClassName: class.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let hwnd = clawd_window();
+        let tray = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Clawd").as_ptr(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), instance, null());
+        if hwnd.is_null() || tray.is_null() {
+            message("Não consegui criar a janela do Clawd.");
+            return;
+        }
+
+        let inbox = crate::inbox_dir();
+        let _ = std::fs::create_dir_all(&inbox);
+        let _ = crate::inbox::drain(&inbox);
+        let cfg = Config::load();
+        let mut desk = WinDesktop::new(hwnd);
+        desk.refresh();
+        let clock = Instant::now();
+        let (cx, cy) = desk.cursor();
+        let scale = scale_for(cfg.size, cx, cy);
+        let seed = GetTickCount64() ^ (hwnd as usize as u64);
+        let mut sim = Sim::new(&desk, scale, seed, 0);
+        sim.react_to_agents = cfg.react;
+        sim.reduced_motion = cfg.reduced;
+        sim.multi_monitor = cfg.monitors;
+        sim.silent = cfg.silent;
+        sim.whip_mode = cfg.whip;
+        let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let online = cfg.online;
+
+        let app = App {
+            tray,
+            icon,
+            whip_cursor: make_whip_cursor(),
+            desk,
+            home: Body::new(hwnd, sim, None),
+            guests: Vec::new(),
+            text: GdiText::default(),
+            cfg,
+            clock,
+            inbox,
+            last_inbox: 0,
+            last_slow: 0,
+            last_windows: 0,
+            last_topmost: 0,
+            last_adapters: 0,
+            fullscreen: false,
+            timer_ms: 0,
+            setup: Arc::new(Mutex::new(None)),
+            setup_running: false,
+            lan: None,
+            lan_id,
+            away: None,
+            next_peer: 0,
+        };
+        APP.with(|c| *c.borrow_mut() = Some(app));
+        add_tray(tray, icon, false);
+        let failed = if online { with_app(|a| a.go_online()).flatten() } else { None };
+        if let Some(err) = failed {
+            message(&err);
+        }
+        with_app(|a| {
+            a.set_timer(33);
+            a.tick();
+        });
+
+        let mut msg: MSG = zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        with_app(|a| a.go_offline());
+        remove_tray(tray);
+        APP.with(|c| c.borrow_mut().take());
+    }
+}
+
+fn scale_for(size: u8, x: f32, y: f32) -> f32 {
+    (size as f32 * system::dpi_scale(x, y)).round().max(1.0)
+}
+
+fn message(text: &str) {
+    unsafe {
+        MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Clawd").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+    }
+}
+
+/// Saída de emergência para devolver um visitante (sem saber por onde ele ia).
+const PLAIN_EXIT: Flight = Flight { side: Side::Right, y: 0.5, vx: 0.8, vy: -0.4 };
+
+impl App {
+    fn now(&self) -> u64 {
+        self.clock.elapsed().as_millis() as u64
+    }
+
+    fn set_timer(&mut self, ms: u32) {
+        if ms != self.timer_ms {
+            self.timer_ms = ms;
+            unsafe {
+                SetTimer(self.home.hwnd, TIMER, ms, None);
+            }
+        }
+    }
+
+    fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Body> {
+        std::iter::once(&mut self.home).chain(self.guests.iter_mut())
+    }
+
+    fn body_mut(&mut self, hwnd: HWND) -> Option<&mut Body> {
+        self.bodies_mut().find(|b| b.hwnd == hwnd)
+    }
+
+    fn is_ours(&self, hwnd: HWND) -> bool {
+        self.home.hwnd == hwnd || self.guests.iter().any(|g| g.hwnd == hwnd)
+    }
+
+    fn sync_own(&mut self) {
+        self.desk.own = std::iter::once(self.home.hwnd).chain(self.guests.iter().map(|g| g.hwnd)).collect();
+    }
+
+    fn tick(&mut self) {
         let now = self.now();
-        if let Some((x0, y0, x1, y1)) = self.placed.as_ref().and_then(|p| p.bubble) {
+        if now - self.last_inbox >= 250 || self.last_inbox == 0 {
+            self.last_inbox = now;
+            for line in crate::inbox::drain(&self.inbox) {
+                if let Some(ev) = parse_event(&line) {
+                    self.home.sim.agent_event(&ev, now);
+                    self.forward_agent(&ev);
+                }
+            }
+        }
+        if now - self.last_slow >= 1000 {
+            self.last_slow = now;
+            self.fullscreen = system::fullscreen_app();
+            let size = self.cfg.size;
+            for b in self.bodies_mut() {
+                let (w, h) = b.sim.size();
+                let scale = scale_for(size, b.sim.x + w / 2.0, b.sim.feet - h / 2.0);
+                if scale != b.sim.scale && !b.sim.dragging() {
+                    b.sim.scale = scale;
+                }
+            }
+        }
+        // a rede roda mesmo pausado, para não sumir da lista dos colegas
+        self.poll_lan(now);
+
+        let visible = !self.cfg.paused && !self.fullscreen;
+        if !visible {
+            for b in self.bodies_mut() {
+                b.hide();
+            }
+            self.set_timer(250);
+            return;
+        }
+
+        if now - self.last_windows >= 300 {
+            self.last_windows = now;
+            self.desk.refresh();
+        }
+
+        let has_peers = self.lan.as_ref().is_some_and(|l| !l.peers().is_empty());
+        self.home.sim.online = has_peers && self.away.is_none();
+        self.home.sim.tick(&self.desk, now);
+        if let Some(flight) = self.home.sim.take_exit() {
+            self.throw_away(flight, now);
+        }
+        self.home.draw(&self.desk, &mut self.text);
+
+        let mut i = 0;
+        while i < self.guests.len() {
+            let g = &mut self.guests[i];
+            g.sim.tick(&self.desk, now);
+            if let Some(flight) = g.sim.take_exit() {
+                let guest = self.guests.remove(i);
+                self.send_guest_home(&guest, flight, now);
+                self.sync_own();
+                continue;
+            }
+            g.draw(&self.desk, &mut self.text);
+            i += 1;
+        }
+
+        if now - self.last_topmost >= 2000 {
+            self.last_topmost = now;
+            for b in self.bodies_mut() {
+                b.keep_on_top();
+            }
+        }
+
+        let ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
+        self.set_timer(ms);
+    }
+
+    fn mouse_down(&mut self, hwnd: HWND, x: i32, y: i32) {
+        let now = self.now();
+        let c = self.desk.cursor();
+        let Some(b) = self.body_mut(hwnd) else { return };
+        if let Some((x0, y0, x1, y1)) = b.placed.as_ref().and_then(|p| p.bubble) {
             if x >= x0 && x < x1 && y >= y0 && y < y1 {
-                self.sim.hush();
+                b.sim.hush();
                 return;
             }
         }
-        let c = self.desk.cursor();
-        self.sim.grab(c, now);
+        b.sim.grab(c, now);
         unsafe {
-            SetCapture(self.hwnd);
+            SetCapture(hwnd);
         }
         self.set_timer(16);
     }
 
-    fn mouse_up(&mut self) {
+    fn mouse_up(&mut self, hwnd: HWND) {
         let now = self.now();
-        self.sim.release(&self.desk, now);
+        let Some(i) = std::iter::once(&self.home).chain(self.guests.iter()).position(|b| b.hwnd == hwnd) else { return };
+        let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
+        let released = b.sim.release(&self.desk, now);
+        if let Some(g) = b.guest.as_mut() {
+            match released {
+                Released::Pet => g.pets += 1,
+                Released::Whip => g.whips += 1,
+                _ => {}
+            }
+        }
+    }
+
+    /* ---------- Online ---------- */
+
+    /// Liga a rede. Devolve o erro para mostrar, se não der.
+    fn go_online(&mut self) -> Option<String> {
+        if self.lan.is_some() {
+            return None;
+        }
+        match Lan::open(self.lan_id, &self.cfg.name, net::PORT) {
+            Ok(mut lan) => {
+                for ip in &self.cfg.manual {
+                    if let Ok(ip) = ip.parse::<IpAddr>() {
+                        lan.add_manual(ip);
+                    }
+                }
+                self.lan = Some(lan);
+                self.last_adapters = 0;
+                None
+            }
+            Err(e) => {
+                self.cfg.online = false;
+                Some(format!("Não consegui ligar o modo online (porta UDP {} ocupada?).\n\n{e}", net::PORT))
+            }
+        }
+    }
+
+    /// Desliga a rede: devolve os visitantes e chama o seu Clawd de volta.
+    fn go_offline(&mut self) {
+        let now = self.now();
+        for guest in std::mem::take(&mut self.guests) {
+            self.send_guest_home(&guest, PLAIN_EXIT, now);
+        }
+        self.sync_own();
+        if let Some(lan) = self.lan.take() {
+            if let Some(away) = &self.away {
+                lan.recall(away.to);
+            }
+            lan.bye();
+        }
+        if let Some(away) = self.away.take() {
+            self.home.sim.come_back(&self.desk, away.side, now);
+        }
+    }
+
+    fn refresh_broadcasts(&mut self, now: u64) {
+        let Some(lan) = self.lan.as_mut() else { return };
+        if self.last_adapters != 0 && now - self.last_adapters < ADAPTERS_EVERY_MS {
+            return;
+        }
+        self.last_adapters = now.max(1);
+        let mut list = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), net::PORT)];
+        list.extend(lan_win::broadcasts().into_iter().map(|ip| SocketAddr::new(IpAddr::V4(ip), net::PORT)));
+        lan.broadcasts = list;
+    }
+
+    fn poll_lan(&mut self, now: u64) {
+        self.refresh_broadcasts(now);
+        let Some(lan) = self.lan.as_mut() else { return };
+        let events = lan.poll(now);
+        for ev in events {
+            self.on_net(ev, now);
+        }
+        if let Some(away) = &self.away {
+            if now.saturating_sub(away.since) > AWAY_GIVE_UP_MS {
+                let side = away.side;
+                if let Some(lan) = &self.lan {
+                    lan.recall(away.to);
+                }
+                self.away = None;
+                self.home.sim.come_back(&self.desk, side, now);
+                self.home.sim.chat("cansei de esperar… voltei!", now);
+            }
+        }
+    }
+
+    fn peer_name(&self, id: u64) -> String {
+        self.lan.as_ref().and_then(|l| l.peer(id)).map(|p| p.name.clone()).unwrap_or_else(|| "seu colega".into())
+    }
+
+    /// Seu Clawd saiu pela borda: vai para um colega (direita = próximo, esquerda = anterior).
+    fn throw_away(&mut self, flight: Flight, now: u64) {
+        let mut sent = None;
+        if let Some(lan) = self.lan.as_mut() {
+            let mut ids: Vec<u64> = lan.peers().iter().map(|p| p.id).collect();
+            ids.sort_unstable();
+            if !ids.is_empty() {
+                let n = ids.len();
+                self.next_peer = match flight.side {
+                    Side::Right => self.next_peer + 1,
+                    Side::Left => self.next_peer + n - 1,
+                } % n;
+                let to = ids[self.next_peer];
+                if lan.send_throw(to, flight, now) {
+                    sent = Some(to);
+                }
+            }
+        }
+        match sent {
+            Some(to) => self.away = Some(Away { to, side: flight.side, since: now }),
+            None => self.home.sim.come_back(&self.desk, flight.side, now),
+        }
+    }
+
+    fn send_guest_home(&mut self, body: &Body, flight: Flight, now: u64) {
+        let (Some(g), Some(lan)) = (&body.guest, self.lan.as_mut()) else { return };
+        lan.send_back(g.from, flight, g.pets, g.whips, now);
+    }
+
+    fn guest_mut(&mut self, from: u64) -> Option<&mut Body> {
+        self.guests.iter_mut().find(|g| g.guest.as_ref().is_some_and(|x| x.from == from))
+    }
+
+    fn on_net(&mut self, ev: Event, now: u64) {
+        match ev {
+            Event::PeerUp(p) => {
+                let line = format!("{} tá online!", p.name);
+                self.home.sim.chat(&line, now);
+            }
+            Event::PeerDown(p) => {
+                let before = self.guests.len();
+                self.guests.retain(|g| g.guest.as_ref().map(|x| x.from) != Some(p.id));
+                if self.guests.len() != before {
+                    self.sync_own();
+                }
+                if let Some(away) = self.away.take_if(|a| a.to == p.id) {
+                    self.home.sim.come_back(&self.desk, away.side, now);
+                    let line = format!("{} sumiu… voltei!", p.name);
+                    self.home.sim.chat(&line, now);
+                }
+            }
+            Event::Arrive { from, name, flight } => {
+                if let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from.id)) {
+                    self.guests.remove(i);
+                }
+                if self.guests.len() >= MAX_GUESTS || self.cfg.paused {
+                    // tela cheia de visitantes (ou pausado): devolve na hora
+                    if let Some(lan) = self.lan.as_mut() {
+                        lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, now);
+                    }
+                    return;
+                }
+                let hwnd = clawd_window();
+                if hwnd.is_null() {
+                    return;
+                }
+                let seed = from.id ^ now.wrapping_mul(0x2545_f491_4f6c_dd1d);
+                let mut sim = Sim::new(&self.desk, self.home.sim.scale, seed, now);
+                sim.react_to_agents = false;
+                sim.multi_monitor = self.cfg.monitors;
+                sim.silent = self.cfg.silent;
+                sim.whip_mode = self.cfg.whip;
+                sim.online = true;
+                sim.body = sprite::PALETTE[(from.id % sprite::PALETTE.len() as u64) as usize];
+                sim.tag = Some(name);
+                sim.enter(&self.desk, flight, now);
+                sim.visit(now);
+                self.guests.push(Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 })));
+                self.sync_own();
+            }
+            Event::Returned { from, flight, pets, whips } => {
+                if self.away.take().is_some() || self.home.sim.is_away() {
+                    self.home.sim.enter(&self.desk, flight, now);
+                    let line = net::trip_line(&from.name, pets, whips);
+                    self.home.sim.chat(&line, now);
+                }
+            }
+            Event::Say { from, text } => {
+                if let Some(g) = self.guest_mut(from.id) {
+                    g.sim.chat(&text, now);
+                }
+            }
+            Event::Recall { from } => {
+                if let Some(g) = self.guest_mut(from.id) {
+                    g.sim.go_home(now);
+                }
+            }
+            Event::Undelivered { kind: Kind::Throw, to } => {
+                if let Some(away) = self.away.take_if(|a| a.to == to) {
+                    self.home.sim.come_back(&self.desk, away.side, now);
+                    self.home.sim.chat("ninguém me pegou…", now);
+                }
+            }
+            Event::Undelivered { kind: Kind::Back, .. } => {}
+        }
+    }
+
+    /// Enquanto seu Clawd está fora: se um agente precisar de você, ele volta correndo;
+    /// se terminou, ele conta lá no PC do colega.
+    fn forward_agent(&mut self, ev: &AgentEvent) {
+        let (Some(away), Some(lan)) = (&self.away, &self.lan) else { return };
+        if !self.cfg.react {
+            return;
+        }
+        match ev.signal {
+            Signal::NeedsYou => lan.recall(away.to),
+            Signal::Done => lan.say(away.to, &format!("{} terminou!", ev.agent.name())),
+            _ => {}
+        }
     }
 
     fn status_line(&self) -> String {
-        match self.sim.mood() {
+        if let Some(away) = &self.away {
+            return format!("Clawd está na casa de {}", self.peer_name(away.to));
+        }
+        match self.home.sim.mood() {
             Mood::Idle => "Clawd está passeando".into(),
             Mood::Working { agent, work } => format!("{}: {}", agent.name(), work_line(work)),
             Mood::NeedsYou { agent } => format!("{} precisa de você!", agent.name()),
+        }
+    }
+
+    fn online_line(&self) -> String {
+        let Some(lan) = &self.lan else { return String::new() };
+        let names: Vec<&str> = lan.peers().iter().map(|p| p.name.as_str()).collect();
+        if names.is_empty() {
+            "Procurando colegas na rede…".into()
+        } else {
+            format!("Online: {}", names.join(", "))
+        }
+    }
+
+    fn set_name(&mut self, name: &str) {
+        let name = net::clean(name, 24);
+        if name.is_empty() {
+            return;
+        }
+        if let Some(lan) = self.lan.as_mut() {
+            lan.set_name(&name);
+        }
+        self.cfg.name = name;
+        self.cfg.save();
+    }
+
+    fn add_ip(&mut self, ip: IpAddr) {
+        if let Some(lan) = self.lan.as_mut() {
+            lan.add_manual(ip);
+        }
+        let text = ip.to_string();
+        if !self.cfg.manual.contains(&text) {
+            self.cfg.manual.push(text);
+            self.cfg.save();
         }
     }
 
@@ -374,39 +772,48 @@ impl App {
                 self.cfg.paused = !self.cfg.paused;
                 self.cfg.save();
                 if !self.cfg.paused {
-                    self.sim.say("voltei!", now);
+                    self.home.sim.say("voltei!", now);
                     self.set_timer(33);
                 }
             }
             cmd::STILL => {
                 self.cfg.reduced = !self.cfg.reduced;
-                self.sim.reduced_motion = self.cfg.reduced;
+                self.home.sim.reduced_motion = self.cfg.reduced;
                 self.cfg.save();
             }
             cmd::SILENT => {
                 self.cfg.silent = !self.cfg.silent;
-                self.sim.silent = self.cfg.silent;
-                if self.cfg.silent {
-                    self.sim.hush();
+                let silent = self.cfg.silent;
+                for b in self.bodies_mut() {
+                    b.sim.silent = silent;
+                    if silent {
+                        b.sim.hush();
+                    }
                 }
                 self.cfg.save();
             }
             cmd::WHIP => {
                 self.cfg.whip = !self.cfg.whip;
-                self.sim.whip_mode = self.cfg.whip;
+                let whip = self.cfg.whip;
+                for b in self.bodies_mut() {
+                    b.sim.whip_mode = whip;
+                }
                 self.cfg.save();
-                if self.cfg.whip {
-                    self.sim.say("ih… o chicote não!", now);
+                if whip {
+                    self.home.sim.say("ih… o chicote não!", now);
                 }
             }
             cmd::MONITORS => {
                 self.cfg.monitors = !self.cfg.monitors;
-                self.sim.multi_monitor = self.cfg.monitors;
+                let on = self.cfg.monitors;
+                for b in self.bodies_mut() {
+                    b.sim.multi_monitor = on;
+                }
                 self.cfg.save();
             }
             cmd::REACT => {
                 self.cfg.react = !self.cfg.react;
-                self.sim.react_to_agents = self.cfg.react;
+                self.home.sim.react_to_agents = self.cfg.react;
                 self.cfg.save();
             }
             n if (cmd::SIZE + 2..=cmd::SIZE + 5).contains(&n) => {
@@ -417,7 +824,7 @@ impl App {
             cmd::CONNECT | cmd::DISCONNECT if !self.setup_running => {
                 self.setup_running = true;
                 let connect = id == cmd::CONNECT;
-                self.sim.say(if connect { "conectando os agentes…" } else { "desconectando…" }, now);
+                self.home.sim.say(if connect { "conectando os agentes…" } else { "desconectando…" }, now);
                 let slot = self.setup.clone();
                 let tray = self.tray as isize;
                 std::thread::spawn(move || {
@@ -428,21 +835,40 @@ impl App {
                     }
                 });
             }
+            cmd::RECALL => {
+                if let (Some(away), Some(lan)) = (&self.away, &self.lan) {
+                    lan.recall(away.to);
+                }
+            }
             cmd::AUTOSTART => system::set_autostart(!system::autostart_enabled()),
             cmd::QUIT => return true,
             _ => {}
         }
         false
     }
+
+    /// Liga ou desliga o modo online. Devolve o erro para mostrar, se não der.
+    fn toggle_online(&mut self) -> Option<String> {
+        self.cfg.online = !self.cfg.online;
+        let err = if self.cfg.online {
+            let err = self.go_online();
+            if err.is_none() {
+                let now = self.now();
+                self.home.sim.say("procurando colegas…", now);
+            }
+            err
+        } else {
+            self.go_offline();
+            None
+        };
+        self.cfg.save();
+        err
+    }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
         unsafe {
-            if !self.dib.is_null() {
-                DeleteObject(self.dib as HGDIOBJ);
-            }
-            DeleteDC(self.mem_dc);
             DestroyIcon(self.icon);
             DestroyCursor(self.whip_cursor);
         }
@@ -570,6 +996,10 @@ fn show_menu() {
         whip: bool,
         size: u8,
         busy: bool,
+        online: bool,
+        online_line: String,
+        name: String,
+        away: bool,
     }
     let Some(st) = with_app(|a| State {
         tray: a.tray,
@@ -582,6 +1012,10 @@ fn show_menu() {
         whip: a.cfg.whip,
         size: a.cfg.size,
         busy: a.setup_running,
+        online: a.lan.is_some(),
+        online_line: a.online_line(),
+        name: a.cfg.name.clone(),
+        away: a.away.is_some(),
     }) else {
         return;
     };
@@ -607,6 +1041,14 @@ fn show_menu() {
         item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        item(menu, MF_STRING | check(st.online), cmd::ONLINE, "Modo online (rede local)");
+        if st.online {
+            item(menu, MF_STRING | MF_GRAYED, 0, &st.online_line);
+            item(menu, MF_STRING, cmd::NAME, &format!("Meu nome: {}…", st.name));
+            item(menu, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
+            item(menu, MF_STRING | if st.away { 0 } else { MF_GRAYED }, cmd::RECALL, "Chamar meu Clawd de volta");
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let busy = if st.busy { MF_GRAYED } else { 0 };
         item(menu, MF_STRING | busy, cmd::CONNECT, "Conectar agentes (Claude Code, Cursor, Codex — Windows e WSL)");
         item(menu, MF_STRING | busy, cmd::DISCONNECT, "Desconectar agentes");
@@ -622,8 +1064,33 @@ fn show_menu() {
         DestroyMenu(menu);
         id as usize
     };
-    if chosen != 0 && with_app(|a| a.command(chosen)) == Some(true) {
-        unsafe { PostQuitMessage(0) };
+    match chosen {
+        0 => {}
+        cmd::ONLINE => {
+            if let Some(Some(err)) = with_app(|a| a.toggle_online()) {
+                message(&err);
+            }
+        }
+        cmd::NAME => {
+            if let Some(name) = prompt::ask("Clawd — modo online", "Seu nome (os colegas veem em cima do seu Clawd):", &st.name) {
+                with_app(|a| a.set_name(&name));
+            }
+        }
+        cmd::ADD_IP => {
+            if let Some(text) = prompt::ask("Clawd — conectar por IP", "IP do PC do colega (ex.: 192.168.0.20):", "") {
+                if text.is_empty() {
+                } else if let Ok(ip) = text.parse::<IpAddr>() {
+                    with_app(|a| a.add_ip(ip));
+                } else {
+                    message("Esse IP não parece certo. Use algo como 192.168.0.20 (no PC do colega: ipconfig).");
+                }
+            }
+        }
+        _ => {
+            if with_app(|a| a.command(chosen)) == Some(true) {
+                unsafe { PostQuitMessage(0) };
+            }
+        }
     }
 }
 
@@ -632,7 +1099,7 @@ fn setup_done() {
         a.setup_running = false;
         let report = a.setup.lock().unwrap_or_else(|e| e.into_inner()).take();
         let now = a.now();
-        a.sim.say("pronto!", now);
+        a.home.sim.say("pronto!", now);
         report
     })
     .flatten();
@@ -649,17 +1116,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         WM_SETCURSOR => {
-            if let Some(Some(cursor)) = with_app(|a| (a.cfg.whip && hwnd == a.hwnd).then_some(a.whip_cursor)) {
+            if let Some(Some(cursor)) = with_app(|a| (a.cfg.whip && a.is_ours(hwnd)).then_some(a.whip_cursor)) {
                 SetCursor(cursor);
                 return 1;
             }
         }
         WM_LBUTTONDOWN => {
-            with_app(|a| a.mouse_down(loword(lp), hiword(lp)));
+            with_app(|a| a.mouse_down(hwnd, loword(lp), hiword(lp)));
             return 0;
         }
         WM_LBUTTONUP => {
-            with_app(|a| a.mouse_up());
+            with_app(|a| a.mouse_up(hwnd));
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }
@@ -667,8 +1134,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CAPTURECHANGED => {
             with_app(|a| {
-                if a.sim.dragging() {
-                    a.mouse_up();
+                if a.body_mut(hwnd).is_some_and(|b| b.sim.dragging()) {
+                    a.mouse_up(hwnd);
                 }
             });
             return 0;

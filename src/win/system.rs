@@ -22,6 +22,12 @@ pub struct Config {
     pub silent: bool,
     /// Clique no Clawd dá chicotada.
     pub whip: bool,
+    /// Modo online (rede local).
+    pub online: bool,
+    /// Nome que os colegas veem.
+    pub name: String,
+    /// IPs adicionados em "Conectar por IP".
+    pub manual: Vec<String>,
 }
 
 impl Config {
@@ -39,14 +45,21 @@ impl Config {
             monitors: v["monitors"].as_bool().unwrap_or(true),
             silent: v["silent"].as_bool().unwrap_or(false),
             whip: v["whip"].as_bool().unwrap_or(false),
+            online: v["online"].as_bool().unwrap_or(false),
+            name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
+            manual: v["manual"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         }
     }
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
+}
+
+fn default_name() -> String {
+    std::env::var("USERNAME").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Clawd".into())
 }
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
