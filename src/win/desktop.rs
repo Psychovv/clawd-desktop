@@ -38,7 +38,8 @@ const HOSTS: [&str; 16] = [
 const SKIP_CLASSES: [&str; 6] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"];
 
 pub struct WinDesktop {
-    pub own: HWND,
+    /// Janelas do próprio Clawd (o seu e os visitantes do modo online).
+    pub own: Vec<HWND>,
     wins: Vec<Win>,
     hosts: HashMap<u32, bool>,
     mons: Vec<Rect>,
@@ -84,7 +85,7 @@ pub fn monitor_at(x: f32, y: f32) -> HMONITOR {
 
 impl WinDesktop {
     pub fn new(own: HWND) -> Self {
-        WinDesktop { own, wins: Vec::new(), hosts: HashMap::new(), mons: Vec::new() }
+        WinDesktop { own: vec![own], wins: Vec::new(), hosts: HashMap::new(), mons: Vec::new() }
     }
 
     /// Relê as janelas abertas (de cima para baixo).
@@ -95,7 +96,7 @@ impl WinDesktop {
         }
         self.wins.clear();
         for hwnd in handles {
-            if hwnd == self.own {
+            if self.own.contains(&hwnd) {
                 continue;
             }
             if let Some(win) = unsafe { self.describe(hwnd) } {
@@ -217,7 +218,7 @@ impl Desktop for WinDesktop {
                 return false;
             }
             let root = GetAncestor(at, GA_ROOT);
-            root == id as usize as HWND || root == self.own
+            root == id as usize as HWND || self.own.contains(&root)
         }
     }
 
