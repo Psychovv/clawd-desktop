@@ -26,8 +26,12 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Clique no balão** para fechar.
 - **Botão direito** abre o menu: pausar, tamanho, reagir aos agentes, conectar e desconectar, sair.
 
-Com "Mostrar animações no Windows" desligado (Acessibilidade › Efeitos visuais), ele não anda, não pula
-e não dança; só faz as animações paradas.
+Ele anda e pula mesmo com as animações do Windows desligadas. Se preferir ele quietinho num lugar,
+marque **Ficar parado (sem andar nem pular)** no menu.
+
+Quando você abre um terminal ou editor (Windows Terminal, app Claude, VS Code, Cursor…), ele pula para
+cima dele, de preferência no que tem "Claude" no título, mesmo antes de conectar os agentes. Janelas maximizadas não têm espaço em
+cima; nesse caso ele fica na barra de tarefas.
 
 ## Agentes de IA
 

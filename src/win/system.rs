@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 use super::wide;
 
@@ -16,6 +15,8 @@ pub struct Config {
     pub size: u8,
     pub react: bool,
     pub paused: bool,
+    /// Parado no lugar (sem andar nem pular). Independe das animações do Windows.
+    pub reduced: bool,
 }
 
 impl Config {
@@ -29,12 +30,13 @@ impl Config {
             size: v["size"].as_u64().map(|n| n.clamp(2, 5) as u8).unwrap_or(3),
             react: v["react"].as_bool().unwrap_or(true),
             paused: v["paused"].as_bool().unwrap_or(false),
+            reduced: v["reduced"].as_bool().unwrap_or(false),
         }
     }
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }
@@ -65,15 +67,6 @@ pub fn set_autostart(on: bool) {
 pub fn fullscreen_app() -> bool {
     let mut state = 0;
     unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE) }
-}
-
-/// "Mostrar animações no Windows" desligado = movimento reduzido.
-pub fn reduced_motion() -> bool {
-    let mut on: i32 = 1;
-    unsafe {
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut c_void, 0);
-    }
-    on == 0
 }
 
 /// Escala do monitor onde está o ponto (1.0 = 100%).

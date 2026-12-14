@@ -97,6 +97,10 @@ pub struct Sim {
     nag_at: u64,
     nags: u32,
     host_try_at: u64,
+    /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
+    seek_host: bool,
+    /// Janelas de agente que ele já viu, para notar quando abre uma nova.
+    known_hosts: Vec<u64>,
     now: u64,
 }
 
@@ -137,6 +141,8 @@ impl Sim {
             nag_at: 0,
             nags: 0,
             host_try_at: 0,
+            seek_host: false,
+            known_hosts: Vec::new(),
             now,
         };
         sim.x = (work.left + (work.width() - sim.size().0) * (0.2 + 0.6 * sim.rng.next())).round();
@@ -272,12 +278,14 @@ impl Sim {
         match reaction {
             Reaction::Hello(agent) => {
                 self.say(&format!("oi, {}!", agent.name()), now);
+                self.seek_host = true;
                 if !self.busy() {
                     self.start(Action::Wave, now);
                 }
             }
             Reaction::Working(_, work) => {
                 self.say(crate::agents::work_line(work), now);
+                self.host_try_at = 0;
                 if !self.busy() && self.action != work_action(work) {
                     self.ends = Some(now);
                 }
@@ -314,6 +322,16 @@ impl Sim {
         self.now = now;
         self.board.expire(now);
         let (w, h) = self.size();
+
+        // Abriu um terminal ou editor (de preferência com o Claude): ele vai até lá.
+        let hosts: Vec<u64> = d.windows().iter().filter(|w| w.host >= 1).map(|w| w.id).collect();
+        if hosts.iter().any(|id| !self.known_hosts.contains(id)) && self.react_to_agents {
+            self.seek_host = true;
+            if !self.busy() && self.action != Action::Wave {
+                self.ends = Some(now);
+            }
+        }
+        self.known_hosts = hosts;
 
         if let Some(drag) = &mut self.drag {
             let c = d.cursor();
@@ -456,6 +474,13 @@ impl Sim {
         let perched = matches!(self.place, Place::Perch { .. });
         let (min_x, max_x, _) = self.bounds(d);
         let room = max_x - min_x;
+
+        if self.seek_host && !self.reduced_motion {
+            self.seek_host = false;
+            if self.try_leap_to_host(d, now) {
+                return;
+            }
+        }
 
         let mood = self.mood();
         let action = match mood {
@@ -736,6 +761,20 @@ mod tests {
         sim.agent_event(&stop, t);
         assert_eq!(sim.action(), Action::Celebrate);
         assert_eq!(sim.frame(&d).bubble, Some("Claude terminou!"));
+    }
+
+    #[test]
+    fn goes_to_a_new_claude_window_without_any_hook() {
+        let mut d = desk();
+        d.wins[0].host = 0;
+        let mut sim = Sim::new(&d, 3.0, 3, 0);
+        sim.start(Action::Read, 0);
+        let t = run(&mut sim, &d, 0, 200);
+        d.wins.push(Win { id: 9, rect: Rect::new(1350.0, 500.0, 1900.0, 1000.0), host: 2 });
+        let t = run(&mut sim, &d, t, 100);
+        assert_eq!(sim.action(), Action::Leap);
+        run(&mut sim, &d, t, 2500);
+        assert!(matches!(sim.place(), Place::Perch { id: 9, .. }));
     }
 
     #[test]

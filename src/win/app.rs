@@ -40,6 +40,7 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 mod cmd {
     pub const PAUSE: usize = 1;
     pub const REACT: usize = 2;
+    pub const STILL: usize = 3;
     pub const SIZE: usize = 10; // 10 + tamanho
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -153,7 +154,7 @@ pub fn run() {
         let seed = GetTickCount64() ^ (hwnd as usize as u64);
         let mut sim = Sim::new(&desk, scale, seed, 0);
         sim.react_to_agents = cfg.react;
-        sim.reduced_motion = system::reduced_motion();
+        sim.reduced_motion = cfg.reduced;
 
         let mem_dc = CreateCompatibleDC(null_mut());
         let app = App {
@@ -238,7 +239,6 @@ impl App {
         if now - self.last_slow >= 1000 {
             self.last_slow = now;
             self.fullscreen = system::fullscreen_app();
-            self.sim.reduced_motion = system::reduced_motion();
             let (w, h) = self.sim.size();
             let scale = scale_for(self.cfg.size, self.sim.x + w / 2.0, self.sim.feet - h / 2.0);
             if scale != self.sim.scale && !self.sim.dragging() {
@@ -370,6 +370,11 @@ impl App {
                     self.set_timer(33);
                 }
             }
+            cmd::STILL => {
+                self.cfg.reduced = !self.cfg.reduced;
+                self.sim.reduced_motion = self.cfg.reduced;
+                self.cfg.save();
+            }
             cmd::REACT => {
                 self.cfg.react = !self.cfg.react;
                 self.sim.react_to_agents = self.cfg.react;
@@ -491,6 +496,7 @@ fn show_menu() {
         status: String,
         paused: bool,
         react: bool,
+        still: bool,
         size: u8,
         busy: bool,
     }
@@ -499,6 +505,7 @@ fn show_menu() {
         status: a.status_line(),
         paused: a.cfg.paused,
         react: a.cfg.react,
+        still: a.cfg.reduced,
         size: a.cfg.size,
         busy: a.setup_running,
     }) else {
@@ -520,6 +527,7 @@ fn show_menu() {
             item(sizes, MF_STRING | check(st.size == n), cmd::SIZE + n as usize, name);
         }
         item(menu, MF_POPUP, sizes as usize, "Tamanho");
+        item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let busy = if st.busy { MF_GRAYED } else { 0 };
