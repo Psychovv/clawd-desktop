@@ -309,6 +309,18 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.arm_r.1 = st(ph(t, 1200, 0), &[(0.0, 0.0), (0.05, -1.0), (0.15, 0.0)]);
             p.eyes = st(ph(t, 1200, 0), &[(0.0, (1.0, 0.0)), (0.2, (1.0, -1.0)), (0.8, (1.0, 0.0))]);
         }
+        Ouch => {
+            // susto: pulinho, olhos apertados, boca aberta e bracinhos para cima
+            if t >= 120 && t < 720 {
+                p.whole = hop((t - 120) as f32 / 600.0);
+            }
+            p.eye_sy = 0.5;
+            p.mouth = Some(1.0);
+            p.arm_l.1 = -3.0;
+            p.arm_r.1 = -3.0;
+            p.leg_a = step(120, 0);
+            p.leg_b = step(120, -60);
+        }
         Water => {
             p.arm_r.1 = -2.0;
             p.tool = (0.0, -2.0);
@@ -391,7 +403,50 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         Pet => heart(pt, t),
         Dance => notes(pt, t),
         Sleep => zzz(pt, t),
+        Ouch => whip_crack(pt, t),
         _ => {}
+    }
+}
+
+/// Chicotinho estalando atrás dele e gotinhas de suor voando.
+fn whip_crack(pt: &mut Painter, t: u64) {
+    let brown = 0xff7a4a2a;
+    if t < 260 {
+        // cabo e a corda descendo em curva até as costas
+        let q = t as f32 / 260.0;
+        pt.rect(-9.0, -9.0, 2.0, 4.0, 0xff3b2516);
+        let lash: [(f32, f32); 8] = [(-7.0, -8.0), (-5.0, -8.0), (-3.0, -7.0), (-1.0, -6.0), (0.0, -4.0), (1.0, -2.0), (2.0, 0.0), (2.0, 2.0)];
+        let shown = ((q * lash.len() as f32).ceil() as usize).clamp(1, lash.len());
+        for &(x, y) in &lash[..shown] {
+            pt.rect(x, y, 2.0, 1.0, brown);
+        }
+    }
+    if (180..520).contains(&t) {
+        // estalo
+        let a = 1.0 - (t - 180) as f32 / 340.0;
+        for (x, y, w, h) in [(1.0, 1.0, 1.0, 1.0), (-1.0, 3.0, 2.0, 1.0), (3.0, -1.0, 1.0, 2.0), (-1.0, -1.0, 1.0, 1.0), (4.0, 3.0, 1.0, 1.0)] {
+            pt.rect_alpha(x, y, w, h, 0xfffde68a, a);
+        }
+    }
+    if t >= 150 {
+        // suor
+        let q = ((t - 150) as f32 / 700.0).min(1.0);
+        let a = 1.0 - q;
+        pt.rect_alpha(15.0 + 3.0 * q, 4.0 - 4.0 * q + 6.0 * q * q, 1.0, 2.0, 0xff7dd3fc, a);
+        pt.rect_alpha(3.0 - 3.0 * q, 5.0 - 3.0 * q + 6.0 * q * q, 1.0, 2.0, 0xff7dd3fc, a);
+    }
+}
+
+/// Modo turbo: risquinhos de velocidade atrás dele e uma gota de suor de vez em quando.
+pub fn draw_turbo(pt: &mut Painter, t: u64) {
+    for (y, len, off) in [(7.0, 4.0, 0i64), (10.0, 6.0, -120), (13.0, 3.0, -240)] {
+        let q = ph(t, 360, off);
+        let a = lin(q, &[(0.0, 0.0), (0.3, 0.8), (1.0, 0.0)]);
+        pt.rect_alpha(-2.0 - len - 3.0 * q, y, len, 1.0, 0xffd4d0e0, a);
+    }
+    let q = ph(t, 1400, 0);
+    if q < 0.5 {
+        pt.rect_alpha(16.0, 4.0 + 6.0 * q, 1.0, 2.0, 0xff7dd3fc, 1.0 - 2.0 * q);
     }
 }
 
@@ -617,7 +672,7 @@ mod tests {
 
     #[test]
     fn every_action_draws_without_panicking_and_stays_near_the_body() {
-        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land]);
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]);
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
@@ -650,7 +705,7 @@ mod tests {
 fn preview() {
     use crate::behavior::BRAIN;
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
-    let actions: Vec<Action> = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land]).collect();
+    let actions: Vec<Action> = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).collect();
     let (cw, ch, frames) = (150usize, 110usize, 6usize);
     let mut sheet = Canvas::new(cw * frames, ch * actions.len());
     for (row, action) in actions.iter().enumerate() {

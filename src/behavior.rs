@@ -34,6 +34,8 @@ pub enum Action {
     Dangle,
     Fall,
     Land,
+    /// Levou uma chicotada (de brincadeira) do menu Chicote.
+    Ouch,
 }
 
 use Action::*;
@@ -165,6 +167,7 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Celebrate => (HOP_MS * 4, HOP_MS * 4),
         Pet => (HOP_MS + 400, HOP_MS + 400),
         Land => (350, 350),
+        Ouch => (900, 900),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }

@@ -74,7 +74,15 @@ pub struct Frame<'a> {
     pub flip: bool,
     pub eyes: (f32, f32),
     pub bubble: Option<&'a str>,
+    /// Acabou de levar chicotada: tudo mais rápido (desenha os risquinhos de velocidade).
+    pub turbo: bool,
 }
+
+/// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
+const TURBO_MS: u64 = 12_000;
+const TURBO_SPEED: f32 = 2.2;
+const OUCH_LINES: [&str; 5] = ["ai! vou mais rápido!", "tá bom, tá bom! acelerando!", "ui! modo turbo!", "sim, chefe! mais rápido!", "ai! já tô indo!"];
+const OUCH_WORK_LINES: [&str; 3] = ["ai! vou programar mais rápido!", "ui! compilando mais rápido!", "tá bom! digitando mais rápido!"];
 
 /// Velocidade da caminhada, em pixels do sprite por ms.
 const WALK_SPEED: f32 = 0.04;
@@ -109,6 +117,11 @@ pub struct Sim {
     pub react_to_agents: bool,
     /// Pode pular para os outros monitores.
     pub multi_monitor: bool,
+    /// Não fala sozinho nem comenta os agentes (ainda responde quando você mexe nele
+    /// e avisa quando o agente precisa de você).
+    pub silent: bool,
+    /// Clique nele dá chicotada em vez de carinho.
+    pub whip_mode: bool,
     action: Action,
     prev: Option<Action>,
     started: u64,
@@ -125,6 +138,12 @@ pub struct Sim {
     nag_at: u64,
     nags: u32,
     work_say_at: u64,
+    /// Relógio das animações: anda mais rápido no modo turbo.
+    clock: f64,
+    clock_started: f64,
+    turbo_until: u64,
+    /// O que ele fazia antes da chicotada, para voltar a fazer (mais rápido).
+    resume: Option<Action>,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -156,6 +175,8 @@ impl Sim {
             reduced_motion: false,
             react_to_agents: true,
             multi_monitor: true,
+            silent: false,
+            whip_mode: false,
             action: Action::Idle,
             prev: None,
             started: now,
@@ -172,6 +193,10 @@ impl Sim {
             nag_at: 0,
             nags: 0,
             work_say_at: 0,
+            clock: 0.0,
+            clock_started: 0.0,
+            turbo_until: 0,
+            resume: None,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -214,15 +239,55 @@ impl Sim {
             x: self.x,
             feet: self.feet,
             action: self.action,
-            t: self.now.saturating_sub(self.started),
+            t: (self.clock - self.clock_started).max(0.0) as u64,
             flip: self.facing < 0,
             eyes: (ex, ey),
             bubble: self.bubble.as_ref().filter(|(_, until)| *until > self.now).map(|(s, _)| s.as_str()),
+            turbo: self.turbo(),
         }
     }
 
     pub fn say(&mut self, text: &str, now: u64) {
         self.bubble = Some((text.to_string(), now + BUBBLE_MS));
+    }
+
+    /// Fala por conta própria (o silencioso cala isto).
+    fn chat(&mut self, text: &str, now: u64) {
+        if !self.silent {
+            self.say(text, now);
+        }
+    }
+
+    pub fn turbo(&self) -> bool {
+        self.now < self.turbo_until
+    }
+
+    fn speed(&self) -> f32 {
+        if self.turbo() {
+            TURBO_SPEED
+        } else {
+            1.0
+        }
+    }
+
+    /// Chicotada (de brincadeira): ele leva um susto, reclama e volta ao que fazia, bem mais rápido.
+    pub fn whip(&mut self, now: u64) {
+        if self.drag.is_some() || behavior::airborne(self.action) {
+            return;
+        }
+        if self.action != Action::Ouch {
+            self.resume = match self.action {
+                Action::Land | Action::Pet | Action::Celebrate | Action::Sleep | Action::Yawn => None,
+                a => Some(a),
+            };
+        }
+        self.now = self.now.max(now);
+        self.turbo_until = now + TURBO_MS;
+        self.start(Action::Ouch, now);
+        let working = matches!(self.mood(), Mood::Working { .. });
+        let lines: &[&str] = if working { &OUCH_WORK_LINES } else { &OUCH_LINES };
+        let i = ((self.rng.next() * lines.len() as f32) as usize).min(lines.len() - 1);
+        self.say(lines[i], now);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -237,8 +302,10 @@ impl Sim {
         }
         self.action = action;
         self.started = now;
+        self.clock_started = self.clock;
+        let speed = if action == Action::Ouch { 1.0 } else { self.speed() };
         let mut r = || self.rng.next();
-        self.ends = behavior::duration(action, &mut r).map(|ms| now + ms);
+        self.ends = behavior::duration(action, &mut r).map(|ms| now + (ms as f32 / speed) as u64);
     }
 
     fn busy(&self) -> bool {
@@ -293,6 +360,8 @@ impl Sim {
                     }
                 }
             }
+        } else if self.whip_mode {
+            self.whip(now);
         } else if !behavior::airborne(self.action) {
             self.start(Action::Pet, now);
             let mut r = || self.rng.next();
@@ -326,7 +395,7 @@ impl Sim {
         let Some(reaction) = reaction else { return };
         match reaction {
             Reaction::Hello(agent) => {
-                self.say(&format!("oi, {}!", agent.name()), now);
+                self.chat(&format!("oi, {}!", agent.name()), now);
                 self.seek_host = true;
                 if !self.busy() {
                     self.start(Action::Wave, now);
@@ -335,7 +404,7 @@ impl Sim {
             Reaction::Working(_, work) => {
                 // Só comenta o trabalho de vez em quando, não a cada ferramenta.
                 if now >= self.work_say_at {
-                    self.say(crate::agents::work_line(work), now);
+                    self.chat(crate::agents::work_line(work), now);
                     self.work_say_at = now + WORK_SAY_EVERY_MS;
                 }
                 self.host_try_at = 0;
@@ -348,12 +417,12 @@ impl Sim {
                 self.nag(agent, now);
             }
             Reaction::Done(agent) => {
-                self.say(&format!("{} terminou!", agent.name()), now);
+                self.chat(&format!("{} terminou!", agent.name()), now);
                 if !self.busy() {
                     self.start(Action::Celebrate, now);
                 }
             }
-            Reaction::Bye(agent) => self.say(&format!("tchau, {}!", agent.name()), now),
+            Reaction::Bye(agent) => self.chat(&format!("tchau, {}!", agent.name()), now),
         }
     }
 
@@ -373,6 +442,7 @@ impl Sim {
     pub fn tick(&mut self, d: &impl Desktop, now: u64) {
         let dt = (now.saturating_sub(self.now) as f32).min(100.0);
         self.now = now;
+        self.clock += (dt * self.speed()) as f64;
         self.board.expire(now);
         let (w, h) = self.size();
 
@@ -436,7 +506,7 @@ impl Sim {
 
         match self.action {
             Action::Walk => {
-                let step = WALK_SPEED * self.scale * dt;
+                let step = WALK_SPEED * self.scale * dt * self.speed();
                 let (min_x, max_x, _) = self.bounds(d);
                 let target = clamp(self.walk_to, min_x, max_x);
                 if (target - self.x).abs() <= step {
@@ -539,7 +609,12 @@ impl Sim {
         }
 
         if self.ends.map_or(false, |end| now >= end) {
-            if self.action == Action::Balloon {
+            if self.action == Action::Ouch {
+                match self.resume.take() {
+                    Some(a) => self.start(a, now),
+                    None => self.next(d, now),
+                }
+            } else if self.action == Action::Balloon {
                 self.fall(now);
             } else {
                 self.next(d, now);
@@ -609,7 +684,7 @@ impl Sim {
         if matches!(mood, Mood::Idle) {
             let mut r = || self.rng.next();
             if let Some(line) = behavior::phrase(action, &mut r) {
-                self.say(line, now);
+                self.chat(line, now);
             }
         }
     }
@@ -685,7 +760,7 @@ impl Sim {
         let mut r = || self.rng.next();
         if only.is_none() {
             if let Some(line) = behavior::phrase(Action::Leap, &mut r) {
-                self.say(line, now);
+                self.chat(line, now);
             }
         }
         true
@@ -939,6 +1014,69 @@ mod tests {
             visited |= sim.x >= 1920.0 && sim.action() != Action::Leap;
         }
         assert!(visited, "nunca foi para o segundo monitor");
+    }
+
+    #[test]
+    fn the_whip_makes_him_hurry_back_to_work() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 2, 0);
+        sim.start(Action::Computer, 0);
+        let t = run(&mut sim, &d, 0, 500);
+        let normal_end = sim.ends.unwrap();
+        sim.whip(t);
+        assert_eq!(sim.action(), Action::Ouch);
+        assert!(sim.frame(&d).bubble.is_some());
+        assert!(sim.frame(&d).turbo);
+        let t = run(&mut sim, &d, t, 1000);
+        assert_eq!(sim.action(), Action::Computer, "voltou ao que fazia");
+        // a mesma atividade agora acaba bem antes e a animação corre mais rápido
+        let left = sim.ends.unwrap() - t;
+        assert!(left < normal_end - 500, "{left}");
+        let f0 = sim.frame(&d).t;
+        run(&mut sim, &d, t, 1000);
+        assert!(sim.frame(&d).t - f0 >= 2000);
+        // passa depois de um tempo
+        run(&mut sim, &d, t, TURBO_MS + 500);
+        assert!(!sim.frame(&d).turbo);
+    }
+
+    #[test]
+    fn walks_faster_in_turbo() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 2, 0);
+        sim.x = 100.0;
+        sim.walk_to = 1800.0;
+        sim.start(Action::Walk, 0);
+        let t = run(&mut sim, &d, 0, 1000);
+        let slow = sim.x - 100.0;
+        sim.whip(t);
+        let t = run(&mut sim, &d, t, 900);
+        let x = sim.x;
+        run(&mut sim, &d, t, 1000);
+        assert!(sim.x - x > slow * 1.8, "{} vs {}", sim.x - x, slow);
+    }
+
+    #[test]
+    fn silent_mode_keeps_quiet_but_still_calls_you() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        sim.silent = true;
+        sim.hush();
+        sim.start(Action::Idle, 0);
+        let mut t = 0;
+        for _ in 0..3000 {
+            t += 33;
+            sim.tick(&d, t);
+            assert!(sim.frame(&d).bubble.is_none(), "falou {:?}", sim.frame(&d).bubble);
+        }
+        let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"PreToolUse","tool_name":"Edit","session_id":"s"}}"#).unwrap();
+        sim.agent_event(&ev, t);
+        assert!(sim.frame(&d).bubble.is_none());
+        let ev = parse_event(r#"{"agent":"claude","data":{"hook_event_name":"Notification","session_id":"s","message":"Claude needs your permission"}}"#).unwrap();
+        sim.agent_event(&ev, t);
+        assert_eq!(sim.frame(&d).bubble, Some("Claude precisa de você!"));
     }
 
     #[test]

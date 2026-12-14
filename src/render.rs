@@ -65,6 +65,9 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
 
     {
         let mut p = Painter::new(canvas, ox, oy, s, frame.flip);
+        if frame.turbo {
+            sprite::draw_turbo(&mut p, frame.t);
+        }
         sprite::draw(&mut p, frame.action, frame.t, frame.eyes);
     }
 
@@ -108,7 +111,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);
