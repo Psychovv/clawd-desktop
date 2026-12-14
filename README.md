@@ -23,8 +23,14 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 
 - **Clique** para fazer carinho.
 - **Arraste** para levar o Clawd para onde quiser. Solte em cima de uma janela e ele fica lá.
+- **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
+  quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
-- **Botão direito** abre o menu: pausar, tamanho, reagir aos agentes, conectar e desconectar, sair.
+- **Botão direito** abre o menu: pausar, tamanho, ficar parado, pular entre monitores, reagir aos agentes,
+  conectar e desconectar, sair.
+
+Com mais de um monitor, de vez em quando ele dá um pulão para o monitor do lado. Dá para desligar em
+**Pular entre monitores**.
 
 Ele anda e pula mesmo com as animações do Windows desligadas. Se preferir ele quietinho num lugar,
 marque **Ficar parado (sem andar nem pular)** no menu.

@@ -6,7 +6,7 @@ use std::mem::{size_of, zeroed};
 
 use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
@@ -41,6 +41,7 @@ pub struct WinDesktop {
     pub own: HWND,
     wins: Vec<Win>,
     hosts: HashMap<u32, bool>,
+    mons: Vec<Rect>,
 }
 
 fn to_rect(r: RECT) -> Rect {
@@ -83,7 +84,7 @@ pub fn monitor_at(x: f32, y: f32) -> HMONITOR {
 
 impl WinDesktop {
     pub fn new(own: HWND) -> Self {
-        WinDesktop { own, wins: Vec::new(), hosts: HashMap::new() }
+        WinDesktop { own, wins: Vec::new(), hosts: HashMap::new(), mons: Vec::new() }
     }
 
     /// Relê as janelas abertas (de cima para baixo).
@@ -104,6 +105,7 @@ impl WinDesktop {
         if self.hosts.len() > 256 {
             self.hosts.clear();
         }
+        self.mons = work_areas();
     }
 
     unsafe fn describe(&mut self, hwnd: HWND) -> Option<Win> {
@@ -164,6 +166,25 @@ fn is_host_process(pid: u32) -> bool {
     }
 }
 
+unsafe extern "system" fn collect_monitor(mon: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
+    let list = &mut *(lp as *mut Vec<Rect>);
+    let mut info: MONITORINFO = zeroed();
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(mon, &mut info) != 0 {
+        list.push(to_rect(info.rcWork));
+    }
+    1
+}
+
+/// Área útil de cada monitor.
+fn work_areas() -> Vec<Rect> {
+    let mut list: Vec<Rect> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(collect_monitor), &mut list as *mut Vec<Rect> as LPARAM);
+    }
+    list
+}
+
 pub fn monitor_rects(x: f32, y: f32) -> (Rect, Rect) {
     unsafe {
         let mut info: MONITORINFO = zeroed();
@@ -205,6 +226,14 @@ impl Desktop for WinDesktop {
             let mut p = POINT { x: 0, y: 0 };
             GetCursorPos(&mut p);
             (p.x as f32, p.y as f32)
+        }
+    }
+
+    fn monitors(&self) -> Vec<Rect> {
+        if self.mons.is_empty() {
+            work_areas()
+        } else {
+            self.mons.clone()
         }
     }
 

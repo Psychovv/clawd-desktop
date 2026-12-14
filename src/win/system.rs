@@ -17,6 +17,8 @@ pub struct Config {
     pub paused: bool,
     /// Parado no lugar (sem andar nem pular). Independe das animações do Windows.
     pub reduced: bool,
+    /// Pode pular para os outros monitores.
+    pub monitors: bool,
 }
 
 impl Config {
@@ -31,12 +33,13 @@ impl Config {
             react: v["react"].as_bool().unwrap_or(true),
             paused: v["paused"].as_bool().unwrap_or(false),
             reduced: v["reduced"].as_bool().unwrap_or(false),
+            monitors: v["monitors"].as_bool().unwrap_or(true),
         }
     }
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

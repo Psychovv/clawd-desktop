@@ -41,6 +41,7 @@ mod cmd {
     pub const PAUSE: usize = 1;
     pub const REACT: usize = 2;
     pub const STILL: usize = 3;
+    pub const MONITORS: usize = 4;
     pub const SIZE: usize = 10; // 10 + tamanho
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -155,6 +156,7 @@ pub fn run() {
         let mut sim = Sim::new(&desk, scale, seed, 0);
         sim.react_to_agents = cfg.react;
         sim.reduced_motion = cfg.reduced;
+        sim.multi_monitor = cfg.monitors;
 
         let mem_dc = CreateCompatibleDC(null_mut());
         let app = App {
@@ -375,6 +377,11 @@ impl App {
                 self.sim.reduced_motion = self.cfg.reduced;
                 self.cfg.save();
             }
+            cmd::MONITORS => {
+                self.cfg.monitors = !self.cfg.monitors;
+                self.sim.multi_monitor = self.cfg.monitors;
+                self.cfg.save();
+            }
             cmd::REACT => {
                 self.cfg.react = !self.cfg.react;
                 self.sim.react_to_agents = self.cfg.react;
@@ -497,6 +504,7 @@ fn show_menu() {
         paused: bool,
         react: bool,
         still: bool,
+        monitors: bool,
         size: u8,
         busy: bool,
     }
@@ -506,6 +514,7 @@ fn show_menu() {
         paused: a.cfg.paused,
         react: a.cfg.react,
         still: a.cfg.reduced,
+        monitors: a.cfg.monitors,
         size: a.cfg.size,
         busy: a.setup_running,
     }) else {
@@ -528,6 +537,7 @@ fn show_menu() {
         }
         item(menu, MF_POPUP, sizes as usize, "Tamanho");
         item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
+        item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let busy = if st.busy { MF_GRAYED } else { 0 };
