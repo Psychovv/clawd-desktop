@@ -40,6 +40,62 @@ fn screen_bounds(monitors: &[Rect]) -> Rect {
     })
 }
 
+/// O que dois Clawds fazem juntos quando se encontram na mesma tela (modo online).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Meet {
+    /// Acenam um para o outro.
+    Hello,
+    Dance,
+    /// Pulam juntos ("toca aqui!").
+    HighFive,
+    Party,
+    /// Um faz malabarismo e o outro assiste.
+    Show,
+}
+
+impl Meet {
+    pub const ALL: [Meet; 5] = [Meet::Hello, Meet::Dance, Meet::HighFive, Meet::Party, Meet::Show];
+
+    /// Ação e fala de cada um (`a` começa a conversa). `{}` vira o nome do outro.
+    fn parts(self) -> ((Action, &'static str), (Action, &'static str)) {
+        match self {
+            Meet::Hello => ((Action::Wave, "oi, {}!"), (Action::Wave, "e aí, {}!")),
+            Meet::Dance => ((Action::Dance, "dança comigo, {}!"), (Action::Dance, "bora!")),
+            Meet::HighFive => ((Action::Jump, "toca aqui, {}!"), (Action::Jump, "")),
+            Meet::Party => ((Action::Celebrate, "eeeba!"), (Action::Celebrate, "uhuu!")),
+            Meet::Show => ((Action::Juggle, "olha isso, {}!"), (Action::Look, "uau!")),
+        }
+    }
+}
+
+/// Os dois andam um até o outro, ficam de frente e fazem a mesma brincadeira.
+/// Só chame se os dois `can_meet` e estiverem no mesmo chão (`same_floor`).
+pub fn meet_up(a: &mut Sim, b: &mut Sim, d: &impl Desktop, kind: Meet, names: (&str, &str), now: u64) {
+    let (w, _) = a.size();
+    let mid = (a.center() + b.center()) / 2.0;
+    let gap = w * 0.1;
+    let a_left = a.center() <= b.center();
+    let (xa, xb) = if a_left { (mid - gap / 2.0 - w, mid + gap / 2.0) } else { (mid + gap / 2.0, mid - gap / 2.0 - w) };
+    let (fa, fb) = if a_left { (1, -1) } else { (-1, 1) };
+    let ((act_a, say_a), (act_b, say_b)) = kind.parts();
+    let line = |text: &str, other: &str| (!text.is_empty()).then(|| text.replace("{}", other));
+    a.approach(d, xa, fa, act_a, line(say_a, names.1), now);
+    b.approach(d, xb, fb, act_b, line(say_b, names.0), now);
+}
+
+/// Mesmo chão do mesmo monitor (dá para andar um até o outro).
+pub fn same_floor(a: &Sim, b: &Sim, d: &impl Desktop) -> bool {
+    let (_, h) = a.size();
+    (a.feet - b.feet).abs() < 2.0 && d.work_area(a.center(), a.feet - h / 2.0) == d.work_area(b.center(), b.feet - h / 2.0)
+}
+
+/// Combinado para quando ele terminar de andar.
+struct Then {
+    action: Action,
+    facing: i8,
+    line: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
     Ground,
@@ -162,6 +218,7 @@ pub struct Sim {
     ends: Option<u64>,
     place: Place,
     walk_to: f32,
+    then: Option<Then>,
     leap: Option<Leap>,
     vy: f32,
     vx: f32,
@@ -224,6 +281,7 @@ impl Sim {
             ends: Some(now + 1500),
             place: Place::Ground,
             walk_to: 0.0,
+            then: None,
             leap: None,
             vy: 0.0,
             vx: 0.0,
@@ -385,6 +443,7 @@ impl Sim {
 
     /// Botão apertado em cima dele (o Windows só manda o clique nos pixels visíveis).
     pub fn grab(&mut self, cursor: (f32, f32), _now: u64) {
+        self.then = None;
         self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false, trail: Vec::new() });
     }
 
@@ -499,7 +558,40 @@ impl Sim {
         self.drag.is_some()
     }
 
+    pub fn center(&self) -> f32 {
+        self.x + self.size().0 / 2.0
+    }
+
+    /// Livre para brincar com outro Clawd: no chão, sem fazer nada importante.
+    pub fn can_meet(&self, now: u64) -> bool {
+        !self.away
+            && self.drag.is_none()
+            && self.place == Place::Ground
+            && !behavior::airborne(self.action)
+            && !matches!(self.action, Action::Land | Action::Pet | Action::Ouch | Action::Sleep)
+            && self.leave_at.is_none()
+            && self.then.is_none()
+            && self.exit.is_none()
+            && now >= self.no_exit_until
+            && !self.bubble.as_ref().is_some_and(|(_, until)| *until > now)
+            && matches!(self.mood(), Mood::Idle)
+    }
+
+    /// Anda até `x` (borda esquerda) e, chegando, vira para `facing` e faz `action`.
+    pub fn approach(&mut self, d: &impl Desktop, x: f32, facing: i8, action: Action, line: Option<String>, now: u64) {
+        let (min_x, max_x, _) = self.bounds(d);
+        let target = clamp(x, min_x, max_x);
+        self.then = Some(Then { action, facing, line });
+        if self.reduced_motion || (target - self.x).abs() < 4.0 {
+            self.next(d, now);
+        } else {
+            self.walk_to = target;
+            self.start(Action::Walk, now);
+        }
+    }
+
     fn fall(&mut self, now: u64) {
+        self.then = None;
         self.place = Place::Ground;
         self.leap = None;
         self.vy = 0.0;
@@ -765,6 +857,14 @@ impl Sim {
     }
 
     fn next(&mut self, d: &impl Desktop, now: u64) {
+        if let Some(then) = self.then.take() {
+            self.facing = then.facing;
+            self.start(then.action, now);
+            if let Some(line) = then.line {
+                self.chat(&line, now);
+            }
+            return;
+        }
         let (w, h) = self.size();
         let perched = matches!(self.place, Place::Perch { .. });
         let (min_x, max_x, _) = self.bounds(d);
@@ -1322,6 +1422,39 @@ mod tests {
         assert_eq!(sim.frame(&d).bubble, Some("Vini diz: bora almoçar?"));
         sim.tick(&d, 10_500);
         assert_eq!(sim.frame(&d).bubble, None);
+    }
+
+    #[test]
+    fn two_clawds_meet_face_to_face_and_play_together() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut home = Sim::new(&d, 3.0, 4, 0);
+        let mut guest = Sim::new(&d, 3.0, 9, 0);
+        let t = run(&mut home, &d, 0, 2000);
+        run(&mut guest, &d, 0, 2000);
+        home.x = 200.0;
+        guest.x = 1200.0;
+        home.start(Action::Idle, t);
+        guest.start(Action::Idle, t);
+        assert!(home.can_meet(t) && guest.can_meet(t) && same_floor(&home, &guest, &d));
+        meet_up(&mut home, &mut guest, &d, Meet::Dance, ("Vini", "Ana"), t);
+        let mut t = t;
+        let mut danced = (false, false);
+        for _ in 0..1500 {
+            t += 16;
+            home.tick(&d, t);
+            guest.tick(&d, t);
+            if home.action() == Action::Dance && guest.action() == Action::Dance {
+                danced = (true, true);
+                break;
+            }
+        }
+        assert_eq!(danced, (true, true), "home={:?} guest={:?}", home.action(), guest.action());
+        // lado a lado, um de frente para o outro
+        let (w, _) = home.size();
+        assert!(home.x < guest.x && guest.x - home.x < w * 1.3, "home={} guest={}", home.x, guest.x);
+        assert_eq!((home.facing, guest.facing), (1, -1));
+        assert_eq!(home.frame(&d).bubble, Some("dança comigo, Ana!"));
     }
 
     #[test]
