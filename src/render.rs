@@ -36,13 +36,13 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let body_w = ((sprite::W + 2.0 * SIDE) * s).ceil() as i32;
 
     let bubble = frame.bubble.map(|t| {
-        let font = (5.0 * s).round().max(13.0) as i32;
-        let mask = text.mask(t, font, font * 14);
-        let pad = (font as f32 * 0.6).round() as i32;
+        let font = (4.0 * s).round().max(11.0) as i32;
+        let mask = text.mask(t, font, font * 12);
+        let pad = (font as f32 * 0.45).round().max(4.0) as i32;
         (mask, pad)
     });
     let (bw, bh) = bubble.as_ref().map_or((0, 0), |(m, pad)| (m.w as i32 + 2 * pad, m.h as i32 + pad + pad / 2 + 2));
-    let tail = (2.0 * s).round() as i32;
+    let tail = (1.5 * s).round() as i32;
 
     let mut w = body_w.max(2 * bw + 8);
     w += w & 1;
@@ -77,7 +77,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         let bx = (screen_left - left).clamp(0, w - bw);
         let by1 = tip(oy) - tail;
         let by0 = by1 - bh;
-        let r = (s * 1.5).round().max(3.0) as i32;
+        let r = (s * 1.2).round().max(3.0) as i32;
         canvas.rounded(bx, by0, bx + bw, by1, r, BUBBLE_FILL, BUBBLE_BORDER);
         // bico em degraus, apontando para a cabeça
         let tx = (w / 2).clamp(bx + r + tail, bx + bw - r - tail);
