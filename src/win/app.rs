@@ -47,7 +47,7 @@ mod cmd {
     pub const MONITORS: usize = 4;
     pub const SILENT: usize = 5;
     pub const WHIP: usize = 6;
-    pub const SIZE: usize = 10; // 10 + tamanho
+    pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
     pub const AUTOSTART: usize = 30;
@@ -56,6 +56,7 @@ mod cmd {
     pub const ADD_IP: usize = 42;
     pub const RECALL: usize = 43;
     pub const AUTO_VISIT: usize = 44;
+    pub const COLOR: usize = 50; // 50 + posição da cor
     /// Ações por colega: PEER + 4 * posição na lista + ação.
     pub const PEER: usize = 1000;
     pub const NOTE: usize = 0;
@@ -121,6 +122,8 @@ struct Body {
     placed: Option<Placed>,
     shown: bool,
     guest: Option<Guest>,
+    /// Tamanho escolhido pelo dono (visitante). O seu segue o menu.
+    size: Option<u8>,
 }
 
 impl Body {
@@ -138,6 +141,7 @@ impl Body {
             placed: None,
             shown: false,
             guest,
+            size: None,
         }
     }
 
@@ -323,14 +327,15 @@ pub fn run() {
 
         let instance = GetModuleHandleW(null());
         let class = wide(CLASS);
-        let icon = make_icon();
+        let cfg = Config::load();
+        let icon = make_icon(cfg.body());
         let wc = WNDCLASSW {
             style: 0,
             lpfnWndProc: Some(wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: instance,
-            hIcon: icon,
+            hIcon: make_icon(sprite::ORANGE),
             hCursor: LoadCursorW(null_mut(), IDC_HAND),
             hbrBackground: null_mut(),
             lpszMenuName: null(),
@@ -347,7 +352,6 @@ pub fn run() {
         let inbox = crate::inbox_dir();
         let _ = std::fs::create_dir_all(&inbox);
         let _ = crate::inbox::drain(&inbox);
-        let cfg = Config::load();
         let mut desk = WinDesktop::new(hwnd);
         desk.refresh();
         let clock = Instant::now();
@@ -360,6 +364,7 @@ pub fn run() {
         sim.multi_monitor = cfg.monitors;
         sim.silent = cfg.silent;
         sim.whip_mode = cfg.whip;
+        sim.body = cfg.body();
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
@@ -475,7 +480,7 @@ impl App {
             let size = self.cfg.size;
             for b in self.bodies_mut() {
                 let (w, h) = b.sim.size();
-                let scale = scale_for(size, b.sim.x + w / 2.0, b.sim.feet - h / 2.0);
+                let scale = scale_for(b.size.unwrap_or(size), b.sim.x + w / 2.0, b.sim.feet - h / 2.0);
                 if scale != b.sim.scale && !b.sim.dragging() {
                     b.sim.scale = scale;
                 }
@@ -583,6 +588,7 @@ impl App {
         }
         match Lan::open(self.lan_id, &self.cfg.name, net::PORT) {
             Ok(mut lan) => {
+                lan.look = self.cfg.look();
                 for ip in &self.cfg.manual {
                     if let Ok(ip) = ip.parse::<IpAddr>() {
                         lan.add_manual(ip);
@@ -859,7 +865,7 @@ impl App {
                     self.home.sim.chat(&line, now);
                 }
             }
-            Event::Arrive { from, name, flight, note } => {
+            Event::Arrive { from, name, flight, note, look } => {
                 if let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from.id)) {
                     self.guests.remove(i);
                 }
@@ -875,20 +881,26 @@ impl App {
                     return;
                 }
                 let seed = from.id ^ now.wrapping_mul(0x2545_f491_4f6c_dd1d);
-                let mut sim = Sim::new(&self.desk, self.home.sim.scale, seed, now);
+                // a cor e o tamanho que o dono escolheu (versões antigas: cor sorteada, tamanho daqui)
+                let size = look.map_or(self.cfg.size, |l| l.size);
+                let (hw, hh) = self.home.sim.size();
+                let scale = scale_for(size, self.home.sim.x + hw / 2.0, self.home.sim.feet - hh / 2.0);
+                let mut sim = Sim::new(&self.desk, scale, seed, now);
                 sim.react_to_agents = false;
                 sim.multi_monitor = self.cfg.monitors;
                 sim.silent = self.cfg.silent;
                 sim.whip_mode = self.cfg.whip;
                 sim.online = true;
-                sim.body = sprite::PALETTE[(from.id % sprite::PALETTE.len() as u64) as usize];
+                sim.body = look.map_or(sprite::PALETTE[(from.id % sprite::PALETTE.len() as u64) as usize], |l| l.color);
                 sim.enter(&self.desk, flight, now);
                 sim.visit(now);
                 if let Some(text) = note {
                     sim.note(&format!("{name} diz: {text}"), now);
                 }
                 sim.tag = Some(name);
-                self.guests.push(Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 })));
+                let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 }));
+                body.size = Some(size);
+                self.guests.push(body);
                 // chegou visita: dá um oi logo que ela pousar
                 self.next_meet = now + 3000;
                 self.first_meet = true;
@@ -978,6 +990,14 @@ impl App {
         }
     }
 
+    /// Cor e tamanho novos vão junto no próximo arremesso.
+    fn sync_look(&mut self) {
+        let look = self.cfg.look();
+        if let Some(lan) = self.lan.as_mut() {
+            lan.look = look;
+        }
+    }
+
     fn set_name(&mut self, name: &str) {
         let name = net::clean(name, 24);
         if name.is_empty() {
@@ -1052,9 +1072,10 @@ impl App {
                 self.home.sim.react_to_agents = self.cfg.react;
                 self.cfg.save();
             }
-            n if (cmd::SIZE + 2..=cmd::SIZE + 5).contains(&n) => {
+            n if (cmd::SIZE + 2..=cmd::SIZE + 8).contains(&n) => {
                 self.cfg.size = (n - cmd::SIZE) as u8;
                 self.cfg.save();
+                self.sync_look();
                 self.last_slow = 0;
             }
             cmd::CONNECT | cmd::DISCONNECT if !self.setup_running => {
@@ -1070,6 +1091,18 @@ impl App {
                         PostMessageW(tray as HWND, WM_SETUP_DONE, 0, 0);
                     }
                 });
+            }
+            n if (cmd::COLOR..cmd::COLOR + sprite::COLORS.len()).contains(&n) => {
+                self.cfg.color = (n - cmd::COLOR) as u8;
+                self.cfg.save();
+                self.home.sim.body = self.cfg.body();
+                self.sync_look();
+                let icon = make_icon(self.cfg.body());
+                if !icon.is_null() {
+                    let old = std::mem::replace(&mut self.icon, icon);
+                    add_tray(self.tray, self.icon, true);
+                    unsafe { DestroyIcon(old) };
+                }
             }
             cmd::AUTO_VISIT => {
                 self.cfg.auto_visit = !self.cfg.auto_visit;
@@ -1178,12 +1211,13 @@ fn icon_from(canvas: &Canvas, is_icon: bool, hot: (u32, u32)) -> HICON {
 }
 
 /// Ícone da bandeja: o próprio Clawd, desenhado na hora.
-fn make_icon() -> HICON {
+fn make_icon(body: u32) -> HICON {
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
     let mut canvas = Canvas::new(size as usize, size as usize);
     let s = size as f32 / 16.0;
     {
         let mut p = Painter::new(&mut canvas, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - 6.0 * s, s, false);
+        p.body = body;
         sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
     }
     let icon = icon_from(&canvas, true, (0, 0));
@@ -1236,6 +1270,7 @@ fn show_menu() {
         silent: bool,
         whip: bool,
         size: u8,
+        color: u8,
         busy: bool,
         online: bool,
         online_line: String,
@@ -1254,6 +1289,7 @@ fn show_menu() {
         silent: a.cfg.silent,
         whip: a.cfg.whip,
         size: a.cfg.size,
+        color: a.cfg.color,
         busy: a.setup_running,
         online: a.lan.is_some(),
         online_line: a.online_line(),
@@ -1276,10 +1312,15 @@ fn show_menu() {
         item(menu, MF_STRING | MF_GRAYED, 0, &st.status);
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         item(menu, MF_STRING | check(st.paused), cmd::PAUSE, "Pausar (esconder o Clawd)");
-        for (n, name) in [(2u8, "Pequeno"), (3, "Médio"), (4, "Grande"), (5, "Enorme")] {
+        for (n, name) in [(2u8, "Pequeno"), (3, "Médio"), (4, "Grande"), (5, "Enorme"), (8, "Troll")] {
             item(sizes, MF_STRING | check(st.size == n), cmd::SIZE + n as usize, name);
         }
         item(menu, MF_POPUP, sizes as usize, "Tamanho");
+        let colors = CreatePopupMenu();
+        for (i, (name, _)) in sprite::COLORS.iter().enumerate() {
+            item(colors, MF_STRING | check(st.color as usize == i), cmd::COLOR + i, name);
+        }
+        item(menu, MF_POPUP, colors as usize, "Cor");
         item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
         item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
         item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");
