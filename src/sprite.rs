@@ -7,7 +7,9 @@ use crate::canvas::Canvas;
 pub const W: f32 = 20.0;
 pub const H: f32 = 16.0;
 
-const ORANGE: u32 = 0xffd97757;
+pub const ORANGE: u32 = 0xffd97757;
+/// Cores dos Clawds dos colegas no modo online (o seu continua laranja).
+pub const PALETTE: [u32; 6] = [0xff5b8def, 0xff4cc38a, 0xffa77bf3, 0xffef6fa8, 0xffe6c14a, 0xff3fc1c9];
 const EYE: u32 = 0xff1b1411;
 
 #[derive(Clone, Copy)]
@@ -30,12 +32,14 @@ pub struct Painter<'a> {
     /// Pixels de tela por pixel do sprite.
     pub scale: f32,
     pub flip: bool,
+    /// Cor do corpo.
+    pub body: u32,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -335,6 +339,7 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
 /// Desenha o Clawd fazendo `action`, `t` ms depois de começar. `track`: olhos seguindo o cursor.
 pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     let p = pose(action, t, track);
+    let body = pt.body;
     let (dx, dy, sx, sy) = p.whole;
     pt.push_scale(dx, dy, sx, sy, 10.0, 16.0);
 
@@ -346,16 +351,16 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     }
 
     pt.push(0.0, p.leg_a);
-    pt.rect(5.0, 13.0, 1.0, 3.0, ORANGE);
-    pt.rect(12.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.rect(5.0, 13.0, 1.0, 3.0, body);
+    pt.rect(12.0, 13.0, 1.0, 3.0, body);
     pt.pop();
     pt.push(0.0, p.leg_b);
-    pt.rect(7.0, 13.0, 1.0, 3.0, ORANGE);
-    pt.rect(14.0, 13.0, 1.0, 3.0, ORANGE);
+    pt.rect(7.0, 13.0, 1.0, 3.0, body);
+    pt.rect(14.0, 13.0, 1.0, 3.0, body);
     pt.pop();
 
     pt.push(p.torso.0, p.torso.1);
-    pt.rect(4.0, 6.0, 12.0, 7.0, ORANGE);
+    pt.rect(4.0, 6.0, 12.0, 7.0, body);
     if action == Workout {
         pt.rect(4.0, 6.0, 12.0, 1.0, 0xffef4444);
     }
@@ -371,7 +376,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         book(pt, t);
     }
     pt.push(p.arm_l.0, p.arm_l.1);
-    pt.rect(2.0, 9.0, 2.0, 2.0, ORANGE);
+    pt.rect(2.0, 9.0, 2.0, 2.0, body);
     pt.pop();
     pt.push(p.tool.0, p.tool.1);
     match action {
@@ -383,7 +388,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     }
     pt.pop();
     pt.push(p.arm_r.0, p.arm_r.1);
-    pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 }, 2.0, ORANGE);
+    pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 }, 2.0, body);
     pt.pop();
     if action == Checklist {
         clipboard(pt, t);

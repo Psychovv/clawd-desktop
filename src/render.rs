@@ -19,6 +19,7 @@ const ABOVE: f32 = 12.0;
 const BUBBLE_FILL: u32 = 0xfffbfaff;
 const BUBBLE_BORDER: u32 = 0xff2a2540;
 const BUBBLE_TEXT: u32 = 0xff1b1411;
+const TAG_FILL: u32 = 0xe02a2540;
 
 pub struct Placed {
     /// Canto de cima/esquerdo da janela na tela e o tamanho dela.
@@ -65,10 +66,23 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
 
     {
         let mut p = Painter::new(canvas, ox, oy, s, frame.flip);
+        p.body = frame.body;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
         sprite::draw(&mut p, frame.action, frame.t, frame.eyes);
+    }
+
+    // plaquinha com o nome do dono (visitante), quando não está falando
+    if let (Some(tag), None) = (frame.tag, frame.bubble) {
+        let font = (2.8 * s).round().max(9.0) as i32;
+        let mask = text.mask(tag, font, font * 10);
+        let pad = (font / 3).max(2);
+        let (tw, th) = (mask.w as i32 + 2 * pad, mask.h as i32 + pad);
+        let tx = (w - tw) / 2;
+        let ty1 = (oy + 4.0 * s).round() as i32;
+        canvas.rounded(tx, ty1 - th, tx + tw, ty1, 2, TAG_FILL, TAG_FILL);
+        canvas.blit_mask(tx + pad, ty1 - th + pad / 2, &mask, 0xffffffff);
     }
 
     let mut placed_bubble = None;
@@ -111,7 +125,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, tag: None }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);
@@ -126,6 +140,21 @@ mod tests {
         let foot_x = 500 + 5 * 3 + 1 - p.left;
         assert!(c.opaque_at(foot_x, p.h - 1));
         assert!(p.bubble.is_none());
+    }
+
+    #[test]
+    fn visitors_get_their_color_and_a_name_tag() {
+        let mut c = Canvas::new(1, 1);
+        let mut f = frame(500.0, None);
+        f.body = crate::sprite::PALETTE[0];
+        f.tag = Some("Beto");
+        let p = render(&mut c, &f, 3.0, &WORK, &mut Blocks);
+        let body = 500 + 8 * 3 - p.left;
+        let px = c.px[(p.h as usize - 16 * 3 + 9 * 3) * c.w + body as usize];
+        assert_eq!(px, crate::sprite::PALETTE[0]);
+        // plaquinha acima da cabeça, no meio
+        let tag_y = p.h - 16 * 3 + 6 * 3 - 8;
+        assert!(c.opaque_at(p.w / 2, tag_y));
     }
 
     #[test]
