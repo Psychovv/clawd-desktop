@@ -24,18 +24,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::desktop::WinDesktop;
 use super::system::{self, Config};
 use super::text::GdiText;
-use super::{lan_win, prompt, setup_win, wide};
+use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
 use crate::net::{self, Event, Flight, Kind, Lan, Side};
 use crate::render::{self, Placed};
 use crate::rng::Rng;
+use crate::update::{self, Release};
 use crate::sim::{self, Desktop, Meet, Released, Sim};
 use crate::sprite::{self, Painter};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_SETUP_DONE: u32 = WM_APP + 2;
+const WM_UPDATE: u32 = WM_APP + 3;
+/// Procura atualização sozinho uma vez por dia (só avisa, não baixa).
+const UPDATE_EVERY_S: u64 = 24 * 3600;
 const TIMER: usize = 1;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -57,6 +61,8 @@ mod cmd {
     pub const RECALL: usize = 43;
     pub const AUTO_VISIT: usize = 44;
     pub const COLOR: usize = 50; // 50 + posição da cor
+    pub const UPDATE_CHECK: usize = 60;
+    pub const UPDATE_INSTALL: usize = 61;
     /// Ações por colega: PEER + 4 * posição na lista + ação.
     pub const PEER: usize = 1000;
     pub const NOTE: usize = 0;
@@ -273,6 +279,21 @@ struct App {
     /// Próxima brincadeira entre o seu Clawd e um visitante.
     next_meet: u64,
     first_meet: bool,
+    update: Arc<Mutex<Option<UpdateMsg>>>,
+    update_busy: bool,
+    /// Procura pedida no menu (mostra o resultado mesmo se não tiver nada novo).
+    update_manual: bool,
+    /// Versão nova encontrada (ainda não instalada).
+    newer: Option<Release>,
+}
+
+enum UpdateMsg {
+    Checked(Result<Option<Release>, String>),
+    Installed(Result<(), String>),
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 thread_local! {
@@ -317,11 +338,23 @@ fn clawd_window() -> HWND {
 pub fn run() {
     unsafe {
         let name = wide("Local\\ClawdDesktopApp");
-        let _mutex = CreateMutexW(null(), 1, name.as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            message("O Clawd já está rodando. Procure o ícone dele perto do relógio.");
-            return;
-        }
+        // Logo depois de atualizar, a versão antiga ainda está fechando: espera ela sair.
+        let updated = std::env::args().any(|a| a == updater::ARG_UPDATED);
+        let mut tries = if updated { 50 } else { 1 };
+        let _mutex = loop {
+            let m = CreateMutexW(null(), 1, name.as_ptr());
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                break m;
+            }
+            CloseHandle(m);
+            tries -= 1;
+            if tries == 0 {
+                message("O Clawd já está rodando. Procure o ícone dele perto do relógio.");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        updater::clean_up();
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 
@@ -397,6 +430,10 @@ pub fn run() {
             rng: Rng::new(seed ^ 0x5eed),
             next_meet: 0,
             first_meet: false,
+            update: Arc::new(Mutex::new(None)),
+            update_busy: false,
+            update_manual: false,
+            newer: None,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         add_tray(tray, icon, false);
@@ -405,6 +442,10 @@ pub fn run() {
             message(&err);
         }
         with_app(|a| {
+            if updated {
+                let now = a.now();
+                a.home.sim.say(&format!("atualizei! versão {}", update::VERSION), now);
+            }
             a.set_timer(33);
             a.tick();
         });
@@ -476,6 +517,9 @@ impl App {
         }
         if now - self.last_slow >= 1000 {
             self.last_slow = now;
+            if now > 20_000 && !self.update_busy && unix_now().saturating_sub(self.cfg.update_checked) >= UPDATE_EVERY_S {
+                self.start_update_check(false);
+            }
             self.fullscreen = system::fullscreen_app();
             let size = self.cfg.size;
             for b in self.bodies_mut() {
@@ -990,6 +1034,38 @@ impl App {
         }
     }
 
+    fn start_update_check(&mut self, manual: bool) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_manual = manual;
+        let slot = self.update.clone();
+        let tray = self.tray as isize;
+        std::thread::spawn(move || {
+            let result = updater::check();
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(UpdateMsg::Checked(result));
+            unsafe { PostMessageW(tray as HWND, WM_UPDATE, 0, 0) };
+        });
+    }
+
+    fn start_install(&mut self) {
+        let Some(release) = self.newer.clone() else { return };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        let now = self.now();
+        self.home.sim.say("atualizando…", now);
+        let slot = self.update.clone();
+        let tray = self.tray as isize;
+        std::thread::spawn(move || {
+            let result = updater::install(&release);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(UpdateMsg::Installed(result));
+            unsafe { PostMessageW(tray as HWND, WM_UPDATE, 0, 0) };
+        });
+    }
+
     /// Cor e tamanho novos vão junto no próximo arremesso.
     fn sync_look(&mut self) {
         let look = self.cfg.look();
@@ -1114,6 +1190,8 @@ impl App {
                     lan.recall(away.to);
                 }
             }
+            cmd::UPDATE_CHECK => self.start_update_check(true),
+            cmd::UPDATE_INSTALL => self.start_install(),
             cmd::AUTOSTART => system::set_autostart(!system::autostart_enabled()),
             cmd::QUIT => return true,
             _ => {}
@@ -1261,6 +1339,8 @@ fn make_whip_cursor() -> HCURSOR {
 
 fn show_menu() {
     struct State {
+        update_busy: bool,
+        newer: Option<String>,
         tray: HWND,
         status: String,
         paused: bool,
@@ -1291,6 +1371,8 @@ fn show_menu() {
         size: a.cfg.size,
         color: a.cfg.color,
         busy: a.setup_running,
+        update_busy: a.update_busy,
+        newer: a.newer.as_ref().map(|r| r.tag.clone()),
         online: a.lan.is_some(),
         online_line: a.online_line(),
         name: a.cfg.name.clone(),
@@ -1362,6 +1444,11 @@ fn show_menu() {
         item(menu, MF_STRING | busy, cmd::DISCONNECT, "Desconectar agentes");
         item(menu, MF_STRING | check(autostart), cmd::AUTOSTART, "Iniciar com o Windows");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        let updating = if st.update_busy { MF_GRAYED } else { 0 };
+        match &st.newer {
+            Some(tag) => item(menu, MF_STRING | updating, cmd::UPDATE_INSTALL, &format!("Atualizar para a versão {tag}")),
+            None => item(menu, MF_STRING | updating, cmd::UPDATE_CHECK, &format!("Procurar atualização (versão {})", update::VERSION)),
+        }
         item(menu, MF_STRING, cmd::QUIT, "Sair");
 
         let mut p = POINT { x: 0, y: 0 };
@@ -1424,6 +1511,73 @@ fn show_menu() {
     }
 }
 
+fn ask_yes_no(text: &str) -> bool {
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Clawd").as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) == IDYES }
+}
+
+/// Terminou de procurar ou de instalar uma atualização.
+fn update_done() {
+    let Some((msg, manual)) = with_app(|a| {
+        a.update_busy = false;
+        let msg = a.update.lock().unwrap_or_else(|e| e.into_inner()).take();
+        msg.map(|m| (m, a.update_manual))
+    })
+    .flatten() else {
+        return;
+    };
+    match msg {
+        UpdateMsg::Checked(Ok(Some(release))) => {
+            let tag = release.tag.clone();
+            with_app(|a| {
+                a.newer = Some(release);
+                a.cfg.update_checked = unix_now();
+                a.cfg.save();
+                if !manual {
+                    let now = a.now();
+                    a.home.sim.say(&format!("tem versão nova ({tag})! menu → Atualizar"), now);
+                }
+            });
+            if manual {
+                let text = format!("Tem versão nova do Clawd: {tag} (você está na {}).\n\nAtualizar agora? Leva só uns segundos.", update::VERSION);
+                if ask_yes_no(&text) {
+                    with_app(|a| a.start_install());
+                }
+            }
+        }
+        UpdateMsg::Checked(Ok(None)) => {
+            with_app(|a| {
+                a.newer = None;
+                a.cfg.update_checked = unix_now();
+                a.cfg.save();
+                if manual {
+                    let now = a.now();
+                    a.home.sim.say("já tô na versão mais nova!", now);
+                }
+            });
+        }
+        UpdateMsg::Checked(Err(err)) => {
+            // sozinho: tenta de novo daqui a uma hora, sem incomodar
+            with_app(|a| {
+                a.cfg.update_checked = unix_now().saturating_sub(UPDATE_EVERY_S - 3600);
+                a.cfg.save();
+            });
+            if manual {
+                message(&format!("Não consegui procurar atualização: {err}"));
+            }
+        }
+        UpdateMsg::Installed(Ok(())) => {
+            if updater::relaunch() {
+                unsafe { PostQuitMessage(0) };
+            } else {
+                message("Atualizei, mas não consegui abrir a versão nova. Abra o Clawd de novo.");
+            }
+        }
+        UpdateMsg::Installed(Err(err)) => {
+            message(&format!("Não consegui atualizar: {err}\n\nO Clawd continua na versão {}.", update::VERSION));
+        }
+    }
+}
+
 fn setup_done() {
     let report = with_app(|a| {
         a.setup_running = false;
@@ -1479,6 +1633,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if event == WM_RBUTTONUP || event == WM_LBUTTONUP || event == WM_CONTEXTMENU {
                 show_menu();
             }
+            return 0;
+        }
+        WM_UPDATE => {
+            update_done();
             return 0;
         }
         WM_SETUP_DONE => {
