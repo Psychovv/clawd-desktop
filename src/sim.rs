@@ -28,6 +28,15 @@ pub trait Desktop {
     fn cursor(&self) -> (f32, f32);
     /// Tempo desde a última tecla ou movimento do mouse.
     fn idle_ms(&self) -> u64;
+    /// Área útil de cada monitor.
+    fn monitors(&self) -> Vec<Rect>;
+}
+
+/// Retângulo que cobre todos os monitores (as paredes e o teto do arremesso).
+fn screen_bounds(monitors: &[Rect]) -> Rect {
+    monitors.iter().fold(Rect::new(f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, m| {
+        Rect::new(a.left.min(m.left), a.top.min(m.top), a.right.max(m.right), a.bottom.max(m.bottom))
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,14 +51,17 @@ struct Leap {
     to: (f32, f32),
     start: u64,
     dur: f32,
+    lift: f32,
     target: Option<(u64, Rect)>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Drag {
     offset: (f32, f32),
     down_at: (f32, f32),
     moved: bool,
+    /// Posições recentes do mouse (ms, x, y), para saber a força do arremesso.
+    trail: Vec<(u64, f32, f32)>,
 }
 
 /// O que desenhar agora.
@@ -66,6 +78,17 @@ pub struct Frame<'a> {
 
 /// Velocidade da caminhada, em pixels do sprite por ms.
 const WALK_SPEED: f32 = 0.04;
+/// Arremesso: velocidade máxima (pixels do sprite por ms), quique no chão e nas paredes.
+const THROW_MAX: f32 = 1.6;
+const BOUNCE_FLOOR: f32 = 0.35;
+const BOUNCE_WALL: f32 = 0.55;
+/// Abaixo disso (pixels do sprite por ms) ele para de quicar.
+const BOUNCE_MIN: f32 = 0.12;
+/// Resistência do ar na velocidade horizontal, por ms.
+const AIR_DRAG: f32 = 0.0004;
+/// Chance de, ao pular do chão, ir para outro monitor.
+const OTHER_MONITOR_CHANCE: f32 = 0.3;
+
 /// Subida do balão, em pixels do sprite por ms.
 const BALLOON_RISE: f32 = 0.012;
 const BUBBLE_MS: u64 = 3200;
@@ -82,6 +105,8 @@ pub struct Sim {
     pub scale: f32,
     pub reduced_motion: bool,
     pub react_to_agents: bool,
+    /// Pode pular para os outros monitores.
+    pub multi_monitor: bool,
     action: Action,
     prev: Option<Action>,
     started: u64,
@@ -90,6 +115,7 @@ pub struct Sim {
     walk_to: f32,
     leap: Option<Leap>,
     vy: f32,
+    vx: f32,
     drag: Option<Drag>,
     bubble: Option<(String, u64)>,
     rng: Rng,
@@ -126,6 +152,7 @@ impl Sim {
             scale,
             reduced_motion: false,
             react_to_agents: true,
+            multi_monitor: true,
             action: Action::Idle,
             prev: None,
             started: now,
@@ -134,6 +161,7 @@ impl Sim {
             walk_to: 0.0,
             leap: None,
             vy: 0.0,
+            vx: 0.0,
             drag: None,
             bubble: None,
             rng: Rng::new(seed),
@@ -238,13 +266,29 @@ impl Sim {
 
     /// Botão apertado em cima dele (o Windows só manda o clique nos pixels visíveis).
     pub fn grab(&mut self, cursor: (f32, f32), _now: u64) {
-        self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false });
+        self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false, trail: Vec::new() });
     }
 
     pub fn release(&mut self, d: &impl Desktop, now: u64) {
         let Some(drag) = self.drag.take() else { return };
         if drag.moved {
             self.fall(now);
+            // A força vem de como o mouse andava nos últimos ~100 ms.
+            let recent: Vec<&(u64, f32, f32)> = drag.trail.iter().filter(|p| now.saturating_sub(p.0) <= 100).collect();
+            if let (Some(a), Some(b)) = (recent.first(), recent.last()) {
+                let dt = (b.0 - a.0) as f32;
+                if dt >= 10.0 {
+                    let max = THROW_MAX * self.scale;
+                    let (vx, vy) = ((b.1 - a.1) / dt, (b.2 - a.2) / dt);
+                    let speed = (vx * vx + vy * vy).sqrt();
+                    let k = if speed > max { max / speed } else { 1.0 };
+                    self.vx = vx * k;
+                    self.vy = vy * k;
+                    if self.vx.abs() > 0.05 {
+                        self.facing = if self.vx > 0.0 { 1 } else { -1 };
+                    }
+                }
+            }
         } else if !behavior::airborne(self.action) {
             self.start(Action::Pet, now);
             let mut r = || self.rng.next();
@@ -264,6 +308,7 @@ impl Sim {
         self.place = Place::Ground;
         self.leap = None;
         self.vy = 0.0;
+        self.vx = 0.0;
         self.start(Action::Fall, now);
     }
 
@@ -338,6 +383,8 @@ impl Sim {
             if (c.0 - drag.down_at.0).abs() + (c.1 - drag.down_at.1).abs() > 6.0 {
                 drag.moved = true;
             }
+            drag.trail.push((now, c.0, c.1));
+            drag.trail.retain(|p| now.saturating_sub(p.0) <= 150);
             if drag.moved {
                 self.x = c.0 - drag.offset.0;
                 self.feet = c.1 - drag.offset.1;
@@ -396,7 +443,7 @@ impl Sim {
                 if let Some(leap) = self.leap {
                     let t = (now.saturating_sub(leap.start) as f32 - behavior::CROUCH_MS as f32) / leap.dur;
                     if t >= 0.0 {
-                        let (x, feet) = behavior::leap_position(leap.from, leap.to, t, 40.0 * self.scale / 3.0);
+                        let (x, feet) = behavior::leap_position(leap.from, leap.to, t, leap.lift);
                         self.x = x;
                         self.feet = feet;
                     }
@@ -420,24 +467,51 @@ impl Sim {
             }
             Action::Fall => {
                 let gravity = behavior::GRAVITY * self.scale / 3.0;
-                let floor = self.work(d).bottom;
+                let screen = screen_bounds(&d.monitors());
                 let prev = self.feet;
-                let (feet, vy, landed) = behavior::step_fall(self.feet, self.vy, dt, floor, gravity);
-                self.feet = feet;
+                // de lado: resistência do ar e quique nas bordas da tela
+                self.vx *= 1.0 - AIR_DRAG * dt;
+                self.x += self.vx * dt;
+                if self.x < screen.left || self.x + w > screen.right {
+                    self.x = clamp(self.x, screen.left, screen.right - w);
+                    self.vx = -self.vx * BOUNCE_WALL;
+                    self.facing = if self.vx >= 0.0 { 1 } else { -1 };
+                }
+                let floor = self.work(d).bottom;
+                let impact = self.vy + gravity * dt;
+                let (mut feet, vy, landed) = behavior::step_fall(self.feet, self.vy, dt, floor, gravity);
                 self.vy = vy;
+                // teto
+                if feet - h < screen.top {
+                    feet = screen.top + h;
+                    self.vy = self.vy.abs() * BOUNCE_WALL;
+                }
+                self.feet = feet;
                 let perches = self.perches(d);
                 let list: Vec<Perch> = perches.iter().map(|p| p.1).collect();
                 let work = self.work(d);
-                let hit = behavior::landing_perch(&list, self.x, prev, feet, &work, (w, h))
-                    .filter(|&i| d.is_spot_clear(perches[i].0.id, self.x + w / 2.0, perches[i].0.rect.top + 2.0));
+                let hit = if self.vy >= 0.0 {
+                    behavior::landing_perch(&list, self.x, prev, feet, &work, (w, h))
+                        .filter(|&i| d.is_spot_clear(perches[i].0.id, self.x + w / 2.0, perches[i].0.rect.top + 2.0))
+                } else {
+                    None
+                };
                 if let Some(i) = hit {
                     let win = perches[i].0;
                     self.feet = win.rect.top;
+                    self.vx = 0.0;
                     self.place = Place::Perch { id: win.id, rect: win.rect };
                     self.start(Action::Land, now);
                 } else if landed {
-                    self.place = Place::Ground;
-                    self.start(Action::Land, now);
+                    if impact > BOUNCE_MIN * self.scale * 2.0 {
+                        // quica e continua indo para o lado
+                        self.vy = -impact * BOUNCE_FLOOR;
+                        self.vx *= 0.7;
+                    } else {
+                        self.vx = 0.0;
+                        self.place = Place::Ground;
+                        self.start(Action::Land, now);
+                    }
                 }
             }
             Action::Balloon => {
@@ -551,8 +625,27 @@ impl Sim {
             .collect();
         let exclude = current.and_then(|id| perches.iter().position(|(win, _)| win.id == id));
 
+        let others: Vec<Rect> = if only.is_none() && self.multi_monitor {
+            d.monitors().into_iter().filter(|m| !(m.left <= self.x + w / 2.0 && self.x + w / 2.0 < m.right && m.top <= self.feet - 1.0 && self.feet - 1.0 <= m.bottom)).collect()
+        } else {
+            Vec::new()
+        };
         let down = only.is_none() && current.is_some() && self.rng.chance(0.35);
-        let target = if down {
+        let away = !others.is_empty() && current.is_none() && self.rng.chance(OTHER_MONITOR_CHANCE);
+        let target = if away {
+            // o monitor mais perto (de lado), num ponto qualquer do chão dele
+            let center = self.x + w / 2.0;
+            let m = *others
+                .iter()
+                .min_by(|a, b| {
+                    let da = (a.left.max(center.min(a.right)) - center).abs();
+                    let db = (b.left.max(center.min(b.right)) - center).abs();
+                    da.total_cmp(&db)
+                })
+                .unwrap();
+            let x = (m.left + 8.0 + self.rng.next() * (m.width() - w - 16.0).max(0.0)).round();
+            Some((None, (x, m.bottom)))
+        } else if down {
             let mut r = || self.rng.next();
             let x = behavior::pick_walk_target(self.x, work.left, work.right - w, &mut r);
             Some((None, (x, work.bottom)))
@@ -572,7 +665,13 @@ impl Sim {
         let Some((perch, to)) = target else { return false };
         let from = (self.x, self.feet);
         self.facing = if to.0 >= from.0 { 1 } else { -1 };
-        self.leap = Some(Leap { from, to, start: now, dur: behavior::leap_duration(to.0 - from.0, to.1 - from.1), target: perch });
+        let dx = (to.0 - from.0).abs();
+        // o arco não passa do topo da tela (nem no monitor de saída, nem no de chegada)
+        let top = work.top.max(d.work_area(to.0 + w / 2.0, to.1 - 1.0).top);
+        let room = (from.1.min(to.1) - h - top - 8.0 - (to.1 - from.1).abs() * 0.12).max(0.0);
+        let lift = (40.0 * self.scale / 3.0).max(dx * 0.18).min(room);
+        let dur = if dx > 1000.0 { behavior::leap_duration(dx, to.1 - from.1).max(1400.0) } else { behavior::leap_duration(dx, to.1 - from.1) };
+        self.leap = Some(Leap { from, to, start: now, dur, lift, target: perch });
         self.place = Place::Ground;
         self.start(Action::Leap, now);
         let mut r = || self.rng.next();
@@ -612,11 +711,13 @@ mod tests {
         wins: Vec<Win>,
         cursor: Cell<(f32, f32)>,
         idle: u64,
+        /// Outros monitores, além de `work`.
+        extra: Vec<Rect>,
     }
 
     impl Desktop for Fake {
-        fn work_area(&self, _: f32, _: f32) -> Rect {
-            self.work
+        fn work_area(&self, x: f32, _: f32) -> Rect {
+            self.monitors().into_iter().find(|m| m.left <= x && x < m.right).unwrap_or(self.work)
         }
         fn windows(&self) -> &[Win] {
             &self.wins
@@ -638,6 +739,9 @@ mod tests {
         fn idle_ms(&self) -> u64 {
             self.idle
         }
+        fn monitors(&self) -> Vec<Rect> {
+            self.extra.iter().copied().chain(Some(self.work)).collect()
+        }
     }
 
     fn desk() -> Fake {
@@ -646,6 +750,7 @@ mod tests {
             wins: vec![Win { id: 7, rect: Rect::new(400.0, 300.0, 1300.0, 900.0), host: 2 }],
             cursor: Cell::new((1800.0, 100.0)),
             idle: 0,
+            extra: Vec::new(),
         }
     }
 
@@ -730,6 +835,102 @@ mod tests {
         assert_eq!(sim.action(), Action::Fall);
         run(&mut sim, &d, 40, 1500);
         assert!(matches!(sim.place(), Place::Perch { id: 7, .. }));
+    }
+
+    /// Arrasta de `from` até `to` em `ms` e solta.
+    fn fling(sim: &mut Sim, d: &Fake, from: (f32, f32), to: (f32, f32), ms: u64) -> u64 {
+        sim.x = from.0 - 30.0;
+        sim.feet = from.1 + 20.0;
+        sim.grab(from, 0);
+        let steps = (ms / 16).max(1);
+        let mut t = 0;
+        for i in 1..=steps {
+            let k = i as f32 / steps as f32;
+            d.cursor.set((from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k));
+            t += 16;
+            sim.tick(d, t);
+        }
+        sim.release(d, t);
+        t
+    }
+
+    #[test]
+    fn a_strong_throw_flies_far_and_a_gentle_one_drops() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut strong = Sim::new(&d, 3.0, 1, 0);
+        let t = fling(&mut strong, &d, (300.0, 600.0), (700.0, 500.0), 160);
+        assert!(strong.vx > 1.0, "vx={}", strong.vx);
+        run(&mut strong, &d, t, 4000);
+        assert!(strong.x > 1000.0, "foi só até {}", strong.x);
+        assert_eq!(strong.feet, 1040.0);
+
+        let mut gentle = Sim::new(&d, 3.0, 1, 0);
+        let t = fling(&mut gentle, &d, (300.0, 600.0), (330.0, 600.0), 600);
+        run(&mut gentle, &d, t, 4000);
+        assert!((gentle.x - 300.0).abs() < 60.0, "x={}", gentle.x);
+    }
+
+    #[test]
+    fn a_throw_bounces_off_the_screen_edge() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        let mut t = fling(&mut sim, &d, (1500.0, 500.0), (1850.0, 450.0), 100);
+        let mut bounced = false;
+        for _ in 0..200 {
+            t += 16;
+            sim.tick(&d, t);
+            assert!(sim.x + sim.size().0 <= 1920.5);
+            bounced |= sim.vx < 0.0;
+        }
+        assert!(bounced);
+    }
+
+    #[test]
+    fn leaps_to_the_other_monitor() {
+        let mut d = desk();
+        d.wins.clear();
+        d.extra = vec![Rect::new(1920.0, 0.0, 3840.0, 1080.0)];
+        let mut went = false;
+        for seed in 1..60 {
+            let mut sim = Sim::new(&d, 3.0, seed, 0);
+            sim.x = 1500.0;
+            sim.feet = 1040.0;
+            if sim.start_leap(&d, 0, None) && sim.leap.unwrap().to.0 >= 1920.0 {
+                run(&mut sim, &d, 0, 3000);
+                assert!(sim.x >= 1920.0, "x={}", sim.x);
+                assert_eq!(sim.feet, 1080.0);
+                went = true;
+                break;
+            }
+        }
+        assert!(went, "nunca pulou para o outro monitor");
+
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        sim.multi_monitor = false;
+        sim.x = 1500.0;
+        for _ in 0..30 {
+            assert!(!sim.start_leap(&d, 0, None) || sim.leap.unwrap().to.0 < 1920.0);
+        }
+    }
+
+    #[test]
+    fn wanders_across_two_monitors_without_leaving_them() {
+        let mut d = desk();
+        d.extra = vec![Rect::new(1920.0, 200.0, 3200.0, 1000.0)];
+        let mut sim = Sim::new(&d, 3.0, 11, 0);
+        let mut t = 0;
+        let mut visited = false;
+        for _ in 0..30_000 {
+            t += 33;
+            sim.tick(&d, t);
+            let (w, h) = sim.size();
+            assert!(sim.x >= -1.0 && sim.x + w <= 3201.0, "x={} {:?}", sim.x, sim.action());
+            assert!(sim.feet - h >= -1.0 && sim.feet <= 1040.5, "feet={} {:?}", sim.feet, sim.action());
+            visited |= sim.x >= 1920.0 && sim.action() != Action::Leap;
+        }
+        assert!(visited, "nunca foi para o segundo monitor");
     }
 
     #[test]
