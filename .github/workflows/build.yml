@@ -27,6 +27,9 @@ jobs:
       - name: Testes
         run: cargo test
       - name: Build
+        # A versão (nome da release) vai dentro do exe, para o "Procurar atualização" comparar.
+        env:
+          CLAWD_VERSION: ${{ github.event.release.tag_name || inputs.release }}
         run: cargo build --release
       # O GitHub sempre entrega artefatos do Actions como .zip (com o clawd.exe dentro).
       - uses: actions/upload-artifact@v4
