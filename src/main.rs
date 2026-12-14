@@ -11,6 +11,7 @@ mod behavior;
 mod canvas;
 mod geom;
 mod inbox;
+mod net;
 mod render;
 mod rng;
 mod setup;
