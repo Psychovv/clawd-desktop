@@ -65,6 +65,10 @@ Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mes
 - **Devolver o Clawd de…**: aparece quando o Clawd dela está na sua tela.
 - **Remover este IP**: para os IPs adicionados em "Conectar por IP".
 
+Quando o seu Clawd e um visitante estão no mesmo chão do mesmo monitor, eles brincam juntos: andam
+um até o outro e acenam, dançam, pulam ("toca aqui!"), comemoram ou um faz malabarismo para o outro.
+Logo que a visita chega rola um "oi"; depois, a cada meio minuto mais ou menos.
+
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
 trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
 
