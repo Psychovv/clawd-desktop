@@ -123,8 +123,19 @@ Para testar sem agente nenhum, no PowerShell:
 
 ## Lançar uma versão
 
-Crie uma release pelo GitHub (Releases › Draft a new release, com qualquer tag, ex.: `1.1`) e publique.
-O CI compila no Windows e anexa o `clawd.exe` nela em uns minutos.
+Crie uma release pelo GitHub (Releases › Draft a new release, com uma tag maior que a anterior, ex.: `1.5`)
+e publique. O CI compila no Windows, grava esse número dentro do exe e anexa o `clawd.exe` na release em
+uns minutos.
+
+## Atualizar
+
+No menu, **Procurar atualização** pergunta ao GitHub qual é a release mais nova. Se tiver uma, ele oferece
+**Atualizar**: baixa o `clawd.exe` novo (uns 600 KB), troca o programa no lugar e abre de novo já
+atualizado, sem precisar baixar nada pelo navegador. A pasta continua só com o `clawd.exe` (o antigo é
+apagado), e se algo der errado no meio ele desfaz e continua na versão atual.
+
+Uma vez por dia ele também confere sozinho e só avisa ("tem versão nova!"). Nunca baixa sem você mandar.
+Funciona a partir da versão 1.4.
 
 ## Compilar
 
