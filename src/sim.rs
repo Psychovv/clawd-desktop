@@ -120,6 +120,8 @@ const OTHER_MONITOR_CHANCE: f32 = 0.3;
 /// Subida do balão, em pixels do sprite por ms.
 const BALLOON_RISE: f32 = 0.012;
 const BUBBLE_MS: u64 = 3200;
+/// Recado de um colega: fica mais tempo no balão.
+const NOTE_MS: u64 = 10_000;
 /// Chamando você de novo enquanto o agente espera (até `NAG_TIMES` vezes; depois só acena).
 const NAG_EVERY_MS: u64 = 15_000;
 const NAG_TIMES: u32 = 4;
@@ -292,6 +294,11 @@ impl Sim {
         self.bubble = Some((text.to_string(), now + BUBBLE_MS));
     }
 
+    /// Recado de gente (modo online): fica mais tempo e aparece mesmo no silencioso.
+    pub fn note(&mut self, text: &str, now: u64) {
+        self.bubble = Some((text.to_string(), now + NOTE_MS));
+    }
+
     /// Fala por conta própria (o silencioso cala isto).
     pub fn chat(&mut self, text: &str, now: u64) {
         if !self.silent {
@@ -442,6 +449,7 @@ impl Sim {
         self.away = false;
         self.exit = None;
         self.drag = None;
+        self.leave_at = None;
         self.no_exit_until = now + 2000;
         self.fall(now);
         self.x = edge_x;
@@ -456,8 +464,9 @@ impl Sim {
         self.leave_at = Some(now + VISIT_MIN_MS + (self.rng.next() * (VISIT_MAX_MS - VISIT_MIN_MS) as f32) as u64);
     }
 
-    /// Visitante: vai embora agora (pula para fora pela borda mais perto).
-    pub fn go_home(&mut self, now: u64) {
+    /// Vai embora agora: pula para fora pela borda mais perto (visitante voltando, ou o seu
+    /// Clawd indo visitar alguém).
+    pub fn leave(&mut self, now: u64) {
         self.leave_at = Some(now);
     }
 
@@ -469,7 +478,9 @@ impl Sim {
         self.vx = if right { 1.5 } else { -1.5 } * self.scale;
         self.vy = -0.7 * self.scale;
         self.facing = if right { 1 } else { -1 };
-        self.chat("tchau!", now);
+        if !self.bubble.as_ref().is_some_and(|(_, until)| *until > now) {
+            self.chat("tchau!", now);
+        }
     }
 
     /// Força a volta (o colega sumiu da rede, ou ninguém pegou ele): reaparece aqui.
@@ -1252,7 +1263,7 @@ mod tests {
         assert!(sim.take_exit().is_none());
 
         sim.visit(t);
-        sim.go_home(t);
+        sim.leave(t);
         let mut t = t;
         let mut exit = None;
         for _ in 0..2000 {
@@ -1264,6 +1275,48 @@ mod tests {
             }
         }
         assert!(exit.is_some(), "não foi embora");
+    }
+
+    #[test]
+    fn going_on_a_visit_and_coming_back_stays_home() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.online = true;
+        let t = run(&mut sim, &d, 0, 3000);
+        sim.say("vou visitar a Ana!", t);
+        sim.leave(t);
+        let mut t = t;
+        let mut exit = None;
+        for _ in 0..2000 {
+            t += 16;
+            sim.tick(&d, t);
+            if let Some(f) = sim.take_exit() {
+                exit = Some(f);
+                break;
+            }
+        }
+        let f = exit.expect("não saiu para a visita");
+        // voltou: não sai de novo sozinho
+        sim.enter(&d, Flight { side: f.side.opposite(), ..f }, t + 60_000);
+        let mut t = t + 60_000;
+        for _ in 0..1000 {
+            t += 16;
+            sim.tick(&d, t);
+            assert!(sim.take_exit().is_none(), "saiu de novo logo depois de voltar");
+        }
+    }
+
+    #[test]
+    fn notes_show_even_when_silent_and_last_longer() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.silent = true;
+        sim.note("Vini diz: bora almoçar?", 0);
+        sim.tick(&d, 8000);
+        assert_eq!(sim.frame(&d).bubble, Some("Vini diz: bora almoçar?"));
+        sim.tick(&d, 10_500);
+        assert_eq!(sim.frame(&d).bubble, None);
     }
 
     #[test]

@@ -694,7 +694,7 @@ impl App {
             }
             Event::Recall { from } => {
                 if let Some(g) = self.guest_mut(from.id) {
-                    g.sim.go_home(now);
+                    g.sim.leave(now);
                 }
             }
             Event::Undelivered { kind: Kind::Throw, to } => {
