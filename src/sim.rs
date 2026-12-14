@@ -483,6 +483,11 @@ impl Sim {
         }
     }
 
+    /// Desiste de sair (não tem mais para onde ir).
+    pub fn stay(&mut self) {
+        self.leave_at = None;
+    }
+
     /// Força a volta (o colega sumiu da rede, ou ninguém pegou ele): reaparece aqui.
     pub fn come_back(&mut self, d: &impl Desktop, side: Side, now: u64) {
         let flight = Flight { side: side.opposite(), y: 0.5, vx: 0.8, vy: -0.4 };

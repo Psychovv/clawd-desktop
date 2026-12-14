@@ -28,6 +28,8 @@ pub struct Config {
     pub name: String,
     /// IPs adicionados em "Conectar por IP".
     pub manual: Vec<String>,
+    /// Vai visitar os colegas sozinho de vez em quando.
+    pub auto_visit: bool,
 }
 
 impl Config {
@@ -47,13 +49,14 @@ impl Config {
             whip: v["whip"].as_bool().unwrap_or(false),
             online: v["online"].as_bool().unwrap_or(false),
             name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
+            auto_visit: v["auto_visit"].as_bool().unwrap_or(false),
             manual: v["manual"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         }
     }
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }
