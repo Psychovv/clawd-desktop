@@ -9,6 +9,17 @@ pub const H: f32 = 16.0;
 
 pub const ORANGE: u32 = 0xffd97757;
 /// Cores dos Clawds dos colegas no modo online (o seu continua laranja).
+/// Cores que dá para escolher no menu (a primeira é a original).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const COLORS: [(&str, u32); 7] = [
+    ("Laranja (original)", ORANGE),
+    ("Azul", PALETTE[0]),
+    ("Verde", PALETTE[1]),
+    ("Roxo", PALETTE[2]),
+    ("Rosa", PALETTE[3]),
+    ("Amarelo", PALETTE[4]),
+    ("Ciano", PALETTE[5]),
+];
 pub const PALETTE: [u32; 6] = [0xff5b8def, 0xff4cc38a, 0xffa77bf3, 0xffef6fa8, 0xffe6c14a, 0xff3fc1c9];
 const EYE: u32 = 0xff1b1411;
 

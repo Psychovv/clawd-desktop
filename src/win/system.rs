@@ -30,9 +30,19 @@ pub struct Config {
     pub manual: Vec<String>,
     /// Vai visitar os colegas sozinho de vez em quando.
     pub auto_visit: bool,
+    /// Cor escolhida (posição em `sprite::COLORS`).
+    pub color: u8,
 }
 
 impl Config {
+    pub fn body(&self) -> u32 {
+        crate::sprite::COLORS[(self.color as usize).min(crate::sprite::COLORS.len() - 1)].1
+    }
+
+    pub fn look(&self) -> crate::net::Look {
+        crate::net::Look { color: self.body(), size: self.size }
+    }
+
     fn path() -> std::path::PathBuf {
         crate::app_dir().join("config.json")
     }
@@ -40,7 +50,7 @@ impl Config {
     pub fn load() -> Config {
         let v: Value = std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
         Config {
-            size: v["size"].as_u64().map(|n| n.clamp(2, 5) as u8).unwrap_or(3),
+            size: v["size"].as_u64().map(|n| n.clamp(2, 8) as u8).unwrap_or(3),
             react: v["react"].as_bool().unwrap_or(true),
             paused: v["paused"].as_bool().unwrap_or(false),
             reduced: v["reduced"].as_bool().unwrap_or(false),
@@ -49,6 +59,7 @@ impl Config {
             whip: v["whip"].as_bool().unwrap_or(false),
             online: v["online"].as_bool().unwrap_or(false),
             name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
+            color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
             auto_visit: v["auto_visit"].as_bool().unwrap_or(false),
             manual: v["manual"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         }
@@ -56,7 +67,7 @@ impl Config {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }
