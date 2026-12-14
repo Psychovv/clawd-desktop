@@ -30,6 +30,7 @@ use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
 use crate::net::{self, Event, Flight, Kind, Lan, Side};
 use crate::render::{self, Placed};
+use crate::rng::Rng;
 use crate::sim::{Desktop, Released, Sim};
 use crate::sprite::{self, Painter};
 
@@ -54,6 +55,13 @@ mod cmd {
     pub const NAME: usize = 41;
     pub const ADD_IP: usize = 42;
     pub const RECALL: usize = 43;
+    pub const AUTO_VISIT: usize = 44;
+    /// Ações por colega: PEER + 4 * posição na lista + ação.
+    pub const PEER: usize = 1000;
+    pub const NOTE: usize = 0;
+    pub const VISIT: usize = 1;
+    pub const SEND_BACK: usize = 2;
+    pub const FORGET: usize = 3;
     pub const QUIT: usize = 99;
 }
 
@@ -63,6 +71,19 @@ const MAX_GUESTS: usize = 4;
 const AWAY_GIVE_UP_MS: u64 = 180_000;
 /// De quanto em quanto tempo relê as placas de rede (Wi-Fi trocou, cabo entrou…).
 const ADAPTERS_EVERY_MS: u64 = 30_000;
+/// Visitas sozinho: de quanto em quanto tempo (sorteado entre os dois).
+const AUTO_VISIT_MIN_MS: u64 = 10 * 60_000;
+const AUTO_VISIT_MAX_MS: u64 = 20 * 60_000;
+
+/// Uma linha da lista de colegas no menu.
+struct Person {
+    id: Option<u64>,
+    name: String,
+    label: String,
+    ip: Option<IpAddr>,
+    by_ip: bool,
+    guest_here: bool,
+}
 
 /// Visitante: o Clawd de um colega passeando na sua tela.
 struct Guest {
@@ -76,6 +97,14 @@ struct Away {
     to: u64,
     side: Side,
     since: u64,
+    /// Levou um recado.
+    note: bool,
+}
+
+/// Seu Clawd está saindo para uma visita escolhida (talvez levando um recado).
+struct Trip {
+    to: u64,
+    note: Option<String>,
 }
 
 /// Uma janela com um Clawd dentro (o seu ou o de um colega).
@@ -234,6 +263,9 @@ struct App {
     lan_id: u64,
     away: Option<Away>,
     next_peer: usize,
+    trip: Option<Trip>,
+    next_auto: u64,
+    rng: Rng,
 }
 
 thread_local! {
@@ -352,6 +384,9 @@ pub fn run() {
             lan_id,
             away: None,
             next_peer: 0,
+            trip: None,
+            next_auto: 0,
+            rng: Rng::new(seed ^ 0x5eed),
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         add_tray(tray, icon, false);
@@ -460,6 +495,16 @@ impl App {
 
         let has_peers = self.lan.as_ref().is_some_and(|l| !l.peers().is_empty());
         self.home.sim.online = has_peers && self.away.is_none();
+        if !self.home.sim.online {
+            // sem ninguém para visitar: desiste de sair
+            self.home.sim.stay();
+            if let Some(trip) = self.trip.take() {
+                if trip.note.is_some() {
+                    self.home.sim.say("não achei ninguém para entregar o recado…", now);
+                }
+            }
+        }
+        self.auto_visit(now);
         self.home.sim.tick(&self.desk, now);
         if let Some(flight) = self.home.sim.take_exit() {
             self.throw_away(flight, now);
@@ -563,6 +608,8 @@ impl App {
         if let Some(away) = self.away.take() {
             self.home.sim.come_back(&self.desk, away.side, now);
         }
+        self.trip = None;
+        self.home.sim.stay();
     }
 
     fn refresh_broadcasts(&mut self, now: u64) {
@@ -596,6 +643,114 @@ impl App {
         }
     }
 
+    fn roll_auto(&mut self, now: u64) {
+        self.next_auto = now + AUTO_VISIT_MIN_MS + (self.rng.next() * (AUTO_VISIT_MAX_MS - AUTO_VISIT_MIN_MS) as f32) as u64;
+    }
+
+    /// "Visitar colegas sozinho": de vez em quando, se estiver tranquilo, vai ver alguém.
+    fn auto_visit(&mut self, now: u64) {
+        if !self.cfg.auto_visit || !self.home.sim.online || self.trip.is_some() {
+            return;
+        }
+        if self.next_auto == 0 {
+            self.roll_auto(now);
+            return;
+        }
+        if now < self.next_auto {
+            return;
+        }
+        let calm = matches!(self.home.sim.mood(), Mood::Idle) && !self.home.sim.dragging() && !behavior::airborne(self.home.sim.action());
+        if !calm {
+            self.next_auto = now + 60_000;
+            return;
+        }
+        self.roll_auto(now);
+        let ids: Vec<u64> = self.lan.as_ref().map(|l| l.peers().iter().map(|p| p.id).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        let to = ids[((self.rng.next() * ids.len() as f32) as usize).min(ids.len() - 1)];
+        self.start_trip(to, None, now);
+    }
+
+    /// Manda o seu Clawd até `to` agora (com um recado, se tiver).
+    fn start_trip(&mut self, to: u64, note: Option<String>, now: u64) {
+        let name = self.peer_name(to);
+        let line = if note.is_some() { format!("levando o recado para {name}!") } else { format!("vou visitar {name}!") };
+        self.home.sim.say(&line, now);
+        self.home.sim.leave(now);
+        self.trip = Some(Trip { to, note });
+    }
+
+    /// Recado do menu: o Clawd leva se estiver em casa; senão vai direto.
+    fn send_message(&mut self, to: u64, text: &str) {
+        let now = self.now();
+        let text = net::clean(text, net::MAX_NOTE);
+        if text.is_empty() {
+            return;
+        }
+        let home_free = self.away.is_none() && self.trip.is_none() && !self.cfg.paused && !self.fullscreen && self.home.sim.online;
+        if home_free {
+            self.start_trip(to, Some(text), now);
+        } else if let Some(lan) = self.lan.as_mut() {
+            if lan.send_note(to, &text, now) {
+                self.home.sim.say("recado enviado!", now);
+            }
+        }
+    }
+
+    fn visit_now(&mut self, to: u64) {
+        let now = self.now();
+        if self.away.is_none() && self.trip.is_none() && self.home.sim.online {
+            self.start_trip(to, None, now);
+        }
+    }
+
+    fn send_back_guest(&mut self, from: u64) {
+        let now = self.now();
+        if let Some(g) = self.guest_mut(from) {
+            g.sim.leave(now);
+        }
+    }
+
+    fn forget_ip(&mut self, ip: IpAddr) {
+        if let Some(lan) = self.lan.as_mut() {
+            lan.remove_manual(ip);
+        }
+        self.cfg.manual.retain(|m| m.parse::<IpAddr>().ok() != Some(ip));
+        self.cfg.save();
+    }
+
+    /// Lista do submenu Colegas: quem está online e os IPs adicionados à mão.
+    fn people(&self) -> Vec<Person> {
+        let Some(lan) = &self.lan else { return Vec::new() };
+        let manual = lan.manual();
+        let mut peers: Vec<&net::Peer> = lan.peers().iter().collect();
+        peers.sort_by_key(|p| p.name.to_lowercase());
+        let mut out: Vec<Person> = peers
+            .iter()
+            .map(|p| {
+                let ip = p.addr.ip();
+                let by_ip = manual.contains(&ip);
+                let guest_here = self.guests.iter().any(|g| g.guest.as_ref().is_some_and(|x| x.from == p.id));
+                let mut label = format!("● {} ({ip}){}", p.name, if by_ip { " — por IP" } else { "" });
+                if self.away.as_ref().is_some_and(|a| a.to == p.id) {
+                    label.push_str(" — seu Clawd está lá");
+                }
+                if guest_here {
+                    label.push_str(" — o Clawd dele(a) está aqui");
+                }
+                Person { id: Some(p.id), name: p.name.clone(), label, ip: Some(ip), by_ip, guest_here }
+            })
+            .collect();
+        for ip in manual {
+            if !peers.iter().any(|p| p.addr.ip() == ip) {
+                out.push(Person { id: None, name: ip.to_string(), label: format!("○ {ip} — por IP, offline"), ip: Some(ip), by_ip: true, guest_here: false });
+            }
+        }
+        out
+    }
+
     fn peer_name(&self, id: u64) -> String {
         self.lan.as_ref().and_then(|l| l.peer(id)).map(|p| p.name.clone()).unwrap_or_else(|| "seu colega".into())
     }
@@ -603,7 +758,14 @@ impl App {
     /// Seu Clawd saiu pela borda: vai para um colega (direita = próximo, esquerda = anterior).
     fn throw_away(&mut self, flight: Flight, now: u64) {
         let mut sent = None;
-        if let Some(lan) = self.lan.as_mut() {
+        let trip = self.trip.take();
+        let note = trip.as_ref().and_then(|t| t.note.clone());
+        if let (Some(t), Some(lan)) = (&trip, self.lan.as_mut()) {
+            if lan.peer(t.to).is_some() && lan.send_throw(t.to, flight, note.as_deref(), now) {
+                sent = Some(t.to);
+            }
+        }
+        if let (None, Some(lan)) = (sent, self.lan.as_mut()) {
             let mut ids: Vec<u64> = lan.peers().iter().map(|p| p.id).collect();
             ids.sort_unstable();
             if !ids.is_empty() {
@@ -613,14 +775,19 @@ impl App {
                     Side::Left => self.next_peer + n - 1,
                 } % n;
                 let to = ids[self.next_peer];
-                if lan.send_throw(to, flight, now) {
+                if lan.send_throw(to, flight, note.as_deref(), now) {
                     sent = Some(to);
                 }
             }
         }
         match sent {
-            Some(to) => self.away = Some(Away { to, side: flight.side, since: now }),
-            None => self.home.sim.come_back(&self.desk, flight.side, now),
+            Some(to) => self.away = Some(Away { to, side: flight.side, since: now, note: note.is_some() }),
+            None => {
+                self.home.sim.come_back(&self.desk, flight.side, now);
+                if note.is_some() {
+                    self.home.sim.say("não consegui entregar o recado…", now);
+                }
+            }
         }
     }
 
@@ -651,7 +818,7 @@ impl App {
                     self.home.sim.chat(&line, now);
                 }
             }
-            Event::Arrive { from, name, flight } => {
+            Event::Arrive { from, name, flight, note } => {
                 if let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from.id)) {
                     self.guests.remove(i);
                 }
@@ -674,22 +841,39 @@ impl App {
                 sim.whip_mode = self.cfg.whip;
                 sim.online = true;
                 sim.body = sprite::PALETTE[(from.id % sprite::PALETTE.len() as u64) as usize];
-                sim.tag = Some(name);
                 sim.enter(&self.desk, flight, now);
                 sim.visit(now);
+                if let Some(text) = note {
+                    sim.note(&format!("{name} diz: {text}"), now);
+                }
+                sim.tag = Some(name);
                 self.guests.push(Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 })));
                 self.sync_own();
             }
             Event::Returned { from, flight, pets, whips } => {
-                if self.away.take().is_some() || self.home.sim.is_away() {
+                let away = self.away.take();
+                if away.is_some() || self.home.sim.is_away() {
                     self.home.sim.enter(&self.desk, flight, now);
                     let line = net::trip_line(&from.name, pets, whips);
-                    self.home.sim.chat(&line, now);
+                    if away.is_some_and(|a| a.note) {
+                        let line = if pets + whips == 0 { "entreguei o recado!".to_string() } else { format!("entreguei o recado! {line}") };
+                        self.home.sim.say(&line, now);
+                    } else {
+                        self.home.sim.chat(&line, now);
+                    }
+                    self.roll_auto(now);
                 }
             }
             Event::Say { from, text } => {
                 if let Some(g) = self.guest_mut(from.id) {
                     g.sim.chat(&text, now);
+                }
+            }
+            Event::Note { from, text } => {
+                let line = format!("{} diz: {text}", from.name);
+                match self.guest_mut(from.id) {
+                    Some(g) => g.sim.note(&line, now),
+                    None => self.home.sim.note(&line, now),
                 }
             }
             Event::Recall { from } => {
@@ -700,8 +884,16 @@ impl App {
             Event::Undelivered { kind: Kind::Throw, to } => {
                 if let Some(away) = self.away.take_if(|a| a.to == to) {
                     self.home.sim.come_back(&self.desk, away.side, now);
-                    self.home.sim.chat("ninguém me pegou…", now);
+                    if away.note {
+                        self.home.sim.say("não consegui entregar o recado…", now);
+                    } else {
+                        self.home.sim.chat("ninguém me pegou…", now);
+                    }
                 }
+            }
+            Event::Undelivered { kind: Kind::Note, to } => {
+                let line = format!("{} não recebeu o recado…", self.peer_name(to));
+                self.home.sim.say(&line, now);
             }
             Event::Undelivered { kind: Kind::Back, .. } => {}
         }
@@ -834,6 +1026,11 @@ impl App {
                         PostMessageW(tray as HWND, WM_SETUP_DONE, 0, 0);
                     }
                 });
+            }
+            cmd::AUTO_VISIT => {
+                self.cfg.auto_visit = !self.cfg.auto_visit;
+                self.next_auto = 0;
+                self.cfg.save();
             }
             cmd::RECALL => {
                 if let (Some(away), Some(lan)) = (&self.away, &self.lan) {
@@ -1000,6 +1197,8 @@ fn show_menu() {
         online_line: String,
         name: String,
         away: bool,
+        auto_visit: bool,
+        people: Vec<Person>,
     }
     let Some(st) = with_app(|a| State {
         tray: a.tray,
@@ -1016,6 +1215,8 @@ fn show_menu() {
         online_line: a.online_line(),
         name: a.cfg.name.clone(),
         away: a.away.is_some(),
+        auto_visit: a.cfg.auto_visit,
+        people: a.people(),
     }) else {
         return;
     };
@@ -1044,8 +1245,30 @@ fn show_menu() {
         item(menu, MF_STRING | check(st.online), cmd::ONLINE, "Modo online (rede local)");
         if st.online {
             item(menu, MF_STRING | MF_GRAYED, 0, &st.online_line);
+            let colleagues = CreatePopupMenu();
+            if st.people.is_empty() {
+                item(colleagues, MF_STRING | MF_GRAYED, 0, "Ninguém online ainda");
+            }
+            for (i, person) in st.people.iter().enumerate() {
+                let base = cmd::PEER + 4 * i;
+                let sub = CreatePopupMenu();
+                if person.id.is_some() {
+                    item(sub, MF_STRING, base + cmd::NOTE, "Mandar mensagem…");
+                    item(sub, MF_STRING | if st.away { MF_GRAYED } else { 0 }, base + cmd::VISIT, "Mandar meu Clawd visitar");
+                    if person.guest_here {
+                        item(sub, MF_STRING, base + cmd::SEND_BACK, &format!("Devolver o Clawd de {}", person.name));
+                    }
+                }
+                if person.by_ip {
+                    item(sub, MF_STRING, base + cmd::FORGET, "Remover este IP");
+                }
+                item(colleagues, MF_POPUP, sub as usize, &person.label);
+            }
+            AppendMenuW(colleagues, MF_SEPARATOR, 0, null());
+            item(colleagues, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
+            item(menu, MF_POPUP, colleagues as usize, "Colegas");
+            item(menu, MF_STRING | check(st.auto_visit), cmd::AUTO_VISIT, "Visitar colegas sozinho");
             item(menu, MF_STRING, cmd::NAME, &format!("Meu nome: {}…", st.name));
-            item(menu, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
             item(menu, MF_STRING | if st.away { 0 } else { MF_GRAYED }, cmd::RECALL, "Chamar meu Clawd de volta");
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -1084,6 +1307,28 @@ fn show_menu() {
                 } else {
                     message("Esse IP não parece certo. Use algo como 192.168.0.20 (no PC do colega: ipconfig).");
                 }
+            }
+        }
+        n if n >= cmd::PEER && (n - cmd::PEER) / 4 < st.people.len() => {
+            let person = &st.people[(n - cmd::PEER) / 4];
+            match ((n - cmd::PEER) % 4, person.id, person.ip) {
+                (cmd::NOTE, Some(id), _) => {
+                    let title = format!("Mensagem para {}", person.name);
+                    let label = format!("Seu Clawd leva o recado (até {} letras):", net::MAX_NOTE);
+                    if let Some(text) = prompt::ask(&title, &label, "") {
+                        with_app(|a| a.send_message(id, &text));
+                    }
+                }
+                (cmd::VISIT, Some(id), _) => {
+                    with_app(|a| a.visit_now(id));
+                }
+                (cmd::SEND_BACK, Some(id), _) => {
+                    with_app(|a| a.send_back_guest(id));
+                }
+                (cmd::FORGET, _, Some(ip)) => {
+                    with_app(|a| a.forget_ip(ip));
+                }
+                _ => {}
             }
         }
         _ => {
