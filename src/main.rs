@@ -17,6 +17,7 @@ mod rng;
 mod setup;
 mod sim;
 mod sprite;
+mod update;
 #[cfg(windows)]
 mod win;
 
