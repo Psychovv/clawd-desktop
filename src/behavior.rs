@@ -169,6 +169,9 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
     Some(min + (rand() * (max - min) as f32) as u64)
 }
 
+/// Quanto ele fala sozinho: multiplica a chance de cada ação (1.0 = tagarela).
+pub const TALKATIVE: f32 = 0.25;
+
 /// Fala ao começar uma ação, às vezes. `None` quando ele fica quieto.
 pub fn phrase(action: Action, rand: &mut impl FnMut() -> f32) -> Option<&'static str> {
     let (chance, lines): (f32, &[&str]) = match action {
@@ -192,7 +195,7 @@ pub fn phrase(action: Action, rand: &mut impl FnMut() -> f32) -> Option<&'static
         Pet => (1.0, &["ei!", "isso faz cócegas", "tô ocupado aqui…", "beep boop", "me arrasta!", "<3"]),
         _ => return None,
     };
-    if rand() >= chance {
+    if rand() >= chance * TALKATIVE {
         return None;
     }
     let i = ((rand() * lines.len() as f32) as usize).min(lines.len() - 1);
@@ -423,7 +426,7 @@ mod tests {
 
     #[test]
     fn phrases() {
-        let mut s = Seq(vec![0.1, 0.0], 0);
+        let mut s = Seq(vec![0.1 * TALKATIVE, 0.0], 0);
         assert_eq!(phrase(Wave, &mut || s.next()), Some("oi!"));
         assert_eq!(phrase(Coffee, &mut fixed(0.9)), None);
         assert_eq!(phrase(Walk, &mut fixed(0.0)), None);

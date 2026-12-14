@@ -36,13 +36,13 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let body_w = ((sprite::W + 2.0 * SIDE) * s).ceil() as i32;
 
     let bubble = frame.bubble.map(|t| {
-        let font = (4.0 * s).round().max(11.0) as i32;
-        let mask = text.mask(t, font, font * 12);
-        let pad = (font as f32 * 0.45).round().max(4.0) as i32;
+        let font = (3.4 * s).round().max(10.0) as i32;
+        let mask = text.mask(t, font, font * 11);
+        let pad = (font as f32 * 0.4).round().max(3.0) as i32;
         (mask, pad)
     });
     let (bw, bh) = bubble.as_ref().map_or((0, 0), |(m, pad)| (m.w as i32 + 2 * pad, m.h as i32 + pad + pad / 2 + 2));
-    let tail = (1.5 * s).round() as i32;
+    let tail = (1.2 * s).round() as i32;
 
     let mut w = body_w.max(2 * bw + 8);
     w += w & 1;

@@ -94,7 +94,9 @@ const BALLOON_RISE: f32 = 0.012;
 const BUBBLE_MS: u64 = 3200;
 /// Chamando você de novo enquanto o agente espera (até `NAG_TIMES` vezes; depois só acena).
 const NAG_EVERY_MS: u64 = 15_000;
-const NAG_TIMES: u32 = 6;
+const NAG_TIMES: u32 = 4;
+/// Intervalo mínimo entre comentários sobre o trabalho do agente.
+const WORK_SAY_EVERY_MS: u64 = 45_000;
 /// Intervalo entre tentativas de pular para a janela do agente.
 const HOST_RETRY_MS: u64 = 15_000;
 
@@ -122,6 +124,7 @@ pub struct Sim {
     board: Board,
     nag_at: u64,
     nags: u32,
+    work_say_at: u64,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -168,6 +171,7 @@ impl Sim {
             board: Board::default(),
             nag_at: 0,
             nags: 0,
+            work_say_at: 0,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -329,7 +333,11 @@ impl Sim {
                 }
             }
             Reaction::Working(_, work) => {
-                self.say(crate::agents::work_line(work), now);
+                // Só comenta o trabalho de vez em quando, não a cada ferramenta.
+                if now >= self.work_say_at {
+                    self.say(crate::agents::work_line(work), now);
+                    self.work_say_at = now + WORK_SAY_EVERY_MS;
+                }
                 self.host_try_at = 0;
                 if !self.busy() && self.action != work_action(work) {
                     self.ends = Some(now);
