@@ -931,3 +931,29 @@ mod tests {
         let _ = snappy(&[0xff; 64]);
     }
 }
+
+/// Testa com o Teams de verdade (no WSL, por exemplo):
+/// `CLAWD_TEAMS_DIR=/mnt/c/Users/<você>/AppData/Local cargo test teams_real -- --ignored --nocapture`
+#[cfg(test)]
+#[test]
+#[ignore]
+fn teams_real() {
+    let Ok(dir) = std::env::var("CLAWD_TEAMS_DIR") else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    for d in find_dirs(Path::new(&dir)) {
+        let t = std::time::Instant::now();
+        match records(&d) {
+            Ok(r) => println!("{}: {} registros em {:?}", d.display(), r.len(), t.elapsed()),
+            Err(e) => println!("{}: {e}", d.display()),
+        }
+    }
+    match read_meetings(Path::new(&dir), now) {
+        Ok(list) => {
+            println!("{} reuniões nos próximos 3 dias:", list.len());
+            for m in list {
+                println!("  {} ({} min) {} {}", crate::agenda::clock(m.start, -3 * 3600), (m.end - m.start) / 60, m.title, if m.join.is_some() { "[link]" } else { "" });
+            }
+        }
+        Err(e) => println!("erro: {e}"),
+    }
+}
