@@ -94,8 +94,8 @@ impl Ponto {
         self.nag.take().is_some()
     }
 
-    #[cfg(test)]
-    pub fn waiting(&self) -> bool {
+    /// Tem aviso do ponto esperando o clique (os outros lembretes esperam).
+    pub fn nagging(&self) -> bool {
         self.nag.is_some()
     }
 
@@ -164,7 +164,7 @@ mod tests {
         let said = run_day(&mut p, TUE, 7 * 60, 9 * 60, false);
         assert_eq!(said.len(), 3, "{said:?}");
         assert_eq!(said[1].0 - said[0].0, 4);
-        assert!(!p.waiting());
+        assert!(!p.nagging());
 
         let mut p = Ponto::default();
         p.tick(at(8, 10), 0).unwrap();

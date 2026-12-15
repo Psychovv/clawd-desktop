@@ -70,6 +70,9 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
   play de novo; e lá pelas 17h, ponto e pause para ir embora. O horário varia uns minutinhos a cada
   dia. Se o PC estava desligado na hora, ele avisa quando você voltar (até uma hora depois). Insiste
   mais duas vezes até você clicar nele ou no balão.
+- **Lembrar de beber água e alongar** (ligado por padrão): em dia de semana, mais ou menos de hora em
+  hora (9h, 10h, 11h, 14h, 15h e 16h, variando uns minutos), ele toma um gole e lembra da água, ou se
+  espreguiça e chama para alongar. Se você está longe do PC, espera você voltar; não insiste.
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
   12 segundos, com risquinhos de velocidade.
@@ -273,6 +276,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | Arquivo | O que faz |
 | --- | --- |
 | `src/ponto.rs` | Lembrete de bater o ponto e dar play/pause no card |
+| `src/saude.rs` | Lembrete de beber água e alongar |
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |

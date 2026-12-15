@@ -24,6 +24,8 @@ pub struct Config {
     pub whip: bool,
     /// Lembrar de bater o ponto e dar play/pause no card.
     pub ponto: bool,
+    /// Lembrar de beber água e alongar.
+    pub saude: bool,
     /// Modo online (rede local).
     pub online: bool,
     /// Nome que os colegas veem.
@@ -66,6 +68,7 @@ impl Config {
             silent: v["silent"].as_bool().unwrap_or(false),
             whip: v["whip"].as_bool().unwrap_or(false),
             ponto: v["ponto"].as_bool().unwrap_or(true),
+            saude: v["saude"].as_bool().unwrap_or(true),
             online: v["online"].as_bool().unwrap_or(false),
             name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
             color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
@@ -79,7 +82,7 @@ impl Config {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

@@ -773,9 +773,14 @@ impl Sim {
 
     /// Lembrete (ponto, card): fala mesmo no silencioso, fica mais tempo e acena.
     pub fn remind(&mut self, text: &str, now: u64) {
+        self.remind_doing(text, Action::Wave, now);
+    }
+
+    /// Lembrete fazendo a animação que combina (tomando água, se espreguiçando).
+    pub fn remind_doing(&mut self, text: &str, action: Action, now: u64) {
         self.note(text, now);
         if !self.busy() {
-            self.start(Action::Wave, now);
+            self.start(action, now);
         }
     }
 

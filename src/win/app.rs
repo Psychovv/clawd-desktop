@@ -59,6 +59,7 @@ mod cmd {
     pub const SILENT: usize = 5;
     pub const WHIP: usize = 6;
     pub const PONTO: usize = 7;
+    pub const SAUDE: usize = 8;
     pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -377,6 +378,7 @@ struct App {
     last_inbox: u64,
     last_slow: u64,
     ponto: crate::ponto::Ponto,
+    saude: crate::saude::Saude,
     last_windows: u64,
     last_topmost: u64,
     last_adapters: u64,
@@ -552,6 +554,7 @@ pub fn run() {
             last_inbox: 0,
             last_slow: 0,
             ponto: Default::default(),
+            saude: Default::default(),
             last_windows: 0,
             last_topmost: 0,
             last_adapters: 0,
@@ -671,6 +674,12 @@ impl App {
             if self.cfg.ponto && !self.cfg.paused && !self.fullscreen && self.duel.is_none() {
                 if let Some(text) = self.ponto.tick(local_now(), now) {
                     self.home.sim.remind(text, now);
+                }
+            }
+            if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
+                let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
+                if let Some((text, action)) = self.saude.tick(local_now(), away) {
+                    self.home.sim.remind_doing(text, action, now);
                 }
             }
             let size = self.cfg.size;
@@ -1977,6 +1986,11 @@ impl App {
                 }
                 self.cfg.save();
             }
+            cmd::SAUDE => {
+                self.cfg.saude = !self.cfg.saude;
+                self.cfg.save();
+                self.home.sim.say(if self.cfg.saude { "vou te lembrar de beber água e alongar!" } else { "beleza, sem lembrete de água" }, now);
+            }
             cmd::PONTO => {
                 self.cfg.ponto = !self.cfg.ponto;
                 self.cfg.save();
@@ -2235,6 +2249,7 @@ fn show_menu() {
         silent: bool,
         whip: bool,
         ponto: bool,
+        saude: bool,
         size: u8,
         color: u8,
         kind: sprite::Kind,
@@ -2260,6 +2275,7 @@ fn show_menu() {
         silent: a.cfg.silent,
         whip: a.cfg.whip,
         ponto: a.cfg.ponto,
+        saude: a.cfg.saude,
         size: a.cfg.size,
         color: a.cfg.color,
         kind: a.cfg.kind,
@@ -2310,6 +2326,7 @@ fn show_menu() {
         item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");
         item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
         item(menu, MF_STRING | check(st.ponto), cmd::PONTO, "Lembrar do ponto e do card (8h, almoço, 13h, 17h)");
+        item(menu, MF_STRING | check(st.saude), cmd::SAUDE, "Lembrar de beber água e alongar");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         if st.dueling {
