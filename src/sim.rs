@@ -649,7 +649,9 @@ impl Sim {
         self.leave_at = None;
         self.no_exit_until = now + 2000;
         self.fall(now);
-        self.x = edge_x;
+        // dentro de um monitor de verdade (com telas de tamanhos diferentes, a borda do conjunto
+        // pode cair num canto sem tela)
+        self.x = clamp(edge_x, work.left, (work.right - w).max(work.left));
         self.feet = clamp(screen.top + flight.y * screen.height(), work.top + h + 2.0, work.bottom);
         self.vx = if side == Side::Left { speed } else { -speed };
         self.vy = flight.vy * self.scale;
@@ -1761,6 +1763,21 @@ mod tests {
         }
         assert!(sim.can_fight(), "não desceu ({:?})", sim.action());
         assert_eq!(sim.feet, 1040.0, "desceu até o chão, não para a mesma janela");
+    }
+
+    #[test]
+    fn a_visitor_enters_on_a_real_monitor_even_with_uneven_screens() {
+        // monitor da esquerda mais baixo: a borda esquerda, no alto, não tem tela
+        let mut d = desk();
+        d.wins.clear();
+        d.work = Rect::new(1920.0, 0.0, 3840.0, 1040.0);
+        d.extra = vec![Rect::new(0.0, 600.0, 1920.0, 1640.0)];
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.online = true;
+        sim.enter(&d, Flight { side: Side::Right, y: 0.05, vx: 0.9, vy: 0.0 }, 0);
+        let (w, _) = sim.size();
+        let on_some = [d.work, d.extra[0]].iter().any(|m| sim.x >= m.left && sim.x + w <= m.right && sim.feet <= m.bottom && sim.feet > m.top);
+        assert!(on_some, "entrou fora das telas: x={} feet={}", sim.x, sim.feet);
     }
 
     #[test]
