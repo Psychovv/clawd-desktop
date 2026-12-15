@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 pub const PORT: u16 = 47474;
 const HELLO_EVERY_MS: u64 = 2500;
 /// Sem aviso por esse tempo: o colega saiu.
-pub const PEER_TIMEOUT_MS: u64 = 10_000;
+/// Sem notícia por esse tempo, o colega saiu (Wi-Fi às vezes perde alguns avisos seguidos).
+pub const PEER_TIMEOUT_MS: u64 = 15_000;
 const RETRY_MS: u64 = 300;
 const RETRIES: u32 = 10;
 const MAX_PACKET: usize = 2048;
@@ -58,7 +59,8 @@ pub struct Look {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    Hi { id: u64, name: String },
+    /// `hosting`: de quem são os Clawds visitando este PC agora (versões antigas não mandam).
+    Hi { id: u64, name: String, hosting: Option<Vec<u64>> },
     /// `note`: recado que o Clawd leva junto.
     /// `look`: cor e tamanho (versões antigas não mandam).
     /// `battle`: veio desafiar para uma batalha.
@@ -99,7 +101,13 @@ fn flight_from(v: &Value) -> Option<Flight> {
 pub fn encode(m: &Msg) -> String {
     let id_str = |id: &u64| id.to_string();
     let v = match m {
-        Msg::Hi { id, name } => json!({ "t": "hi", "v": 1, "id": id_str(id), "name": name }),
+        Msg::Hi { id, name, hosting } => {
+            let mut v = json!({ "t": "hi", "v": 1, "id": id_str(id), "name": name });
+            if let Some(list) = hosting {
+                v["g"] = json!(list.iter().map(id_str).collect::<Vec<_>>());
+            }
+            v
+        }
         Msg::Throw { id, seq, name, flight, note, look, battle } => {
             let mut v = json!({ "t": "throw", "id": id_str(id), "seq": seq, "name": name, "f": flight_json(flight) });
             if *battle {
@@ -140,7 +148,11 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
     let text = |k: &str, max: usize| v.get(k).and_then(Value::as_str).map(|s| clean(s, max));
     let count = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0).min(999) as u32;
     Some(match v.get("t")?.as_str()? {
-        "hi" => Msg::Hi { id, name: text("name", MAX_NAME).filter(|n| !n.is_empty())? },
+        "hi" => Msg::Hi {
+            id,
+            name: text("name", MAX_NAME).filter(|n| !n.is_empty())?,
+            hosting: v.get("g").and_then(Value::as_array).map(|a| a.iter().take(16).filter_map(|x| x.as_str()?.parse().ok()).collect()),
+        },
         "throw" => Msg::Throw {
             id,
             seq: seq()?,
@@ -188,6 +200,9 @@ pub struct Peer {
     pub name: String,
     pub addr: SocketAddr,
     last_seen: u64,
+    /// De quem são os Clawds visitando esse colega (pelo último "oi"), e quando chegou.
+    pub hosting: Option<Vec<u64>>,
+    pub hosting_at: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +248,10 @@ pub struct Lan {
     manual: Vec<SocketAddr>,
     /// Endereços de aviso da rede (o da rede toda, 255.255.255.255, mais os de cada placa).
     pub broadcasts: Vec<SocketAddr>,
+    /// Donos dos Clawds visitando este PC agora (vai em cada "oi").
+    pub hosting: Vec<u64>,
+    /// Colegas que sumiram há pouco: ainda dá para devolver o Clawd deles.
+    gone: Vec<Peer>,
     /// Cor e tamanho que vão junto quando o Clawd é arremessado.
     pub look: Look,
     seq: u64,
@@ -255,6 +274,8 @@ impl Lan {
             manual: Vec::new(),
             broadcasts: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port)],
             look: Look { color: crate::sprite::ORANGE, size: 3 },
+            hosting: Vec::new(),
+            gone: Vec::new(),
             seq: 0,
             pending: Vec::new(),
             seen: Vec::new(),
@@ -288,8 +309,29 @@ impl Lan {
         let _ = self.sock.send_to(encode(m).as_bytes(), addr);
     }
 
+    /// "Oi" com a lista de visitantes daqui.
+    fn hello(&self) -> Msg {
+        Msg::Hi { id: self.id, name: self.name.clone(), hosting: Some(self.hosting.clone()) }
+    }
+
+    /// Endereço de um colega, mesmo que ele tenha sumido há pouco (para devolver o Clawd dele).
+    fn addr_of(&self, id: u64) -> Option<SocketAddr> {
+        self.peers.iter().chain(self.gone.iter()).find(|p| p.id == id).map(|p| p.addr)
+    }
+
+    fn remember_gone(&mut self, list: &[Peer]) {
+        for p in list {
+            self.gone.retain(|g| g.id != p.id);
+            self.gone.push(p.clone());
+        }
+        if self.gone.len() > 8 {
+            let extra = self.gone.len() - 8;
+            self.gone.drain(..extra);
+        }
+    }
+
     fn send_reliable(&mut self, to: u64, kind: Kind, make: impl FnOnce(u64) -> Msg, now: u64) -> bool {
-        let Some(addr) = self.peer(to).map(|p| p.addr) else { return false };
+        let Some(addr) = self.addr_of(to) else { return false };
         self.seq += 1;
         let seq = self.seq;
         let payload = encode(&make(seq));
@@ -334,8 +376,8 @@ impl Lan {
     }
 
     pub fn recall(&self, to: u64) {
-        if let Some(p) = self.peer(to) {
-            self.send_to(p.addr, &Msg::Recall { id: self.id });
+        if let Some(addr) = self.addr_of(to) {
+            self.send_to(addr, &Msg::Recall { id: self.id });
         }
     }
 
@@ -352,7 +394,7 @@ impl Lan {
         let mut events = Vec::new();
         if now >= self.hello_at {
             self.hello_at = now + HELLO_EVERY_MS;
-            let hi = Msg::Hi { id: self.id, name: self.name.clone() };
+            let hi = self.hello();
             let mut targets: Vec<SocketAddr> = self.broadcasts.clone();
             targets.extend(self.manual.iter().copied());
             targets.extend(self.peers.iter().map(|p| p.addr));
@@ -387,6 +429,7 @@ impl Lan {
 
         let (gone, alive): (Vec<Peer>, Vec<Peer>) = self.peers.drain(..).partition(|p| now.saturating_sub(p.last_seen) > PEER_TIMEOUT_MS);
         self.peers = alive;
+        self.remember_gone(&gone);
         events.extend(gone.into_iter().map(Event::PeerDown));
         events
     }
@@ -407,7 +450,9 @@ impl Lan {
         }
         if let Msg::Bye { .. } = msg {
             if let Some(i) = self.peers.iter().position(|p| p.id == id) {
-                events.push(Event::PeerDown(self.peers.remove(i)));
+                let p = self.peers.remove(i);
+                self.remember_gone(std::slice::from_ref(&p));
+                events.push(Event::PeerDown(p));
             }
             return;
         }
@@ -416,8 +461,12 @@ impl Lan {
             Some(p) => {
                 p.addr = src;
                 p.last_seen = now;
-                if let Msg::Hi { name, .. } = &msg {
+                if let Msg::Hi { name, hosting, .. } = &msg {
                     p.name = name.clone();
+                    if hosting.is_some() {
+                        p.hosting = hosting.clone();
+                        p.hosting_at = now;
+                    }
                 }
                 p.clone()
             }
@@ -426,11 +475,17 @@ impl Lan {
                     Msg::Hi { name, .. } | Msg::Throw { name, .. } => name.clone(),
                     _ => "colega".to_string(),
                 };
-                let p = Peer { id, name, addr: src, last_seen: now };
+                let hosting = match &msg {
+                    Msg::Hi { hosting, .. } => hosting.clone(),
+                    _ => None,
+                };
+                let hosting_at = if hosting.is_some() { now } else { 0 };
+                let p = Peer { id, name, addr: src, last_seen: now, hosting, hosting_at };
+                self.gone.retain(|g| g.id != id);
                 self.peers.push(p.clone());
                 events.push(Event::PeerUp(p.clone()));
                 // Responde na hora para o outro também achar este PC.
-                self.send_to(src, &Msg::Hi { id: self.id, name: self.name.clone() });
+                self.send_to(src, &self.hello());
                 p
             }
         };
@@ -478,7 +533,9 @@ mod tests {
     #[test]
     fn messages_round_trip() {
         let all = [
-            Msg::Hi { id: 1, name: "Vini".into() },
+            Msg::Hi { id: 1, name: "Vini".into(), hosting: None },
+            Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![u64::MAX, 7]) },
+            Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![]) },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
             Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5 }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
@@ -502,7 +559,7 @@ mod tests {
         assert_eq!(decode(br#"{"t":"nope","id":"1"}"#), None);
         assert_eq!(decode(&vec![b' '; 5000]), None);
         let m = decode("{\"t\":\"hi\",\"id\":\"1\",\"name\":\"a\\u0007b muito muito muito comprido\"}".as_bytes()).unwrap();
-        assert_eq!(m, Msg::Hi { id: 1, name: "ab muito muito muito".into() });
+        assert_eq!(m, Msg::Hi { id: 1, name: "ab muito muito muito".into(), hosting: None });
         // versão antiga (sem cor): sem look; tamanho absurdo vira um válido
         let old = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
         assert!(matches!(old, Msg::Throw { look: None, .. }));
@@ -611,5 +668,25 @@ mod tests {
         assert_eq!(trip_line("Ana", 1, 0), "Ana me deu 1 carinho!");
         assert_eq!(trip_line("Ana", 0, 3), "Ana me deu 3 chicotadas… ai");
         assert_eq!(trip_line("Ana", 2, 1), "2 carinhos e 1 chicotada de Ana");
+    }
+    #[test]
+    fn hellos_say_who_is_visiting_and_a_lost_peer_still_gets_its_clawd_back() {
+        let (mut a, mut b) = pair(47861);
+        let mut now = 0;
+        settle(&mut a, &mut b, &mut now);
+        // Beto está com o Clawd da Ana
+        b.hosting = vec![1];
+        now += HELLO_EVERY_MS;
+        settle(&mut a, &mut b, &mut now);
+        let beto = a.peer(2).unwrap();
+        assert_eq!(beto.hosting, Some(vec![1]));
+        assert!(beto.hosting_at > 0);
+        // Beto acha que a Ana sumiu (Wi-Fi), mas ainda consegue devolver o Clawd dela
+        let ana = b.peers.remove(0);
+        b.remember_gone(&[ana]);
+        assert!(b.peer(1).is_none());
+        assert!(b.send_back(1, F, 0, 0, None, now));
+        let (ea, _) = settle(&mut a, &mut b, &mut now);
+        assert!(ea.iter().any(|e| matches!(e, Event::Returned { .. })), "{ea:?}");
     }
 }
