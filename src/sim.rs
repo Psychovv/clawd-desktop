@@ -83,6 +83,119 @@ pub fn meet_up(a: &mut Sim, b: &mut Sim, d: &impl Desktop, kind: Meet, names: (&
     b.approach(d, xb, fb, act_b, line(say_b, names.0), now);
 }
 
+/* ---------- Física entre Clawds ---------- */
+
+/// Velocidade de lado (px de tela por ms, a cada pixel do sprite) para derrubar o outro.
+const KNOCK_SPEED: f32 = 0.25;
+const BUMP_MS: u64 = 350;
+
+/// O corpo, sem a sobra do desenho: (esquerda, topo, direita, pés).
+fn hitbox(s: &Sim) -> (f32, f32, f32, f32) {
+    let (w, h) = s.size();
+    let c = s.center();
+    (c - w * 0.3, s.feet - h * 0.75, c + w * 0.3, s.feet)
+}
+
+/// Dois Clawds na mesma tela se esbarrando. Chame a cada quadro para cada par.
+/// Devolve o que aconteceu (para testes e sons futuros).
+pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
+    if a.away || b.away || a.drag.is_some() || b.drag.is_some() {
+        return Bump::None;
+    }
+    let (al, at, ar, af) = hitbox(a);
+    let (bl, bt, br, bf) = hitbox(b);
+    let ox = ar.min(br) - al.max(bl);
+    let oy = af.min(bf) - at.max(bt);
+    if ox <= 0.0 || oy <= 0.0 {
+        return Bump::None;
+    }
+    let (fa, fb) = (a.action == Action::Fall, b.action == Action::Fall);
+    if !fa && !fb {
+        return push_apart(a, b, ox, now);
+    }
+    if now < a.bump_until.max(b.bump_until) {
+        return Bump::None;
+    }
+    let bump = match (fa, fb) {
+        (true, false) => hit(a, b, now),
+        (false, true) => hit(b, a, now),
+        _ => {
+            // os dois voando: trocam de velocidade de lado e se separam
+            std::mem::swap(&mut a.vx, &mut b.vx);
+            separate(a, b, ox);
+            Bump::Clash
+        }
+    };
+    if bump != Bump::None {
+        a.bump_until = now + BUMP_MS;
+        b.bump_until = now + BUMP_MS;
+    }
+    bump
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bump {
+    None,
+    /// Caiu na cabeça do outro e quicou.
+    Head,
+    /// Veio voando de lado e derrubou o outro.
+    Knock,
+    /// Os dois voando.
+    Clash,
+    /// No chão, um empurrou o outro.
+    Push,
+}
+
+/// `m` vem voando e acerta `o`.
+fn hit(m: &mut Sim, o: &mut Sim, now: u64) -> Bump {
+    let (_, ot, _, of) = hitbox(o);
+    if m.vy > 0.0 && m.feet - ot < (of - ot) * 0.5 {
+        // na cabeça: quica como num trampolim
+        m.feet = ot;
+        m.vy = -(m.vy * 0.8).max(0.45 * m.scale);
+        o.bonk("ui! minha cabeça", now);
+        return Bump::Head;
+    }
+    if m.vx.abs() >= KNOCK_SPEED * m.scale {
+        let vx = m.vx;
+        o.fall(now);
+        o.vx = vx * 0.75;
+        o.vy = -0.4 * o.scale;
+        o.facing = if vx > 0.0 { 1 } else { -1 };
+        m.vx = -vx * 0.3;
+        let (ml, _, mr, _) = hitbox(m);
+        let (ol, _, or, _) = hitbox(o);
+        separate(m, o, mr.min(or) - ml.max(ol));
+        o.chat("ei!", now);
+        return Bump::Knock;
+    }
+    Bump::None
+}
+
+/// Afasta os dois na horizontal pela sobreposição (metade para cada lado).
+fn separate(a: &mut Sim, b: &mut Sim, overlap: f32) {
+    let dir = if a.center() <= b.center() { -1.0 } else { 1.0 };
+    a.x += dir * overlap / 2.0;
+    b.x -= dir * overlap / 2.0;
+}
+
+/// No chão: não ficam um dentro do outro. Quem anda para cima do outro para.
+fn push_apart(a: &mut Sim, b: &mut Sim, overlap: f32, now: u64) -> Bump {
+    if behavior::airborne(a.action) || behavior::airborne(b.action) || (a.feet - b.feet).abs() > 2.0 {
+        return Bump::None;
+    }
+    let step = (overlap / 2.0).min(1.5 * a.scale);
+    let a_left = a.center() <= b.center();
+    a.x += if a_left { -step } else { step };
+    b.x += if a_left { step } else { -step };
+    for (s, toward) in [(&mut *a, if a_left { 1.0 } else { -1.0 }), (&mut *b, if a_left { -1.0 } else { 1.0 })] {
+        if s.action == Action::Walk && (s.walk_to - s.x) * toward > 0.0 {
+            s.ends = Some(now);
+        }
+    }
+    Bump::Push
+}
+
 /// Mesmo chão do mesmo monitor (dá para andar um até o outro).
 pub fn same_floor(a: &Sim, b: &Sim, d: &impl Desktop) -> bool {
     let (_, h) = a.size();
@@ -235,6 +348,8 @@ pub struct Sim {
     turbo_until: u64,
     /// O que ele fazia antes da chicotada, para voltar a fazer (mais rápido).
     resume: Option<Action>,
+    /// Logo depois de uma trombada não conta outra (senão grudam).
+    bump_until: u64,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -296,6 +411,7 @@ impl Sim {
             clock_started: 0.0,
             turbo_until: 0,
             resume: None,
+            bump_until: 0,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -394,6 +510,19 @@ impl Sim {
         let lines: &[&str] = if working { &OUCH_WORK_LINES } else { &OUCH_LINES };
         let i = ((self.rng.next() * lines.len() as f32) as usize).min(lines.len() - 1);
         self.say(lines[i], now);
+    }
+
+    /// Levou uma pancada de outro Clawd: susto rápido, depois volta ao que fazia.
+    fn bonk(&mut self, line: &str, now: u64) {
+        if self.drag.is_some() || behavior::airborne(self.action) || self.action == Action::Ouch {
+            return;
+        }
+        self.resume = match self.action {
+            Action::Land | Action::Pet | Action::Celebrate | Action::Sleep | Action::Yawn | Action::Walk => None,
+            a => Some(a),
+        };
+        self.start(Action::Ouch, now);
+        self.chat(line, now);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1459,6 +1588,73 @@ mod tests {
         assert_eq!(home.frame(&d).bubble, Some("dança comigo, Ana!"));
         // falando (um recado, por exemplo), ele não começa outra brincadeira
         assert!(!home.can_meet(t));
+    }
+
+    /// Dois Clawds parados no chão, um ao lado do outro.
+    fn pair_on_floor(d: &Fake) -> (Sim, Sim, u64) {
+        let mut a = Sim::new(d, 3.0, 4, 0);
+        let mut b = Sim::new(d, 3.0, 9, 0);
+        let t = run(&mut a, d, 0, 2000);
+        run(&mut b, d, 0, 2000);
+        for s in [&mut a, &mut b] {
+            s.start(Action::Idle, t);
+            s.hush();
+        }
+        (a, b, t)
+    }
+
+    #[test]
+    fn a_thrown_clawd_knocks_the_other_one_over() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        b.x = 800.0;
+        a.x = 800.0 - 30.0;
+        a.fall(t);
+        a.vx = 1.2;
+        a.vy = 0.0;
+        assert_eq!(collide(&mut a, &mut b, t), Bump::Knock);
+        assert_eq!(b.action(), Action::Fall);
+        assert!(b.vx > 0.5 && b.vy < 0.0, "b voa para a direita: vx={} vy={}", b.vx, b.vy);
+        assert!(a.vx < 0.0, "a quica para trás");
+        assert_eq!(b.frame(&d).bubble, Some("ei!"));
+        // logo em seguida não conta de novo
+        assert_eq!(collide(&mut a, &mut b, t + 16), Bump::None);
+        // e o derrubado cai no chão de novo
+        run(&mut b, &d, t, 3000);
+        assert_eq!(b.feet, 1040.0);
+    }
+
+    #[test]
+    fn falling_on_the_head_bounces() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        a.x = b.x;
+        a.fall(t);
+        a.feet = b.feet - b.size().1 * 0.6;
+        a.vy = 0.8;
+        assert_eq!(collide(&mut a, &mut b, t), Bump::Head);
+        assert!(a.vy < 0.0, "quicou para cima");
+        assert_eq!(b.action(), Action::Ouch);
+    }
+
+    #[test]
+    fn on_the_floor_they_do_not_overlap() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        a.x = 900.0;
+        b.x = 905.0;
+        let mut t = t;
+        for _ in 0..60 {
+            t += 16;
+            collide(&mut a, &mut b, t);
+        }
+        let (al, _, ar, _) = hitbox(&a);
+        let (bl, _, br, _) = hitbox(&b);
+        assert!(ar.min(br) - al.max(bl) <= 0.0, "ainda sobrepostos");
+        assert!(a.x < b.x);
     }
 
     #[test]
