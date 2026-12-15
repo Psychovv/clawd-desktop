@@ -431,6 +431,119 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.arm_l = (-1.0, 2.0);
             p.arm_r = (1.0, 2.0);
         }
+        Run => {
+            p.leg_a = step(180, 0);
+            p.leg_b = step(180, -90);
+            p.torso.1 = sink(180, 1.0);
+            p.whole.0 = 1.0;
+            p.arm_l = (1.0, st(ph(t, 180, 0), &[(0.0, -1.0), (0.5, 1.0)]));
+            p.arm_r = (-1.0, st(ph(t, 180, -90), &[(0.0, -1.0), (0.5, 1.0)]));
+            p.eyes = (1.0, 0.0);
+        }
+        Flee => {
+            p.leg_a = step(150, 0);
+            p.leg_b = step(150, -75);
+            p.torso.1 = sink(150, 1.0);
+            p.whole.0 = 1.0;
+            // braços para cima, olhando para trás, boca aberta
+            p.arm_l.1 = st(ph(t, 150, 0), &[(0.0, -4.0), (0.5, -3.0)]);
+            p.arm_r.1 = st(ph(t, 150, -75), &[(0.0, -4.0), (0.5, -3.0)]);
+            p.eyes = (-1.0, -1.0);
+            p.mouth = Some(1.0);
+        }
+        Dash => {
+            p.leg_a = step(120, 0);
+            p.leg_b = step(120, -60);
+            p.whole = (2.0, 0.0, 1.1, 0.92);
+            p.arm_l = (15.0, -1.0);
+            p.reach = 1.0;
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+        }
+        Duck => {
+            let q = (t as f32 / 550.0).min(1.0);
+            let d = lin(q, &[(0.0, 1.0), (0.15, 0.55), (0.8, 0.55), (1.0, 1.0)]);
+            p.whole = (0.0, 0.0, 2.0 - d * 0.85 - 0.15, d);
+            // mãos na cabeça
+            p.arm_l = (3.0, -4.0);
+            p.arm_r = (-3.0, -4.0);
+            p.eye_sy = 0.5;
+        }
+        Grab => {
+            let q = (t as f32 / 380.0).min(1.0);
+            p.whole.0 = lin(q, &[(0.0, 0.0), (0.5, 2.0), (1.0, 1.0)]);
+            p.arm_l = (15.0, -1.0);
+            p.arm_r.1 = -1.0;
+            p.reach = lin(q, &[(0.0, 0.0), (0.5, 2.0), (1.0, 1.0)]);
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+        }
+        Throw => {
+            let q = (t as f32 / 500.0).min(1.0);
+            // segura embaixo, levanta por cima da cabeça e solta para a frente
+            let arm = lin(q, &[(0.0, 0.0), (0.4, -6.0), (0.7, -4.0), (1.0, -1.0)]);
+            p.arm_l = (lin(q, &[(0.0, 14.0), (0.4, 8.0), (1.0, 15.0)]), arm);
+            p.arm_r = (lin(q, &[(0.0, 0.0), (0.4, -6.0), (1.0, 0.0)]), arm);
+            p.whole = (lin(q, &[(0.0, 0.0), (0.4, -1.5), (0.7, 2.0), (1.0, 0.0)]), 0.0, 1.0, lin(q, &[(0.0, 0.9), (0.4, 1.05), (1.0, 1.0)]));
+            p.brows = true;
+            p.mouth = Some(0.6);
+        }
+        Carry => {
+            // segurando no alto: bracinhos em cima, perninhas tremendo
+            p.arm_l = (3.0, -5.0);
+            p.arm_r = (-3.0, -5.0);
+            p.leg_a = st(ph(t, 240, 0), &[(0.0, 0.0), (0.5, -0.5)]);
+            p.whole.0 = st(ph(t, 480, 0), &[(0.0, 0.0), (0.5, 0.5)]);
+            p.eye_sy = 0.5;
+        }
+        Ride => {
+            // perninhas balançando, de olhinho feliz
+            p.leg_a = st(ph(t, 500, 0), &[(0.0, -1.0), (0.5, 0.0)]);
+            p.leg_b = st(ph(t, 500, -250), &[(0.0, -1.0), (0.5, 0.0)]);
+            let wee = ph(t, 2400, 0) < 0.35;
+            p.arm_l.1 = if wee { -3.0 } else { 0.0 };
+            p.arm_r.1 = if wee { -3.0 } else { 0.0 };
+            p.eye_sy = happy;
+        }
+        Taunt => {
+            // chama com a mão: "vem!"
+            p.arm_r.1 = st(ph(t, 360, 0), &[(0.0, -3.0), (0.5, -1.0)]);
+            p.arm_l = (15.0, -2.0);
+            p.whole.1 = st(ph(t, 720, 0), &[(0.0, 0.0), (0.5, -1.0)]);
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+            p.mouth = Some(0.5);
+        }
+        Vault => {
+            // pernas abertas, mãos para baixo (apoiando no outro)
+            p.leg_a = -1.0;
+            p.leg_b = -1.0;
+            p.arm_l = (1.0, 2.0);
+            p.arm_r = (-1.0, 2.0);
+            p.whole = (0.0, 0.0, 1.1, 0.95);
+            p.eye_sy = happy;
+        }
+        Rock | Paper | Scissors => {
+            // balança o punho três vezes e mostra a mão
+            if t < behavior::RPS_SHAKE_MS {
+                p.arm_r.1 = st(ph(t, 300, 0), &[(0.0, -3.0), (0.5, 0.0)]);
+            } else {
+                p.arm_r.1 = -1.0;
+                p.reach = 1.0;
+            }
+            p.eyes = (1.0, 0.0);
+            p.brows = t < behavior::RPS_SHAKE_MS;
+        }
+        Dizzy => {
+            let c = (t as f32 / 400.0 * std::f32::consts::PI).sin();
+            p.whole.0 = c;
+            p.torso.0 = c * 0.5;
+            p.eye_sy = 0.5;
+            p.eyes = (c.round(), 0.0);
+            p.mouth = Some(0.6);
+            p.arm_l.1 = 1.0;
+            p.arm_r.1 = 1.0;
+        }
     }
     p
 }
@@ -550,7 +663,77 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
             }
         }
         Ko => dizzy(pt, t),
+        Dizzy => {
+            // em pé: as estrelinhas giram acima da cabeça
+            pt.push(0.0, -5.0);
+            dizzy(pt, t);
+            pt.pop();
+        }
+        Run | Flee => dust(pt, t),
+        Dash => {
+            for (y, len, off) in [(7.0, 5.0, 0i64), (10.0, 7.0, -90), (13.0, 4.0, -180)] {
+                let q = ph(t, 270, off);
+                pt.rect_alpha(-2.0 - len - 3.0 * q, y, len, 1.0, 0xffd4d0e0, lin(q, &[(0.0, 0.0), (0.3, 0.9), (1.0, 0.0)]));
+            }
+        }
+        Taunt => {
+            if ph(t, 1400, 0) < 0.5 {
+                // "!" de provocação
+                pt.rect(10.0, -3.0, 1.0, 3.0, 0xffef4444);
+                pt.rect(10.0, 1.0, 1.0, 1.0, 0xffef4444);
+            }
+        }
+        Duck => {
+            let q = (t as f32 / 550.0).min(1.0);
+            if q < 0.6 {
+                pt.rect_alpha(15.0, 9.0 - 4.0 * q, 1.0, 2.0, 0xff7dd3fc, 1.0 - q);
+            }
+        }
+        Rock | Paper | Scissors if t >= behavior::RPS_SHAKE_MS => hand(pt, action),
         _ => {}
+    }
+    if action == Flee {
+        let q = ph(t, 700, 0);
+        pt.rect_alpha(16.0 + 2.0 * q, 3.0 + 4.0 * q * q, 1.0, 2.0, 0xff7dd3fc, 1.0 - q);
+        pt.rect_alpha(2.0 - 2.0 * q, 4.0 + 4.0 * q * q, 1.0, 2.0, 0xff7dd3fc, 1.0 - q);
+    }
+}
+
+/// Poeirinha atrás dos pés, correndo.
+fn dust(pt: &mut Painter, t: u64) {
+    for off in [0i64, -120, -240] {
+        let q = ph(t, 360, off);
+        let a = lin(q, &[(0.0, 0.0), (0.2, 0.7), (1.0, 0.0)]);
+        let r = 1.0 + q;
+        pt.rect_alpha(2.0 - 5.0 * q, 15.0 - r - q * 2.0, r, r, 0xffc8bfae, a);
+    }
+}
+
+/// A mão do pedra-papel-tesoura, grande, na frente dele.
+fn hand(pt: &mut Painter, action: Action) {
+    let (c, edge) = (pt.body, EYE);
+    let (x, y) = (21.0, 6.0);
+    match action {
+        Rock => {
+            pt.rect(x - 0.5, y + 0.5, 4.0, 4.0, edge);
+            pt.rect(x, y + 1.0, 3.0, 3.0, c);
+        }
+        Paper => {
+            pt.rect(x - 0.5, y - 1.5, 4.0, 6.0, edge);
+            pt.rect(x, y - 1.0, 3.0, 5.0, c);
+            pt.rect(x + 1.0, y - 1.0, 0.4, 3.0, edge);
+            pt.rect(x + 2.0, y - 1.0, 0.4, 3.0, edge);
+        }
+        _ => {
+            // tesoura: dois dedos em V
+            for (dx, dy) in [(0.0, 3.0), (1.0, 2.0), (2.0, 1.0), (3.0, 0.0)] {
+                pt.rect(x + dx, y + dy - 1.0, 1.0, 1.0, c);
+            }
+            for (dx, dy) in [(0.0, 3.0), (1.0, 4.0), (2.0, 5.0), (3.0, 6.0)] {
+                pt.rect(x + dx, y + dy - 1.0, 1.0, 1.0, c);
+            }
+            pt.rect(x - 1.0, y + 1.5, 1.5, 2.0, c);
+        }
     }
 }
 
@@ -878,6 +1061,10 @@ fn zzz(pt: &mut Painter, t: u64) {
     }
 }
 
+/// Animações das brincadeiras e da batalha andando (para a folha de prévia e os testes).
+#[cfg(test)]
+const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taunt, Vault, Rock, Paper, Scissors, Dizzy];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,7 +1072,7 @@ mod tests {
 
     #[test]
     fn every_action_draws_without_panicking_and_stays_near_the_body() {
-        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]);
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW);
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
@@ -919,8 +1106,11 @@ fn preview() {
     use crate::behavior::BRAIN;
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
     // CLAWD_PREVIEW_SET=batalha: só as poses da batalha, quadros espalhados pela duração de cada golpe
-    let battle = std::env::var("CLAWD_PREVIEW_SET").is_ok_and(|v| v == "batalha");
-    let actions: Vec<Action> = if battle {
+    let set = std::env::var("CLAWD_PREVIEW_SET").unwrap_or_default();
+    let battle = set == "batalha" || set == "novas";
+    let actions: Vec<Action> = if set == "novas" {
+        NEW.to_vec()
+    } else if battle {
         vec![Guard, Punch, Kick, Laser, Spin, Block, Hurt, Ko]
     } else {
         BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).collect()

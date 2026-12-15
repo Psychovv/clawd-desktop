@@ -52,6 +52,33 @@ pub enum Action {
     Hurt,
     /// Nocaute: achatado no chão, olhos de X e estrelinhas.
     Ko,
+    // Brincadeiras e física entre Clawds (e a batalha andando pelas telas)
+    /// Correndo (poeirinha atrás).
+    Run,
+    /// Fugindo apavorado: braços para cima, suando.
+    Flee,
+    /// Investida de ombro (encontrão).
+    Dash,
+    /// Agachado (desviando de alguma coisa).
+    Duck,
+    /// Agarrando o outro.
+    Grab,
+    /// Arremessando o outro por cima da cabeça.
+    Throw,
+    /// Segurando o outro no alto.
+    Carry,
+    /// Sentado na cabeça do outro, de carona.
+    Ride,
+    /// Provocando ("vem!").
+    Taunt,
+    /// Pulando por cima do outro (pula-sela).
+    Vault,
+    /// Pedra, papel e tesoura.
+    Rock,
+    Paper,
+    Scissors,
+    /// Tonto depois de levar um tombo.
+    Dizzy,
 }
 
 use Action::*;
@@ -98,8 +125,34 @@ pub fn side_prop(action: Action) -> bool {
 
 /// No ar: sem janela embaixo, ele não cai no meio dessas.
 pub fn airborne(action: Action) -> bool {
-    matches!(action, Leap | Fall | Dangle | Balloon)
+    matches!(action, Leap | Fall | Dangle | Balloon | Vault)
 }
+
+/// Ações que andam até `walk_to`, e quantas vezes mais rápido que andar.
+pub fn stride(action: Action) -> Option<f32> {
+    match action {
+        Walk => Some(1.0),
+        Run => Some(3.2),
+        Flee => Some(3.6),
+        Dash => Some(5.5),
+        _ => None,
+    }
+}
+
+/// Mão do pedra-papel-tesoura que ganha da outra (empate: `None`).
+pub fn rps_winner(a: Action, b: Action) -> Option<bool> {
+    let beats = |x: Action, y: Action| matches!((x, y), (Rock, Scissors) | (Scissors, Paper) | (Paper, Rock));
+    if beats(a, b) {
+        Some(true)
+    } else if beats(b, a) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Quanto tempo o pedra-papel-tesoura balança a mão antes de mostrar.
+pub const RPS_SHAKE_MS: u64 = 900;
 
 /// Os olhos seguem o cursor (nas outras, a animação cuida deles).
 pub fn tracks_cursor(action: Action) -> bool {
@@ -163,7 +216,7 @@ pub fn pick_next(previous: Option<Action>, rand: &mut impl FnMut() -> f32, opts:
 /// Quanto tempo a ação dura, em ms. Andar, pular, cair e ser arrastado acabam por conta própria: `None`.
 pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
     let (min, max): (u64, u64) = match action {
-        Walk | Leap | Fall | Dangle | Guard => return None,
+        Walk | Leap | Fall | Dangle | Guard | Run | Flee | Dash | Vault | Ride | Carry => return None,
         Idle => (2500, 5000),
         Look => (3000, 4500),
         Inspect => (4000, 6500),
@@ -197,6 +250,12 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Block => (700, 700),
         Hurt => (450, 450),
         Ko => (4000, 4000),
+        Duck => (550, 550),
+        Grab => (380, 380),
+        Throw => (500, 500),
+        Taunt => (1200, 1600),
+        Rock | Paper | Scissors => (2200, 2200),
+        Dizzy => (1500, 2100),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }
