@@ -7,7 +7,7 @@ use std::mem::{size_of, zeroed};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -23,12 +23,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::desktop::WinDesktop;
 use super::system::{self, Config};
+use super::panel_win::{self, PanelWin};
 use super::ring_win::RingWin;
 use super::text::GdiText;
 use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::battle::{Battle, End};
 use crate::play::{Game, Play};
 use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Rules, Stage, View};
+use crate::panel::{self, Act, Switch, Tab};
 use crate::ring;
 use crate::skins;
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
@@ -49,8 +51,12 @@ const WM_DUEL_ASK: u32 = WM_APP + 4;
 /// Procura atualização sozinho uma vez por dia (só avisa, não baixa).
 const UPDATE_EVERY_S: u64 = 24 * 3600;
 const TIMER: usize = 1;
+/// O mouse saiu da janela (pedido com TrackMouseEvent).
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// Janela do painel aberta agora (para saber de quem é cada mensagem sem mexer no app).
+static PANEL_HWND: AtomicIsize = AtomicIsize::new(0);
 
 mod cmd {
     pub const PAUSE: usize = 1;
@@ -61,13 +67,10 @@ mod cmd {
     pub const WHIP: usize = 6;
     pub const PONTO: usize = 7;
     pub const SAUDE: usize = 8;
-    pub const MEETINGS: usize = 90;
     pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
     pub const AUTOSTART: usize = 30;
-    pub const ONLINE: usize = 40;
-    pub const NAME: usize = 41;
     pub const ADD_IP: usize = 42;
     pub const RECALL: usize = 43;
     pub const AUTO_VISIT: usize = 44;
@@ -82,6 +85,8 @@ mod cmd {
     pub const KIND: usize = 70; // 70 + posição do bichinho
     pub const UPDATE_CHECK: usize = 60;
     pub const UPDATE_INSTALL: usize = 61;
+    /// Abrir o painel de configurações.
+    pub const PANEL: usize = 62;
     /// Ações por colega: PEER + SLOTS * posição na lista + ação.
     pub const PEER: usize = 1000;
     pub const SLOTS: usize = 10;
@@ -435,6 +440,9 @@ struct App {
     update_manual: bool,
     /// Versão nova encontrada (ainda não instalada).
     newer: Option<Release>,
+    /// Painel de configurações, quando aberto, e a última aba vista.
+    panel: Option<PanelWin>,
+    panel_tab: Tab,
 }
 
 enum UpdateMsg {
@@ -645,8 +653,11 @@ pub fn run() {
             update_busy: false,
             update_manual: false,
             newer: None,
+            panel: None,
+            panel_tab: Tab::Look,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
+        panel_win::dark_menus(tray);
         add_tray(tray, icon, false);
         let failed = if online { with_app(|a| a.go_online()).flatten() } else { None };
         if let Some(err) = failed {
@@ -666,7 +677,10 @@ pub fn run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        with_app(|a| a.go_offline());
+        with_app(|a| {
+            a.close_panel();
+            a.go_offline();
+        });
         remove_tray(tray);
         APP.with(|c| c.borrow_mut().take());
     }
@@ -2163,6 +2177,9 @@ impl App {
         if !icon.is_null() {
             let old = std::mem::replace(&mut self.icon, icon);
             add_tray(self.tray, self.icon, true);
+            if let Some(p) = &self.panel {
+                p.set_icon(icon);
+            }
             unsafe { DestroyIcon(old) };
         }
     }
@@ -2335,6 +2352,97 @@ impl App {
         false
     }
 
+    /// Foto das configurações para o painel.
+    fn panel_state(&self) -> panel::State {
+        let people = self
+            .people()
+            .into_iter()
+            .map(|p| {
+                let mut detail = p.ip.map(|ip| ip.to_string()).unwrap_or_default();
+                let mut add = |s: &str| {
+                    if !detail.is_empty() {
+                        detail.push_str(" · ");
+                    }
+                    detail.push_str(s);
+                };
+                if p.id.is_none() {
+                    add("offline");
+                } else if p.by_ip {
+                    add("por IP");
+                }
+                if p.id.is_some() && self.away.as_ref().is_some_and(|a| Some(a.to) == p.id) {
+                    add("seu Clawd está lá");
+                }
+                if p.guest_here {
+                    add("o Clawd dele(a) está aqui");
+                }
+                panel::Peer { name: p.name, detail, id: p.id }
+            })
+            .collect();
+        panel::State {
+            version: update::VERSION.to_string(),
+            status: self.status_line(),
+            paused: self.cfg.paused,
+            still: self.cfg.reduced,
+            monitors: self.cfg.monitors,
+            silent: self.cfg.silent,
+            whip: self.cfg.whip,
+            react: self.cfg.react,
+            ponto: self.cfg.ponto,
+            saude: self.cfg.saude,
+            meetings: self.cfg.meetings,
+            cal_lines: if self.cfg.meetings { self.calendar_lines() } else { Vec::new() },
+            size: self.cfg.size,
+            color: self.cfg.color as usize,
+            kind: self.cfg.kind,
+            skin: self.cfg.skin,
+            record: self.cfg.record,
+            online: self.lan.is_some(),
+            online_line: self.online_line(),
+            name: self.cfg.name.clone(),
+            auto_visit: self.cfg.auto_visit,
+            battle: self.cfg.battle,
+            people,
+            can_duel: self.duel_busy().is_none() && self.duel_out.is_none(),
+            dueling: self.duel.is_some(),
+            agents_busy: self.setup_running,
+            autostart: self.panel.as_ref().is_some_and(|p| p.autostart),
+            update_busy: self.update_busy,
+            newer: self.newer.as_ref().map(|r| r.tag.clone()),
+        }
+    }
+
+    /// Abre o painel (ou traz para a frente, se já estiver aberto).
+    fn open_panel(&mut self) {
+        if self.panel.is_none() {
+            let Some(p) = PanelWin::new(CLASS, self.panel_tab, self.icon) else { return };
+            PANEL_HWND.store(p.hwnd as isize, Ordering::Relaxed);
+            self.panel = Some(p);
+            self.redraw_panel(true);
+        }
+        if let Some(p) = &self.panel {
+            p.show();
+        }
+    }
+
+    fn close_panel(&mut self) {
+        if let Some(p) = self.panel.take() {
+            self.panel_tab = p.ui.tab;
+            PANEL_HWND.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Redesenha o painel se algo mudou (`force`: sempre).
+    fn redraw_panel(&mut self, force: bool) {
+        if self.panel.is_none() {
+            return;
+        }
+        let st = self.panel_state();
+        if let Some(p) = self.panel.as_mut() {
+            p.draw(&st, force);
+        }
+    }
+
     /// Liga ou desliga o modo online. Devolve o erro para mostrar, se não der.
     fn toggle_online(&mut self) -> Option<String> {
         self.cfg.online = !self.cfg.online;
@@ -2487,77 +2595,39 @@ fn make_whip_cursor() -> HCURSOR {
     }
 }
 
+/// Menu rápido (clique direito no ícone ou no Clawd): só o que se usa toda hora. O resto fica
+/// no painel.
 fn show_menu() {
     struct State {
-        update_busy: bool,
-        newer: Option<String>,
         tray: HWND,
         status: String,
         paused: bool,
-        react: bool,
-        still: bool,
-        monitors: bool,
-        silent: bool,
-        whip: bool,
-        ponto: bool,
-        saude: bool,
-        cal_on: bool,
-        cal_lines: Vec<String>,
-        size: u8,
-        color: u8,
-        kind: sprite::Kind,
-        busy: bool,
+        newer: Option<String>,
+        update_busy: bool,
         online: bool,
-        online_line: String,
-        name: String,
         away: bool,
-        auto_visit: bool,
-        battle: bool,
         fighting: bool,
         dueling: bool,
         duel_blocked: bool,
         people: Vec<Person>,
-        skin: sprite::Skin,
-        record: skins::Record,
     }
     let Some(st) = with_app(|a| State {
         tray: a.tray,
         status: a.status_line(),
         paused: a.cfg.paused,
-        react: a.cfg.react,
-        still: a.cfg.reduced,
-        monitors: a.cfg.monitors,
-        silent: a.cfg.silent,
-        whip: a.cfg.whip,
-        ponto: a.cfg.ponto,
-        saude: a.cfg.saude,
-        cal_on: a.cfg.meetings,
-        cal_lines: a.calendar_lines(),
-        size: a.cfg.size,
-        color: a.cfg.color,
-        kind: a.cfg.kind,
-        busy: a.setup_running,
-        update_busy: a.update_busy,
         newer: a.newer.as_ref().map(|r| r.tag.clone()),
+        update_busy: a.update_busy,
         online: a.lan.is_some(),
-        online_line: a.online_line(),
-        name: a.cfg.name.clone(),
         away: a.away.is_some(),
-        auto_visit: a.cfg.auto_visit,
-        battle: a.cfg.battle,
         fighting: a.fight.is_some(),
         dueling: a.duel.is_some(),
         duel_blocked: a.duel_busy().is_some() || a.duel_out.is_some(),
         people: a.people(),
-        skin: a.cfg.skin,
-        record: a.cfg.record,
     }) else {
         return;
     };
-    let autostart = system::autostart_enabled();
     let chosen = unsafe {
         let menu = CreatePopupMenu();
-        let sizes = CreatePopupMenu();
         let item = |m: HMENU, flags: u32, id: usize, text: &str| {
             let t = wide(text);
             AppendMenuW(m, flags, id, t.as_ptr());
@@ -2565,61 +2635,20 @@ fn show_menu() {
         let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
         item(menu, MF_STRING | MF_GRAYED, 0, &st.status);
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        item(menu, MF_STRING | check(st.paused), cmd::PAUSE, "Pausar (esconder o Clawd)");
-        for (n, name) in [(2u8, "Pequeno"), (3, "Médio"), (4, "Grande"), (5, "Enorme"), (8, "Troll")] {
-            item(sizes, MF_STRING | check(st.size == n), cmd::SIZE + n as usize, name);
-        }
-        item(menu, MF_POPUP, sizes as usize, "Tamanho");
-        let colors = CreatePopupMenu();
-        for (i, (name, _)) in sprite::COLORS.iter().enumerate() {
-            item(colors, MF_STRING | check(st.color as usize == i), cmd::COLOR + i, name);
-        }
-        item(menu, MF_POPUP, colors as usize, "Cor");
-        let kinds = CreatePopupMenu();
-        for (i, (name, kind)) in sprite::KINDS.iter().enumerate() {
-            item(kinds, MF_STRING | check(st.kind == *kind), cmd::KIND + i, name);
-        }
-        item(menu, MF_POPUP, kinds as usize, "Bichinho");
-        item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
-        item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
-        item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");
-        item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
-        item(menu, MF_STRING | check(st.ponto), cmd::PONTO, "Lembrar do ponto e do card (8h, almoço, 13h, 17h)");
-        item(menu, MF_STRING | check(st.saude), cmd::SAUDE, "Lembrar de beber água e alongar");
-        let cal = CreatePopupMenu();
-        for line in &st.cal_lines {
-            item(cal, MF_STRING | MF_GRAYED, 0, line);
-        }
-        if !st.cal_lines.is_empty() {
-            AppendMenuW(cal, MF_SEPARATOR, 0, null());
-        }
-        item(cal, MF_STRING | check(st.cal_on), cmd::MEETINGS, "Avisar 5 min antes e na hora (lê o app do Teams)");
-        item(menu, MF_POPUP, cal as usize, "Reuniões do Teams");
-        item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        item(menu, MF_STRING, cmd::PANEL, "Abrir o Clawd…");
+        SetMenuDefaultItem(menu, cmd::PANEL as u32, 0);
+        item(menu, MF_STRING | check(st.paused), cmd::PAUSE, "Pausar");
         if st.dueling {
             item(menu, MF_STRING, cmd::DUEL_QUIT, "Sair do duelo (Esc)");
         } else {
-            let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
             let practice = CreatePopupMenu();
             item(practice, MF_STRING, cmd::PRACTICE, "Luta única");
             item(practice, MF_STRING, cmd::PRACTICE3, "Melhor de 3");
             item(practice, MF_STRING, cmd::PRACTICE5, "Melhor de 5");
-            item(menu, MF_POPUP | blocked, practice as usize, "Treinar luta contra o computador 🎮 (você controla)");
+            let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
+            item(menu, MF_POPUP | blocked, practice as usize, "Treinar luta");
         }
-        let skins_menu = CreatePopupMenu();
-        item(skins_menu, MF_STRING | MF_GRAYED, 0, &st.record.summary());
-        AppendMenuW(skins_menu, MF_SEPARATOR, 0, null());
-        item(skins_menu, MF_STRING | check(st.skin == sprite::Skin::None), cmd::SKIN, "Nenhuma");
-        for (i, skin) in sprite::SKINS.iter().enumerate() {
-            let open = st.record.unlocked(*skin);
-            let flags = MF_STRING | check(st.skin == *skin) | if open { 0 } else { MF_GRAYED };
-            item(skins_menu, flags, cmd::SKIN + 1 + i, &st.record.label(*skin));
-        }
-        item(menu, MF_POPUP, skins_menu as usize, "Skins 🏆 (vença duelos para liberar)");
-        item(menu, MF_STRING | check(st.online), cmd::ONLINE, "Modo online (rede local)");
         if st.online {
-            item(menu, MF_STRING | MF_GRAYED, 0, &st.online_line);
             let colleagues = CreatePopupMenu();
             if st.people.is_empty() {
                 item(colleagues, MF_STRING | MF_GRAYED, 0, "Ninguém online ainda");
@@ -2631,17 +2660,15 @@ fn show_menu() {
                     item(sub, MF_STRING, base + cmd::NOTE, "Mandar mensagem…");
                     let busy = if st.away || st.fighting { MF_GRAYED } else { 0 };
                     item(sub, MF_STRING | busy, base + cmd::VISIT, "Mandar meu Clawd visitar");
-                    item(sub, MF_STRING | busy, base + cmd::CHALLENGE, "Desafiar para batalha ⚔");
+                    item(sub, MF_STRING | busy, base + cmd::CHALLENGE, "Desafiar para batalha");
                     let duel_busy = if st.duel_blocked { MF_GRAYED } else { 0 };
                     let duel = CreatePopupMenu();
                     item(duel, MF_STRING, base + cmd::DUEL, "Luta única");
                     item(duel, MF_STRING, base + cmd::DUEL3, "Melhor de 3");
                     item(duel, MF_STRING, base + cmd::DUEL5, "Melhor de 5");
-                    item(sub, MF_POPUP | duel_busy, duel as usize, "Chamar para um duelo 🎮 (vocês controlam)");
+                    item(sub, MF_POPUP | duel_busy, duel as usize, "Chamar para um duelo");
                     if person.guest_here {
                         item(sub, MF_STRING | busy, base + cmd::FIGHT, &format!("Batalhar com o Clawd de {} agora", person.name));
-                    }
-                    if person.guest_here {
                         item(sub, MF_STRING, base + cmd::SEND_BACK, &format!("Devolver o Clawd de {}", person.name));
                     }
                 }
@@ -2653,21 +2680,14 @@ fn show_menu() {
             AppendMenuW(colleagues, MF_SEPARATOR, 0, null());
             item(colleagues, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
             item(menu, MF_POPUP, colleagues as usize, "Colegas");
-            item(menu, MF_STRING | check(st.auto_visit), cmd::AUTO_VISIT, "Visitar colegas sozinho");
-            item(menu, MF_STRING | check(st.battle), cmd::BATTLE_MODE, "Modo batalha (às vezes brigam quando se encontram)");
-            item(menu, MF_STRING, cmd::NAME, &format!("Meu nome: {}…", st.name));
-            item(menu, MF_STRING | if st.away { 0 } else { MF_GRAYED }, cmd::RECALL, "Chamar meu Clawd de volta");
+            if st.away {
+                item(menu, MF_STRING, cmd::RECALL, "Chamar meu Clawd de volta");
+            }
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        let busy = if st.busy { MF_GRAYED } else { 0 };
-        item(menu, MF_STRING | busy, cmd::CONNECT, "Conectar agentes (Claude Code, Cursor, Codex — Windows e WSL)");
-        item(menu, MF_STRING | busy, cmd::DISCONNECT, "Desconectar agentes");
-        item(menu, MF_STRING | check(autostart), cmd::AUTOSTART, "Iniciar com o Windows");
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        let updating = if st.update_busy { MF_GRAYED } else { 0 };
-        match &st.newer {
-            Some(tag) => item(menu, MF_STRING | updating, cmd::UPDATE_INSTALL, &format!("Atualizar para a versão {tag}")),
-            None => item(menu, MF_STRING | updating, cmd::UPDATE_CHECK, &format!("Procurar atualização (versão {})", update::VERSION)),
+        if let Some(tag) = &st.newer {
+            let updating = if st.update_busy { MF_GRAYED } else { 0 };
+            item(menu, MF_STRING | updating, cmd::UPDATE_INSTALL, &format!("Atualizar para a versão {tag}"));
         }
         item(menu, MF_STRING, cmd::QUIT, "Sair");
 
@@ -2681,29 +2701,10 @@ fn show_menu() {
     };
     match chosen {
         0 => {}
-        cmd::ONLINE => {
-            if let Some(Some(err)) = with_app(|a| a.toggle_online()) {
-                message(&err);
-            }
+        cmd::PANEL => {
+            with_app(|a| a.open_panel());
         }
-        cmd::MEETINGS => {
-            with_app(|a| a.toggle_meetings());
-        }
-        cmd::NAME => {
-            if let Some(name) = prompt::ask("Clawd — modo online", "Seu nome (os colegas veem em cima do seu Clawd):", &st.name) {
-                with_app(|a| a.set_name(&name));
-            }
-        }
-        cmd::ADD_IP => {
-            if let Some(text) = prompt::ask("Clawd — conectar por IP", "IP do PC do colega (ex.: 192.168.0.20):", "") {
-                if text.is_empty() {
-                } else if let Ok(ip) = text.parse::<IpAddr>() {
-                    with_app(|a| a.add_ip(ip));
-                } else {
-                    message("Esse IP não parece certo. Use algo como 192.168.0.20 (no PC do colega: ipconfig).");
-                }
-            }
-        }
+        cmd::ADD_IP => ask_ip(),
         n if n >= cmd::PEER && (n - cmd::PEER) / cmd::SLOTS < st.people.len() => {
             let person = &st.people[(n - cmd::PEER) / cmd::SLOTS];
             match ((n - cmd::PEER) % cmd::SLOTS, person.id, person.ip) {
@@ -2741,11 +2742,208 @@ fn show_menu() {
                 _ => {}
             }
         }
-        _ => {
-            if with_app(|a| a.command(chosen)) == Some(true) {
-                unsafe { PostQuitMessage(0) };
+        _ => run_command(chosen),
+    }
+}
+
+/// Faz um comando do menu ou do painel; `Sair` fecha o app.
+fn run_command(id: usize) {
+    if with_app(|a| a.command(id)) == Some(true) {
+        unsafe { PostQuitMessage(0) };
+    }
+}
+
+fn ask_name() {
+    let Some(name) = with_app(|a| a.cfg.name.clone()) else { return };
+    if let Some(name) = prompt::ask("Clawd — modo online", "Seu nome (os colegas veem em cima do seu Clawd):", &name) {
+        with_app(|a| a.set_name(&name));
+    }
+}
+
+fn ask_ip() {
+    if let Some(text) = prompt::ask("Clawd — conectar por IP", "IP do PC do colega (ex.: 192.168.0.20):", "") {
+        if text.is_empty() {
+        } else if let Ok(ip) = text.parse::<IpAddr>() {
+            with_app(|a| a.add_ip(ip));
+        } else {
+            message("Esse IP não parece certo. Use algo como 192.168.0.20 (no PC do colega: ipconfig).");
+        }
+    }
+}
+
+/// Botão "Duelo" do painel: pergunta quantos rounds num menu ali mesmo.
+fn ask_rounds(owner: HWND) -> Option<u8> {
+    unsafe {
+        let menu = CreatePopupMenu();
+        for (id, text) in [(1usize, "Luta única"), (3, "Melhor de 3"), (5, "Melhor de 5")] {
+            let t = wide(text);
+            AppendMenuW(menu, MF_STRING, id, t.as_ptr());
+        }
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, owner, null());
+        DestroyMenu(menu);
+        (id > 0).then_some(id as u8)
+    }
+}
+
+/// Faz o que foi clicado no painel (fora do app emprestado: algumas coisas abrem caixas).
+fn panel_act(act: Act) {
+    let owner = PANEL_HWND.load(Ordering::Relaxed) as HWND;
+    match act {
+        Act::Tab(tab) => {
+            with_app(|a| {
+                if let Some(p) = a.panel.as_mut() {
+                    p.ui.tab = tab;
+                    p.ui.hover = None;
+                }
+                a.panel_tab = tab;
+            });
+        }
+        Act::Close => {
+            with_app(|a| a.close_panel());
+            return;
+        }
+        Act::Kind(i) => run_command(cmd::KIND + i),
+        Act::Color(i) => run_command(cmd::COLOR + i),
+        Act::Size(n) => run_command(cmd::SIZE + n as usize),
+        Act::Skin(i) => run_command(cmd::SKIN + i),
+        Act::Toggle(sw) => match sw {
+            Switch::Online => {
+                if let Some(Some(err)) = with_app(|a| a.toggle_online()) {
+                    message(&err);
+                }
+            }
+            Switch::Meetings => {
+                with_app(|a| a.toggle_meetings());
+            }
+            Switch::Autostart => {
+                let on = !system::autostart_enabled();
+                system::set_autostart(on);
+                with_app(|a| {
+                    if let Some(p) = a.panel.as_mut() {
+                        p.autostart = system::autostart_enabled();
+                    }
+                });
+            }
+            Switch::Paused => run_command(cmd::PAUSE),
+            Switch::Still => run_command(cmd::STILL),
+            Switch::Monitors => run_command(cmd::MONITORS),
+            Switch::Silent => run_command(cmd::SILENT),
+            Switch::Whip => run_command(cmd::WHIP),
+            Switch::React => run_command(cmd::REACT),
+            Switch::Ponto => run_command(cmd::PONTO),
+            Switch::Saude => run_command(cmd::SAUDE),
+            Switch::AutoVisit => run_command(cmd::AUTO_VISIT),
+            Switch::Battle => run_command(cmd::BATTLE_MODE),
+        },
+        Act::Practice(n) => run_command(match n {
+            3 => cmd::PRACTICE3,
+            5 => cmd::PRACTICE5,
+            _ => cmd::PRACTICE,
+        }),
+        Act::QuitDuel => run_command(cmd::DUEL_QUIT),
+        Act::Name => ask_name(),
+        Act::AddIp => ask_ip(),
+        Act::Visit(id) => {
+            with_app(|a| a.visit_now(id));
+        }
+        Act::Duel(id) => {
+            if let Some(rounds) = ask_rounds(owner) {
+                with_app(|a| a.invite_duel(id, rounds));
             }
         }
+        Act::Connect => run_command(cmd::CONNECT),
+        Act::Disconnect => run_command(cmd::DISCONNECT),
+        Act::Update => {
+            let install = with_app(|a| a.newer.is_some()) == Some(true);
+            run_command(if install { cmd::UPDATE_INSTALL } else { cmd::UPDATE_CHECK });
+        }
+        Act::Quit => run_command(cmd::QUIT),
+    }
+    with_app(|a| a.redraw_panel(true));
+}
+
+/// Mensagens da janela do painel (o resto vai para o Windows). `None`: não é do painel.
+unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    let panel = PANEL_HWND.load(Ordering::Relaxed) as HWND;
+    if panel.is_null() || hwnd != panel {
+        return None;
+    }
+    match msg {
+        WM_TIMER if wp == panel_win::TIMER => {
+            with_app(|a| a.redraw_panel(false));
+            Some(0)
+        }
+        WM_MOUSEACTIVATE => Some(MA_ACTIVATE as LRESULT),
+        WM_NCHITTEST => {
+            let (x, y) = (loword(lp), hiword(lp));
+            let grab = with_app(|a| a.panel.as_ref().is_some_and(|p| p.grab_at_screen(x, y))) == Some(true);
+            Some(if grab { HTCAPTION as LRESULT } else { HTCLIENT as LRESULT })
+        }
+        WM_SETCURSOR => {
+            if (lp as u32 & 0xffff) == HTCLIENT && with_app(|a| a.panel.as_ref().is_some_and(|p| p.over_button())) == Some(true) {
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                return Some(1);
+            }
+            SetCursor(LoadCursorW(null_mut(), IDC_ARROW));
+            Some(1)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = (loword(lp), hiword(lp));
+            with_app(|a| {
+                if a.panel.as_mut().is_some_and(|p| p.mouse_move(x, y)) {
+                    a.redraw_panel(false);
+                }
+            });
+            Some(0)
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| {
+                if let Some(p) = a.panel.as_mut() {
+                    p.mouse_leave();
+                }
+                a.redraw_panel(false);
+            });
+            Some(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = (loword(lp), hiword(lp));
+            with_app(|a| {
+                if let Some(p) = a.panel.as_mut() {
+                    p.mouse_down(x, y);
+                }
+            });
+            Some(0)
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = (loword(lp), hiword(lp));
+            if let Some(Some(act)) = with_app(|a| a.panel.as_mut().and_then(|p| p.mouse_up(x, y))) {
+                panel_act(act);
+            }
+            Some(0)
+        }
+        WM_KEYDOWN if wp as u32 == 0x1B => {
+            with_app(|a| a.close_panel());
+            Some(0)
+        }
+        WM_CLOSE => {
+            with_app(|a| a.close_panel());
+            Some(0)
+        }
+        WM_DPICHANGED => {
+            let rc = &*(lp as *const RECT);
+            let dpi = ((wp >> 16) & 0xffff) as u32;
+            with_app(|a| {
+                let st = a.panel_state();
+                if let Some(p) = a.panel.as_mut() {
+                    p.rescale(dpi, rc, &st);
+                }
+            });
+            Some(0)
+        }
+        WM_RBUTTONUP | WM_SETFOCUS | WM_KILLFOCUS => Some(0),
+        _ => Some(DefWindowProcW(hwnd, msg, wp, lp)),
     }
 }
 
@@ -2848,6 +3046,9 @@ fn setup_done() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(r) = panel_msg(hwnd, msg, wp, lp) {
+        return r;
+    }
     match msg {
         WM_TIMER => {
             with_app(|a| a.tick());
@@ -2905,7 +3106,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TRAY => {
             let event = (lp as u32) & 0xffff;
-            if event == WM_RBUTTONUP || event == WM_LBUTTONUP || event == WM_CONTEXTMENU {
+            if event == WM_LBUTTONUP {
+                with_app(|a| a.open_panel());
+            } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 show_menu();
             }
             return 0;

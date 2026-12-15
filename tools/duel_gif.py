@@ -16,10 +16,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 
-def font(px):
+def font(px, bold=True):
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     for d in ["/usr/share/fonts/truetype/dejavu/", ""]:
         try:
-            return ImageFont.truetype(d + "DejaVuSans-Bold.ttf", px)
+            return ImageFont.truetype(d + name, px)
         except OSError:
             pass
     return ImageFont.load_default()
@@ -34,9 +35,11 @@ def glyphs(dir):
     for text, px in json.loads((dir / "wanted.json").read_text()):
         if (text, px) in have:
             continue
-        f = font(max(8, int(px * 0.8)))
+        # altura + 1000: letra normal (sem negrito)
+        real = px % 1000
+        f = font(max(8, int(real * 0.8)), bold=px < 1000)
         x0, y0, x1, y1 = f.getbbox(text)
-        w, h = max(1, x1), max(1, px)
+        w, h = max(1, x1), max(1, real)
         img = Image.new("L", (w, h), 0)
         ImageDraw.Draw(img).text((0, (h - (y1 + y0)) // 2), text, font=f, fill=255)
         meta.append([text, px, w, h, len(data)])

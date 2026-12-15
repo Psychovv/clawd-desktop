@@ -10,6 +10,13 @@ use crate::sprite::{self, Painter};
 pub trait TextRaster {
     /// Texto quebrado em linhas de até `max_w` pixels, com letra de `px` pixels de altura.
     fn mask(&mut self, text: &str, px: i32, max_w: i32) -> Mask;
+
+    /// Igual a `mask`, com letra normal (`bold` falso) ou mais forte, alinhada à esquerda quando
+    /// quebra em linhas. Quem não sabe fazer diferente usa a `mask` de sempre.
+    fn styled(&mut self, text: &str, px: i32, max_w: i32, bold: bool) -> Mask {
+        let _ = bold;
+        self.mask(text, px, max_w)
+    }
 }
 
 /// Objetos passam do quadro do sprite: até 18 pixels do sprite à esquerda/direita, 12 acima.

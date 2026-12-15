@@ -25,10 +25,10 @@ janelas) e o outro vai atrás.
 </tr>
 </table>
 
-**Gatinho**: no menu **Bichinho**, troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
+**Gatinho**: no painel (aba **Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
 (as 49 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
-fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a cor do menu
-**Cor** (laranja é gato laranja, claro) e toma leite em vez de café.
+fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a **Cor**
+escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 
 ![O gatinho brincando de pega-pega e pedra-papel-tesoura com um Clawd azul](docs/gatinho.gif)
 
@@ -48,11 +48,45 @@ fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme
    (os "Source code" são o código-fonte, não o programa). Coloque numa pasta fixa,
    por exemplo `C:\Users\<você>\Apps\Clawd\`.
 2. Abra o `clawd.exe`. O Clawd aparece em cima da barra de tarefas e ganha um ícone perto do relógio.
-3. No menu do ícone (ou com o botão direito no Clawd), clique em
-   **Conectar agentes (Claude Code, Cursor, Codex — Windows e WSL)**.
+3. Clique no ícone para abrir o painel e, na aba **Sistema**, clique em **Conectar** (Agentes de IA:
+   Claude Code, Cursor e Codex, no Windows e no WSL).
 4. Abra uma sessão nova do agente.
 
-Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo menu.
+Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba.
+
+### O painel e o menu rápido
+
+- **Clique no ícone** do Clawd perto do relógio: abre o **painel**, uma janela escura e minimalista com
+  todas as configurações. Arraste pela parte de cima; **Esc** ou o **X** fecha.
+- **Botão direito** no ícone ou no Clawd: o **menu rápido**, só com o que se usa toda hora: abrir o
+  painel, pausar, treinar luta, **Colegas** (com o modo online ligado), chamar o Clawd de volta (quando
+  ele está fora), atualizar (quando tem versão nova) e sair. No Windows 10 (versão 1903 em diante) e no
+  11 o menu também fica escuro.
+
+| Aba | O que tem |
+| --- | --- |
+| **Aparência** | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
+| **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes |
+| **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) |
+| **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
+| **Duelo** | seu placar, o título, o treino contra o computador e os controles |
+| **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização e fechar o Clawd |
+
+![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
+
+<details>
+<summary>As outras abas</summary>
+
+![Aba Comportamento](docs/painel-comportamento.png)
+![Aba Lembretes](docs/painel-lembretes.png)
+![Aba Online](docs/painel-online.png)
+![Aba Duelo](docs/painel-duelo.png)
+![Aba Sistema](docs/painel-sistema.png)
+
+</details>
+
+O painel é desenhado pelo próprio Clawd (o mesmo código que desenha ele e o ringue): não usa navegador
+nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só existe enquanto está aberta.
 
 ### Mexendo com ele
 
@@ -61,8 +95,7 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
-- **Botão direito** abre o menu: pausar, tamanho (até o **Troll**, gigante), cor, bichinho (Clawd ou gatinho), ficar parado, pular entre monitores, silencioso,
-  chicote, reagir aos agentes, modo online, conectar e desconectar, sair.
+- **Botão direito** abre o menu rápido (o resto fica no painel, clicando no ícone).
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
 - **Lembrar do ponto e do card** (ligado por padrão): em dia de semana, por volta das 8h05 ele avisa
@@ -75,8 +108,8 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
   espreguiça e chama para alongar. Se você está longe do PC, espera você voltar; não insiste.
 - **Reuniões do Teams** (ligado por padrão): ele lê as reuniões direto do app do Teams (o novo)
   instalado no PC, sem login e sem configurar nada, e avisa 5 minutos antes e na hora. Se a
-  reunião tiver link, clique no balão para entrar. Pula as canceladas e as que você recusou. O
-  menu **Reuniões do Teams** mostra as próximas. Ele só enxerga o que o Teams já baixou: se
+  reunião tiver link, clique no balão para entrar. Pula as canceladas e as que você recusou. A
+  aba **Lembretes** do painel mostra as próximas. Ele só enxerga o que o Teams já baixou: se
   faltar alguma, abra o calendário no Teams uma vez.
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
@@ -86,7 +119,7 @@ Com mais de um monitor, de vez em quando ele dá um pulão para o monitor do lad
 **Pular entre monitores**.
 
 Ele anda e pula mesmo com as animações do Windows desligadas. Se preferir ele quietinho num lugar,
-marque **Ficar parado (sem andar nem pular)** no menu.
+ligue **Ficar parado** no painel (aba **Comportamento**).
 
 Quando você abre um terminal ou editor (Windows Terminal, app Claude, VS Code, Cursor…), ele pula para
 cima dele, de preferência no que tem "Claude" no título, mesmo antes de conectar os agentes. Janelas maximizadas não têm espaço em
@@ -96,18 +129,19 @@ cima; nesse caso ele fica na barra de tarefas.
 
 Jogue o seu Clawd para o PC de um colega da mesma rede (Wi-Fi do escritório, casa…).
 
-1. Os dois ligam **Modo online (rede local)** no menu. Na primeira vez o Windows pergunta sobre o
+1. Os dois ligam **Modo online** no painel (aba **Online**). Na primeira vez o Windows pergunta sobre o
    firewall: clique em **Permitir** (rede privada).
-2. Em alguns segundos o menu mostra **Online: nome do colega**.
+2. Em alguns segundos a aba mostra **Online: nome do colega**.
 3. **Arremesse** o seu Clawd com força para fora da borda da tela (a borda de fora, não a entre os seus
    monitores). Ele aparece voando na tela do colega, de outra cor e com o seu nome em cima.
 4. Lá o colega pode fazer carinho, arrastar ou dar chicotadas. Depois de 1 a 2 minutos ele pula
    de volta e conta o que aconteceu ("Ana me deu 3 carinhos!").
 
 O seu Clawd aparece para os colegas com a **cor**, o **tamanho** e o **bichinho** que você escolheu no
-menu (sim, o Troll chega Troll na tela deles, e o gatinho chega gatinho).
+painel (sim, o Troll chega Troll na tela deles, e o gatinho chega gatinho).
 
-Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mesmo offline). Em cada pessoa:
+Menu rápido → **Colegas** (botão direito no ícone): todo mundo que está online (e os IPs adicionados à
+mão, mesmo offline). Na aba **Online** do painel cada colega também tem **Visitar** e **Duelo**. Em cada pessoa:
 
 - **Mandar mensagem…**: o seu Clawd vai voando levar o recado e fala no balão ("Vinicius diz: bora
   almoçar?"). O recado fica uns 10 segundos e aparece mesmo no modo silencioso. Quando ele volta, avisa
@@ -148,7 +182,7 @@ Jogue o visitante com força contra a borda da tela e ele volta voando para casa
 - **Desafiar para batalha** (menu Colegas → pessoa): o seu Clawd voa até a tela dela, luta contra o Clawd
   de lá e volta contando ("venci a batalha contra a Ana!" ou "perdi… revanche!").
 - **Batalhar com o Clawd de… agora**: aparece quando o Clawd da pessoa está na sua tela.
-- **Modo batalha** (menu): quando eles se encontram, às vezes brigam em vez de brincar.
+- **Modo batalha** (painel, aba Online): quando eles se encontram, às vezes brigam em vez de brincar.
 
 Na luta os dois ficam em guarda (sobrancelha brava, punhos erguidos) com uma barra de vida em cima da
 cabeça e trocam golpes: **soco**, **voadora**, **laser dos olhos**, o **especial** (um tornado que joga o
@@ -172,9 +206,10 @@ tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois
 
 ![Duelo](docs/duelo.gif)
 
-- **Treinar luta contra o computador** (menu, funciona até sem rede): você contra um Clawd do
+- **Treinar luta** (menu rápido ou aba **Duelo** do painel, funciona até sem rede): você contra um Clawd do
   computador, em **luta única**, **melhor de 3** ou **melhor de 5**. Bom para pegar o jeito.
-- **Chamar para um duelo** (menu Colegas → pessoa → luta única / melhor de 3 / melhor de 5): o colega
+- **Chamar para um duelo** (menu rápido → Colegas → pessoa, ou o botão **Duelo** na aba Online; escolha
+  luta única, melhor de 3 ou melhor de 5): o colega
   recebe o convite já dizendo quantos rounds e, se aceitar, o ringue abre **nas duas telas ao mesmo
   tempo**. Cada um controla só o seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o
   jogo e manda para o outro umas 60 vezes por segundo (na rede local o atraso é de poucos milissegundos).
@@ -219,8 +254,8 @@ Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo
 
 #### Skins 🏆
 
-Vencer duelos libera skins para o seu Clawd. Escolha no menu **Skins 🏆**: as bloqueadas aparecem
-cinzas dizendo quanto falta. Os colegas veem a sua skin, na tela deles e no duelo.
+Vencer duelos libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
+com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na tela deles e no duelo.
 
 | Skin | Como liberar |
 | --- | --- |
@@ -300,7 +335,7 @@ uns minutos.
 
 ## Atualizar
 
-No menu, **Procurar atualização** pergunta ao GitHub qual é a release mais nova. Se tiver uma, ele oferece
+No painel, aba **Sistema**, **Procurar** pergunta ao GitHub qual é a release mais nova. Se tiver uma, ele oferece
 **Atualizar**: baixa o `clawd.exe` novo (uns 600 KB), troca o programa no lugar e abre de novo já
 atualizado, sem precisar baixar nada pelo navegador. A pasta continua só com o `clawd.exe` (o antigo é
 apagado), e se algo der errado no meio ele desfaz e continua na versão atual.
@@ -331,9 +366,10 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
-| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py` | Gera os GIFs deste README a partir da simulação |
+| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
 | `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
+| `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
 | `src/sprite.rs` | A pixel art e as 49 animações |
@@ -342,7 +378,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
 | `src/setup.rs` | Edita os arquivos de configuração dos agentes |
-| `src/win/` | Janela, bandeja, monitores, janelas abertas, WSL |
+| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, monitores, janelas abertas, WSL |
 
 ## Licença
 

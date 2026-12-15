@@ -17,6 +17,7 @@ mod duel;
 mod geom;
 mod inbox;
 mod net;
+mod panel;
 mod play;
 mod ponto;
 mod render;

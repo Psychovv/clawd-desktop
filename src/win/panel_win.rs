@@ -1,0 +1,261 @@
+//! A janela do painel de configurações (o desenho fica em `panel.rs`): em camadas, com os cantos
+//! redondos e a sombra desenhados por nós, arrastável pela faixa de cima. Também deixa os menus
+//! do app escuros.
+
+use std::ffi::c_void;
+use std::mem::{size_of, zeroed};
+use std::ptr::{null, null_mut};
+use std::time::Instant;
+
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use super::text::GdiText;
+use super::{system, wide};
+use crate::canvas::Canvas;
+use crate::panel::{self, Act, Hit, State, Tab, Ui};
+
+/// Relógio da animação dos bichinhos na aba Aparência.
+pub const TIMER: usize = 7;
+const TIMER_MS: u32 = 66;
+
+pub struct PanelWin {
+    pub hwnd: HWND,
+    canvas: Canvas,
+    backdrop: Canvas,
+    mem_dc: HDC,
+    dib: HBITMAP,
+    bits: *mut u32,
+    dib_size: (i32, i32),
+    text: GdiText,
+    pub ui: Ui,
+    hits: Vec<Hit>,
+    scale: f32,
+    last: String,
+    opened: Instant,
+    tracking: bool,
+    /// Clique começou em cima disto (só vale se soltar em cima do mesmo).
+    pressed: Option<Act>,
+    /// "Iniciar com o Windows" (lido do registro ao abrir e depois de mudar).
+    pub autostart: bool,
+}
+
+impl PanelWin {
+    /// Cria a janela no meio do monitor onde está o mouse, já na aba `tab`. Nula se falhar.
+    pub fn new(class: &str, tab: Tab, icon: HICON) -> Option<PanelWin> {
+        let mut p = POINT { x: 0, y: 0 };
+        let mut mi: MONITORINFO = unsafe { zeroed() };
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        unsafe {
+            GetCursorPos(&mut p);
+            GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi);
+        }
+        let scale = system::dpi_scale(p.x as f32, p.y as f32).max(0.5);
+        let (w, h) = panel::size(scale);
+        let work = mi.rcWork;
+        let x = work.left + ((work.right - work.left - w) / 2).max(0);
+        let y = work.top + ((work.bottom - work.top - h) / 2).max(0);
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_APPWINDOW,
+                wide(class).as_ptr(),
+                wide("Clawd").as_ptr(),
+                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                x,
+                y,
+                w,
+                h,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        if hwnd.is_null() {
+            return None;
+        }
+        unsafe { SetTimer(hwnd, TIMER, TIMER_MS, None) };
+        let win = PanelWin {
+            hwnd,
+            canvas: Canvas::new(1, 1),
+            backdrop: Canvas::new(1, 1),
+            mem_dc: unsafe { CreateCompatibleDC(null_mut()) },
+            dib: null_mut(),
+            bits: null_mut(),
+            dib_size: (0, 0),
+            text: GdiText::with_cache(160),
+            ui: Ui { tab, hover: None, t: 0 },
+            hits: Vec::new(),
+            scale,
+            last: String::new(),
+            opened: Instant::now(),
+            tracking: false,
+            pressed: None,
+            autostart: system::autostart_enabled(),
+        };
+        win.set_icon(icon);
+        Some(win)
+    }
+
+    /// Ícone na barra de tarefas (o mesmo da bandeja, com a cor de agora).
+    pub fn set_icon(&self, icon: HICON) {
+        unsafe {
+            SendMessageW(self.hwnd, WM_SETICON, ICON_BIG as WPARAM, icon as LPARAM);
+            SendMessageW(self.hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon as LPARAM);
+        }
+    }
+
+    /// Desenha de novo se algo mudou (ou sempre, com `force`) e mostra na tela.
+    pub fn draw(&mut self, st: &State, force: bool) {
+        self.ui.t = self.opened.elapsed().as_millis() as u64;
+        let key = format!("{st:?}|{:?}|{:?}|{}|{}", self.ui.tab, self.ui.hover, self.ui.frame(), self.scale);
+        if !force && key == self.last {
+            return;
+        }
+        self.last = key;
+        self.hits = panel::draw(&mut self.canvas, &mut self.backdrop, self.scale, st, &self.ui, &mut self.text);
+        let (w, h) = (self.canvas.w as i32, self.canvas.h as i32);
+        unsafe {
+            if self.dib_size != (w, h) {
+                if !self.dib.is_null() {
+                    DeleteObject(self.dib as HGDIOBJ);
+                }
+                let mut bmi: BITMAPINFO = zeroed();
+                bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                let mut bits: *mut c_void = null_mut();
+                self.dib = CreateDIBSection(self.mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                if self.dib.is_null() {
+                    self.dib_size = (0, 0);
+                    return;
+                }
+                SelectObject(self.mem_dc, self.dib as HGDIOBJ);
+                self.bits = bits as *mut u32;
+                self.dib_size = (w, h);
+            }
+            std::ptr::copy_nonoverlapping(self.canvas.px.as_ptr(), self.bits, self.canvas.px.len());
+            let mut rc: RECT = zeroed();
+            GetWindowRect(self.hwnd, &mut rc);
+            let pos = POINT { x: rc.left, y: rc.top };
+            let size = SIZE { cx: w, cy: h };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            UpdateLayeredWindow(self.hwnd, null_mut(), &pos, &size, self.mem_dc, &src, 0, &blend, ULW_ALPHA);
+        }
+    }
+
+    /// Mostra e traz para a frente.
+    pub fn show(&self) {
+        unsafe {
+            if IsIconic(self.hwnd) != 0 {
+                ShowWindow(self.hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(self.hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(self.hwnd);
+            SetFocus(self.hwnd);
+        }
+    }
+
+    /// O mouse mexeu: muda o que fica destacado. Devolve se mudou.
+    pub fn mouse_move(&mut self, x: i32, y: i32) -> bool {
+        if !self.tracking {
+            let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
+            unsafe { TrackMouseEvent(&mut tme) };
+            self.tracking = true;
+        }
+        let hover = panel::hit_at(&self.hits, x, y);
+        let changed = hover != self.ui.hover;
+        self.ui.hover = hover;
+        changed
+    }
+
+    pub fn mouse_leave(&mut self) {
+        self.tracking = false;
+        self.ui.hover = None;
+        self.pressed = None;
+    }
+
+    pub fn mouse_down(&mut self, x: i32, y: i32) {
+        self.pressed = panel::hit_at(&self.hits, x, y);
+    }
+
+    /// Soltou o botão: o que foi clicado (se soltou em cima do mesmo lugar).
+    pub fn mouse_up(&mut self, x: i32, y: i32) -> Option<Act> {
+        let act = panel::hit_at(&self.hits, x, y);
+        let pressed = self.pressed.take();
+        (act.is_some() && act == pressed).then_some(act).flatten()
+    }
+
+    /// Está em cima de algo clicável (mãozinha no cursor)?
+    pub fn over_button(&self) -> bool {
+        self.ui.hover.is_some()
+    }
+
+    /// Ponto da tela por onde dá para arrastar a janela?
+    pub fn grab_at_screen(&self, sx: i32, sy: i32) -> bool {
+        let mut rc: RECT = unsafe { zeroed() };
+        unsafe { GetWindowRect(self.hwnd, &mut rc) };
+        panel::grab(self.scale, &self.hits, sx - rc.left, sy - rc.top)
+    }
+
+    /// Mudou de monitor com outro zoom: redesenha no tamanho novo, onde o Windows sugeriu.
+    pub fn rescale(&mut self, dpi: u32, suggested: &RECT, st: &State) {
+        self.scale = (dpi as f32 / 96.0).max(0.5);
+        let (w, h) = panel::size(self.scale);
+        unsafe {
+            SetWindowPos(self.hwnd, null_mut(), suggested.left, suggested.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        self.draw(st, true);
+    }
+}
+
+impl Drop for PanelWin {
+    fn drop(&mut self) {
+        unsafe {
+            KillTimer(self.hwnd, TIMER);
+            if !self.dib.is_null() {
+                DeleteObject(self.dib as HGDIOBJ);
+            }
+            DeleteDC(self.mem_dc);
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// Deixa os menus do app (o do ícone e o do clique direito) escuros, como os do Explorer no
+/// tema escuro. Usa funções sem nome do uxtheme (Windows 10 1903 em diante); em versões sem elas,
+/// não faz nada e o menu continua claro.
+pub fn dark_menus(owner: HWND) {
+    // antes do Windows 10 1903 esses números são outras funções (ou não existem)
+    if system::windows_build() < 18362 {
+        return;
+    }
+    unsafe {
+        let lib = LoadLibraryW(wide("uxtheme.dll").as_ptr());
+        if lib.is_null() {
+            return;
+        }
+        let ordinal = |n: usize| GetProcAddress(lib, n as *const u8);
+        // 135: SetPreferredAppMode(ForceDark = 2); 133: AllowDarkModeForWindow; 136: FlushMenuThemes
+        if let Some(f) = ordinal(135) {
+            let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+            set_mode(2);
+        }
+        if let Some(f) = ordinal(133) {
+            let allow: unsafe extern "system" fn(HWND, i32) -> i32 = std::mem::transmute(f);
+            allow(owner, 1);
+        }
+        if let Some(f) = ordinal(136) {
+            let flush: unsafe extern "system" fn() = std::mem::transmute(f);
+            flush();
+        }
+    }
+}

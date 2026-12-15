@@ -13,31 +13,59 @@ use super::wide;
 
 /// Guarda os últimos textos desenhados (balões, plaquinhas com nome, placar do duelo): com vários
 /// Clawds na tela, cada quadro pede os mesmos textos de novo.
-#[derive(Default)]
 pub struct GdiText {
-    cache: Vec<(String, i32, i32, Mask)>,
+    /// (texto, altura, largura máxima, estilo) → máscara, do mais antigo ao mais recente.
+    cache: Vec<(String, i32, i32, Style, Mask)>,
+    cap: usize,
 }
 
-const CACHED: usize = 12;
+/// Letra: a de sempre (semi-negrito, centralizada) ou a do painel (normal ou forte, à esquerda).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Bubble,
+    Regular,
+    Bold,
+}
 
-impl TextRaster for GdiText {
-    fn mask(&mut self, text: &str, px: i32, max_w: i32) -> Mask {
-        if let Some(i) = self.cache.iter().position(|(t, p, w, _)| t == text && *p == px && *w == max_w) {
+impl Default for GdiText {
+    fn default() -> Self {
+        GdiText::with_cache(12)
+    }
+}
+
+impl GdiText {
+    /// Guarda até `cap` textos (o painel de configurações mostra bem mais que os balões).
+    pub fn with_cache(cap: usize) -> GdiText {
+        GdiText { cache: Vec::new(), cap: cap.max(1) }
+    }
+
+    fn get(&mut self, text: &str, px: i32, max_w: i32, style: Style) -> Mask {
+        if let Some(i) = self.cache.iter().position(|(t, p, w, st, _)| t == text && *p == px && *w == max_w && *st == style) {
             let hit = self.cache.remove(i);
-            let m = hit.3.clone();
+            let m = hit.4.clone();
             self.cache.push(hit);
             return m;
         }
-        let m = unsafe { draw(text, px, max_w) };
-        if self.cache.len() >= CACHED {
+        let m = unsafe { draw(text, px, max_w, style) };
+        if self.cache.len() >= self.cap {
             self.cache.remove(0);
         }
-        self.cache.push((text.to_string(), px, max_w, m.clone()));
+        self.cache.push((text.to_string(), px, max_w, style, m.clone()));
         m
     }
 }
 
-unsafe fn draw(text: &str, px: i32, max_w: i32) -> Mask {
+impl TextRaster for GdiText {
+    fn mask(&mut self, text: &str, px: i32, max_w: i32) -> Mask {
+        self.get(text, px, max_w, Style::Bubble)
+    }
+
+    fn styled(&mut self, text: &str, px: i32, max_w: i32, bold: bool) -> Mask {
+        self.get(text, px, max_w, if bold { Style::Bold } else { Style::Regular })
+    }
+}
+
+unsafe fn draw(text: &str, px: i32, max_w: i32, style: Style) -> Mask {
     let empty = Mask { w: 1, h: 1, alpha: vec![0] };
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
@@ -49,7 +77,10 @@ unsafe fn draw(text: &str, px: i32, max_w: i32) -> Mask {
         0,
         0,
         0,
-        600,
+        match style {
+            Style::Regular => 400,
+            Style::Bubble | Style::Bold => 600,
+        },
         0,
         0,
         0,
@@ -62,7 +93,7 @@ unsafe fn draw(text: &str, px: i32, max_w: i32) -> Mask {
     );
     let old_font = SelectObject(dc, font as HGDIOBJ);
     let chars: Vec<u16> = text.encode_utf16().collect();
-    let flags = DT_WORDBREAK | DT_NOPREFIX | DT_CENTER;
+    let flags = DT_WORDBREAK | DT_NOPREFIX | if style == Style::Bubble { DT_CENTER } else { DT_LEFT };
     let mut rc = RECT { left: 0, top: 0, right: max_w, bottom: 0 };
     DrawTextW(dc, chars.as_ptr(), chars.len() as i32, &mut rc, flags | DT_CALCRECT);
     let (w, h) = (rc.right.clamp(1, max_w), rc.bottom.clamp(1, px * 6));

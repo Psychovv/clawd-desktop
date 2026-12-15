@@ -114,6 +114,101 @@ impl Canvas {
         self.fill(a0 + r / 4, b0 + r / 2, a1 - r / 4, b1 - r / 2, fill);
     }
 
+    /// Retângulo de cantos redondos e lisos (borda com anti-serrilhado), em pixels com fração.
+    pub fn fill_round(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, argb: u32) {
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        let (py0, py1) = (y0.floor().max(0.0) as i32, (y1.ceil() as i32).min(self.h as i32));
+        let (px0, px1) = (x0.floor().max(0.0) as i32, (x1.ceil() as i32).min(self.w as i32));
+        if px0 >= px1 {
+            return;
+        }
+        for py in py0..py1 {
+            let cy = py as f32 + 0.5;
+            let vy = (cy - y0).min(y1 - cy);
+            let row = py as usize * self.w;
+            if vy >= r {
+                // fora da faixa dos cantos: só as pontas da linha são parciais
+                let cov_y = (vy + 0.5).min(1.0);
+                for px in px0..px1 {
+                    let cx = px as f32 + 0.5;
+                    let vx = (cx - x0).min(x1 - cx);
+                    if vx >= 0.5 && px + 1 < px1 {
+                        // miolo da linha de uma vez
+                        let end = (px1 - 1).max(px + 1);
+                        let mut last = px;
+                        for q in px..end {
+                            let qx = q as f32 + 0.5;
+                            if (qx - x0).min(x1 - qx) < 0.5 {
+                                break;
+                            }
+                            last = q + 1;
+                        }
+                        self.span(row, px as usize, last as usize, argb, cov_y);
+                        for q in last..px1 {
+                            let qx = q as f32 + 0.5;
+                            let cov = ((qx - x0).min(x1 - qx) + 0.5).clamp(0.0, 1.0).min(cov_y);
+                            self.span(row, q as usize, q as usize + 1, argb, cov);
+                        }
+                        break;
+                    }
+                    let cov = (vx + 0.5).clamp(0.0, 1.0).min(cov_y);
+                    self.span(row, px as usize, px as usize + 1, argb, cov);
+                }
+                continue;
+            }
+            for px in px0..px1 {
+                let cx = px as f32 + 0.5;
+                let vx = (cx - x0).min(x1 - cx);
+                let cov = if vx < r {
+                    let (dx, dy) = (r - vx, r - vy);
+                    (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
+                } else {
+                    (vy + 0.5).min(vx + 0.5).clamp(0.0, 1.0)
+                };
+                self.span(row, px as usize, px as usize + 1, argb, cov);
+            }
+        }
+    }
+
+    /// Pinta [a, b) da linha que começa em `row` com a cor coberta em `cov` (0..1).
+    fn span(&mut self, row: usize, a: usize, b: usize, argb: u32, cov: f32) {
+        if cov <= 0.0 || a >= b {
+            return;
+        }
+        let src = premultiply(argb, (cov * 255.0).round() as u32);
+        let px = &mut self.px[row + a..row + b];
+        if src >> 24 == 255 {
+            px.fill(src);
+        } else {
+            px.iter_mut().for_each(|p| *p = over(*p, src));
+        }
+    }
+
+    /// Cola `src` (alfa pré-multiplicado) por cima, com o canto em (x, y).
+    pub fn draw_over(&mut self, src: &Canvas, x: i32, y: i32) {
+        for sy in 0..src.h {
+            let dy = y + sy as i32;
+            if dy < 0 || dy as usize >= self.h {
+                continue;
+            }
+            for sx in 0..src.w {
+                let dx = x + sx as i32;
+                if dx < 0 || dx as usize >= self.w {
+                    continue;
+                }
+                let s = src.px[sy * src.w + sx];
+                if s >> 24 == 0 {
+                    continue;
+                }
+                let i = dy as usize * self.w + dx as usize;
+                self.px[i] = over(self.px[i], s);
+            }
+        }
+    }
+
     #[cfg(test)]
     /// Algum pixel visível em (x, y)? (Para saber se o clique pegou no Clawd.)
     pub fn opaque_at(&self, x: i32, y: i32) -> bool {
@@ -134,6 +229,32 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smooth_rounded_rects() {
+        // sem canto e em pixels inteiros: igual ao retângulo comum
+        let (mut a, mut b) = (Canvas::new(20, 12), Canvas::new(20, 12));
+        a.fill_round(2.0, 3.0, 15.0, 10.0, 0.0, 0xff336699);
+        b.fill(2, 3, 15, 10, 0xff336699);
+        assert_eq!(a.px, b.px);
+        // com canto: a ponta fica meio transparente, o miolo cheio, fora nada
+        let mut c = Canvas::new(40, 40);
+        c.fill_round(4.0, 4.0, 36.0, 36.0, 10.0, 0xffffffff);
+        let alpha = |x: usize, y: usize| c.px[y * 40 + x] >> 24;
+        assert_eq!(alpha(4, 4), 0);
+        assert_eq!(alpha(20, 20), 255);
+        assert_eq!(alpha(20, 4), 255);
+        assert_eq!(alpha(4, 20), 255);
+        assert!((1..255).contains(&alpha(6, 7)), "{}", alpha(6, 7));
+        assert_eq!(alpha(3, 20) | alpha(36, 20) | alpha(20, 36), 0);
+        // meio pixel na borda: meia cobertura
+        let mut d = Canvas::new(10, 4);
+        d.fill_round(0.0, 0.0, 5.5, 4.0, 0.0, 0xffffffff);
+        assert!((120..=135).contains(&(d.px[5] >> 24)) && d.px[4] >> 24 == 255 && d.px[6] == 0);
+        // pedaço fora da tela não quebra
+        d.fill_round(-30.0, -30.0, 3.0, 50.0, 6.0, 0x80ff0000);
+        d.fill_round(100.0, 0.0, 120.0, 4.0, 2.0, 0xffff0000);
+    }
 
     #[test]
     fn fills_and_blends() {

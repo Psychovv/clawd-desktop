@@ -114,6 +114,20 @@ pub fn autostart_enabled() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), &mut size) == 0 }
 }
 
+/// Número do build do Windows (ex.: 19045), ou 0 se não der para ler.
+pub fn windows_build() -> u32 {
+    let key = super::wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    let name = super::wide("CurrentBuildNumber");
+    let mut buf = [0u16; 16];
+    let mut size = (buf.len() * 2) as u32;
+    let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut c_void, &mut size) == 0 };
+    if !ok {
+        return 0;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len]).trim().parse().unwrap_or(0)
+}
+
 pub fn set_autostart(on: bool) {
     let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
     unsafe {

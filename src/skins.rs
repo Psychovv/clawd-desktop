@@ -47,14 +47,6 @@ pub fn need(skin: Skin) -> Option<Need> {
     })
 }
 
-fn plural(n: u32, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
-    }
-}
-
 impl Record {
     pub fn unlocked(&self, skin: Skin) -> bool {
         match need(skin) {
@@ -85,28 +77,16 @@ impl Record {
         crate::sprite::SKINS.into_iter().filter(|&s| self.unlocked(s) && !before.contains(&s)).collect()
     }
 
-    /// Linha do menu para uma skin: o nome e, trancada, quanto falta.
-    pub fn label(&self, skin: Skin) -> String {
-        let Some(n) = need(skin) else { return skin.name().into() };
+    /// Quanto já tem de quanto precisa para liberar (e do quê), se ainda está trancada.
+    pub fn progress(&self, skin: Skin) -> Option<(u32, u32, &'static str)> {
         if self.unlocked(skin) {
-            return skin.name().into();
+            return None;
         }
-        let (goal, left) = match n {
-            Need::Practice(k) => (plural(k, "vitória contra o computador", "vitórias contra o computador"), k - self.practice_wins),
-            Need::Wins(k) => (plural(k, "vitória contra colegas", "vitórias contra colegas"), k - self.wins),
-            Need::Streak(k) => (format!("{k} vitórias seguidas contra colegas"), k.saturating_sub(self.streak)),
-        };
-        format!("🔒 {} — {goal} (falta{} {left})", skin.name(), if left == 1 { "" } else { "m" })
-    }
-
-    /// Resumo para o menu.
-    pub fn summary(&self) -> String {
-        format!(
-            "{} contra colegas · {} · melhor sequência: {}",
-            plural(self.wins, "vitória", "vitórias"),
-            plural(self.practice_wins, "no treino", "no treino"),
-            self.best_streak
-        )
+        Some(match need(skin)? {
+            Need::Practice(k) => (self.practice_wins, k, "no treino"),
+            Need::Wins(k) => (self.wins, k, "vitórias"),
+            Need::Streak(k) => (self.streak, k, "seguidas"),
+        })
     }
 }
 
@@ -169,13 +149,12 @@ mod tests {
     }
 
     #[test]
-    fn labels_say_what_is_missing() {
+    fn progress_says_what_is_missing() {
         let r = Record { wins: 7, practice_wins: 4, ..Record::default() };
-        assert_eq!(r.label(Skin::Shades), "Óculos escuros");
-        assert_eq!(r.label(Skin::Cape), "🔒 Capa de herói — 10 vitórias contra colegas (faltam 3)");
-        assert_eq!(r.label(Skin::Bandana), "🔒 Faixa de lutador — 5 vitórias contra o computador (falta 1)");
-        assert_eq!(r.label(Skin::Fire), "🔒 Aura de fogo — 3 vitórias seguidas contra colegas (faltam 3)");
-        assert_eq!(r.summary(), "7 vitórias contra colegas · 4 no treino · melhor sequência: 0");
         assert_eq!((title(0), title(3), title(25)), ("", "Briguento", "Faixa preta"));
+        assert_eq!(r.progress(Skin::Cape), Some((7, 10, "vitórias")));
+        assert_eq!(r.progress(Skin::Bandana), Some((4, 5, "no treino")));
+        assert_eq!(r.progress(Skin::Fire), Some((0, 3, "seguidas")));
+        assert_eq!((r.progress(Skin::Shades), r.progress(Skin::None)), (None, None));
     }
 }

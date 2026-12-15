@@ -369,8 +369,18 @@ impl Glyphs {
 }
 
 impl TextRaster for Glyphs {
+    /// Letra normal vai anotada com 1000 a mais na altura (o script desenha sem negrito).
+    fn styled(&mut self, text: &str, px: i32, max_w: i32, bold: bool) -> Mask {
+        if bold {
+            self.mask(text, px, max_w)
+        } else {
+            self.mask(text, px + 1000, max_w)
+        }
+    }
+
     fn mask(&mut self, text: &str, px: i32, max_w: i32) -> Mask {
         let key = (text.to_string(), px);
+        let px = px % 1000;
         match self.known.get(&key) {
             Some(m) if m.w as i32 <= max_w.max(1) => m.clone(),
             Some(m) => {
@@ -387,32 +397,6 @@ impl TextRaster for Glyphs {
                 let w = (text.chars().count() as i32 * px / 2).clamp(1, max_w.max(1)) as usize;
                 Mask { w, h: px.max(1) as usize, alpha: vec![0; w * px.max(1) as usize] }
             }
-        }
-    }
-}
-
-/// Cola `src` (alfa pré-multiplicado) em `dst` com o canto em (x, y).
-fn paste(dst: &mut Canvas, src: &Canvas, x: i32, y: i32) {
-    for sy in 0..src.h {
-        let dy = y + sy as i32;
-        if dy < 0 || dy as usize >= dst.h {
-            continue;
-        }
-        for sx in 0..src.w {
-            let dx = x + sx as i32;
-            if dx < 0 || dx as usize >= dst.w {
-                continue;
-            }
-            let s = src.px[sy * src.w + sx];
-            let a = s >> 24;
-            if a == 0 {
-                continue;
-            }
-            let i = dy as usize * dst.w + dx as usize;
-            let d = dst.px[i];
-            let inv = 255 - a;
-            let ch = |shift: u32| ((((s >> shift) & 0xff) + (((d >> shift) & 0xff) * inv + 127) / 255).min(255)) << shift;
-            dst.px[i] = ch(24) | ch(16) | ch(8) | ch(0);
         }
     }
 }
@@ -497,7 +481,7 @@ fn duel_preview() {
         let mut ring_c = Canvas::new(1, 1);
         ring::draw(&mut ring_c, s, &view, &info, &mut glyphs);
         let shake = (view.shake * s).round() as i32;
-        paste(&mut c, &ring_c, 20 + shake, above);
+        c.draw_over(&ring_c, 20 + shake, above);
         let floor = (above + l.h) as f32;
         for i in 0..2 {
             let f = &view.fighters[i];
@@ -524,7 +508,7 @@ fn duel_preview() {
             let mut fc = Canvas::new(1, 1);
             let work = Rect::new(0.0, 0.0, w as f32, floor);
             let p = render::render(&mut fc, &frame, s, &work, &mut glyphs);
-            paste(&mut c, &fc, p.left, p.top);
+            c.draw_over(&fc, p.left, p.top);
         }
         let mut rgb = Vec::with_capacity(w * h * 3);
         for px in &c.px {
@@ -546,4 +530,90 @@ fn duel_preview() {
     std::fs::write(format!("{dir}/moments.bin"), moments.iter().flat_map(|(_, b)| b.clone()).collect::<Vec<u8>>()).unwrap();
     std::fs::write(format!("{dir}/gif.bin"), gif.concat()).unwrap();
     println!("fim em {t} ms: {:?}, momentos {:?}", duel.view().outcome, seen);
+}
+
+/* ---------- Painel de configurações ---------- */
+
+/// Prévia do painel: cada aba numa imagem, por cima de um fundo de área de trabalho.
+///
+/// `CLAWD_PANEL_DIR=pasta cargo test --release panel_preview -- --ignored` duas vezes, com
+/// `python3 tools/panel_png.py pasta` entre elas, e depois `python3 tools/panel_png.py pasta docs`.
+#[test]
+#[ignore]
+fn panel_preview() {
+    use crate::panel::{self, Act, Peer, State, Switch, Tab, Ui, TABS};
+    use crate::skins::Record;
+    let Ok(dir) = std::env::var("CLAWD_PANEL_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let scale = 1.5;
+    let st = State {
+        version: "1.9".into(),
+        status: "Claude Code: editando arquivos".into(),
+        monitors: true,
+        react: true,
+        ponto: true,
+        saude: true,
+        meetings: true,
+        cal_lines: vec!["10:00 — Daily do time".into(), "14:30 — Planejamento da sprint".into(), "16:00 — 1:1 com a Ana".into()],
+        size: 3,
+        color: 0,
+        kind: sprite::Kind::Clawd,
+        skin: sprite::Skin::Shades,
+        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4 },
+        online: true,
+        online_line: "Online: Ana, Bruno, Carla".into(),
+        name: "Vini".into(),
+        battle: true,
+        people: vec![
+            Peer { name: "Ana".into(), detail: "192.168.0.21 · seu Clawd está lá".into(), id: Some(1) },
+            Peer { name: "Bruno".into(), detail: "192.168.0.34".into(), id: Some(2) },
+            Peer { name: "Carla".into(), detail: "192.168.0.40 · por IP".into(), id: Some(3) },
+        ],
+        can_duel: true,
+        autostart: true,
+        ..State::default()
+    };
+    let hover = [
+        (Tab::Look, Some(Act::Skin(3))),
+        (Tab::Behavior, Some(Act::Toggle(Switch::Silent))),
+        (Tab::Reminders, None),
+        (Tab::Online, Some(Act::Duel(1))),
+        (Tab::Duel, Some(Act::Practice(3))),
+        (Tab::System, None),
+    ];
+    let (pw, ph) = panel::size(scale);
+    let (w, h) = (pw as usize + 48, ph as usize + 48);
+    let mut shots = Vec::new();
+    let (mut canvas, mut backdrop) = (Canvas::new(1, 1), Canvas::new(1, 1));
+    for tab in TABS {
+        let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
+        panel::draw(&mut canvas, &mut backdrop, scale, &st, &ui, &mut glyphs);
+        let mut scene = Canvas::new(w, h);
+        for y in 0..h {
+            let q = y as f32 / h as f32;
+            let c = |a: f32, b: f32| (a + (b - a) * q) as u32;
+            scene.fill(0, y as i32, w as i32, y as i32 + 1, 0xff000000 | (c(58.0, 22.0) << 16) | (c(72.0, 30.0) << 8) | c(104.0, 52.0));
+        }
+        scene.draw_over(&canvas, 24, 24);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for p in &scene.px {
+            rgb.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+        }
+        shots.push((tab.name().to_string(), rgb));
+    }
+    // quanto custa um quadro animado (aba Aparência), com o fundo já pronto
+    let start = std::time::Instant::now();
+    for i in 0..20 {
+        let ui = Ui { tab: Tab::Look, hover: None, t: i * 66 };
+        panel::draw(&mut canvas, &mut backdrop, scale, &st, &ui, &mut glyphs);
+    }
+    eprintln!("quadro da aba Aparência: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
+
+    let wanted: Vec<_> = glyphs.wanted.iter().map(|(t, p)| serde_json::json!([t, p])).collect();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&wanted).unwrap()).unwrap();
+    let names: Vec<_> = shots.iter().map(|(n, _)| n.clone()).collect();
+    std::fs::write(format!("{dir}/panel.json"), serde_json::json!({"w": w, "h": h, "tabs": names}).to_string()).unwrap();
+    let bin: Vec<u8> = shots.into_iter().flat_map(|(_, b)| b).collect();
+    std::fs::write(format!("{dir}/panel.bin"), bin).unwrap();
 }
