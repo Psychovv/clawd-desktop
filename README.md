@@ -101,6 +101,9 @@ Mais coisas:
 - **Meu nome** muda o nome que aparece para os colegas (começa com o seu usuário do Windows).
 - **Conectar por IP**: se o colega não aparecer (algumas redes bloqueiam os avisos), digite o IP dele
   (no PC dele: `ipconfig`, linha "Endereço IPv4" do Wi-Fi ou Ethernet).
+- O seu Clawd nunca fica perdido: o PC do colega avisa a cada 2,5 s quais Clawds estão com ele. Se o
+  seu sumir de lá (o colega abriu um jogo em tela cheia, fechou o app, o Wi-Fi caiu…), ele volta sozinho
+  em poucos segundos. **Chamar meu Clawd de volta** também traz ele em no máximo 6 segundos.
 - Usa a porta UDP 47474. Só funciona na mesma rede local, nada passa pela internet. Desligado por padrão.
 
 ## Agentes de IA
