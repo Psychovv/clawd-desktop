@@ -25,8 +25,22 @@ janelas) e o outro vai atrás.
 </tr>
 </table>
 
+**Gatinho**: no menu **Bichinho**, troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
+(as 49 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
+fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a cor do menu
+**Cor** (laranja é gato laranja, claro) e toma leite em vez de café.
+
+![O gatinho brincando de pega-pega e pedra-papel-tesoura com um Clawd azul](docs/gatinho.gif)
+
+<details>
+<summary>Todas as animações do gatinho</summary>
+
+![As 49 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
+
+</details>
+
 <sub>As animações saem da própria simulação do app, num desktop de mentira
-(`src/demo.rs` + `tools/demo_gif.py`).</sub>
+(`src/demo.rs` + `tools/demo_gif.py`; a folha do gatinho, `tools/sheet_gif.py`).</sub>
 
 ## Como usar
 
@@ -47,7 +61,7 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
-- **Botão direito** abre o menu: pausar, tamanho (até o **Troll**, gigante), cor, ficar parado, pular entre monitores, silencioso,
+- **Botão direito** abre o menu: pausar, tamanho (até o **Troll**, gigante), cor, bichinho (Clawd ou gatinho), ficar parado, pular entre monitores, silencioso,
   chicote, reagir aos agentes, modo online, conectar e desconectar, sair.
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
@@ -77,8 +91,8 @@ Jogue o seu Clawd para o PC de um colega da mesma rede (Wi-Fi do escritório, ca
 4. Lá o colega pode fazer carinho, arrastar ou dar chicotadas. Depois de 1 a 2 minutos ele pula
    de volta e conta o que aconteceu ("Ana me deu 3 carinhos!").
 
-O seu Clawd aparece para os colegas com a **cor** e o **tamanho** que você escolheu no menu (sim, o
-Troll chega Troll na tela deles).
+O seu Clawd aparece para os colegas com a **cor**, o **tamanho** e o **bichinho** que você escolheu no
+menu (sim, o Troll chega Troll na tela deles, e o gatinho chega gatinho).
 
 Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mesmo offline). Em cada pessoa:
 
@@ -262,6 +276,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/ring.rs` | O ringue e o placar do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
 | `src/sprite.rs` | A pixel art e as 49 animações |
+| `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |

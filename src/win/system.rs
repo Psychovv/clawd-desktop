@@ -32,6 +32,8 @@ pub struct Config {
     pub auto_visit: bool,
     /// Cor escolhida (posição em `sprite::COLORS`).
     pub color: u8,
+    /// Bichinho escolhido (Clawd ou gatinho).
+    pub kind: crate::sprite::Kind,
     /// Última vez (segundos Unix) que procurou atualização sozinho.
     pub update_checked: u64,
     /// Modo batalha: quando se encontram, às vezes brigam em vez de brincar.
@@ -44,7 +46,7 @@ impl Config {
     }
 
     pub fn look(&self) -> crate::net::Look {
-        crate::net::Look { color: self.body(), size: self.size }
+        crate::net::Look { color: self.body(), size: self.size, kind: self.kind }
     }
 
     fn path() -> std::path::PathBuf {
@@ -64,6 +66,7 @@ impl Config {
             online: v["online"].as_bool().unwrap_or(false),
             name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
             color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
+            kind: crate::sprite::Kind::from_id(v["pet"].as_str().unwrap_or("")),
             battle: v["battle"].as_bool().unwrap_or(false),
             update_checked: v["update_checked"].as_u64().unwrap_or(0),
             auto_visit: v["auto_visit"].as_bool().unwrap_or(false),
@@ -73,7 +76,7 @@ impl Config {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "update_checked": self.update_checked, "battle": self.battle });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

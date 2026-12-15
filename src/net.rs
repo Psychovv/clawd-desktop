@@ -57,6 +57,8 @@ pub struct Look {
     pub color: u32,
     /// Tamanho do menu (2 = Pequeno … 5 = Enorme, 8 = Troll).
     pub size: u8,
+    /// Qual bichinho (versões antigas não mandam: Clawd).
+    pub kind: crate::sprite::Kind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +97,9 @@ fn look_into(v: &mut Value, look: &Option<Look>) {
     if let Some(l) = look {
         v["color"] = json!(l.color & 0xff_ffff);
         v["size"] = json!(l.size);
+        if l.kind != crate::sprite::Kind::Clawd {
+            v["pet"] = json!(l.kind.id());
+        }
     }
 }
 
@@ -102,6 +107,7 @@ fn look_from(v: &Value) -> Option<Look> {
     v.get("color").and_then(Value::as_u64).map(|c| Look {
         color: 0xff00_0000 | (c as u32 & 0xff_ffff),
         size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
+        kind: crate::sprite::Kind::from_id(v.get("pet").and_then(Value::as_str).unwrap_or("")),
     })
 }
 
@@ -404,7 +410,7 @@ impl Lan {
             peers: Vec::new(),
             manual: Vec::new(),
             broadcasts: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port)],
-            look: Look { color: crate::sprite::ORANGE, size: 3 },
+            look: Look { color: crate::sprite::ORANGE, size: 3, kind: crate::sprite::Kind::Clawd },
             hosting: Vec::new(),
             gone: Vec::new(),
             seq: 0,
@@ -719,7 +725,7 @@ mod tests {
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![u64::MAX, 7]) },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![]) },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
-            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5 }), battle: false },
+            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
             Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, won: None },
             Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, won: Some(true) },
@@ -728,9 +734,9 @@ mod tests {
             Msg::Recall { id: 9 },
             Msg::Ack { id: 9, seq: 4 },
             Msg::Bye { id: 9 },
-            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8 }) },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8, kind: crate::sprite::Kind::Clawd }) },
             Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: None },
-            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2 }) },
+            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat }) },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None },
             Msg::DuelQuit { id: 4, seq: 11 },
             Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, block: true, taps: [1, 255, 0, 3, 9, 2] } },
@@ -839,7 +845,10 @@ mod tests {
         let old = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
         assert!(matches!(old, Msg::Throw { look: None, .. }));
         let big = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","color":4294967295,"size":99,"f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
-        assert!(matches!(big, Msg::Throw { look: Some(Look { color: 0xffffffff, size: 8 }), .. }));
+        assert!(matches!(big, Msg::Throw { look: Some(Look { color: 0xffffffff, size: 8, kind: crate::sprite::Kind::Clawd }), .. }));
+        // bichinho que esta versão não conhece: vira o Clawd
+        let odd = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","color":1,"pet":"dragao","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
+        assert!(matches!(odd, Msg::Throw { look: Some(Look { kind: crate::sprite::Kind::Clawd, .. }), .. }));
         let wild = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":9,"vx":99,"vy":-99}}"#).unwrap();
         let Msg::Throw { flight, .. } = wild else { panic!() };
         assert_eq!((flight.y, flight.vx, flight.vy), (1.0, 3.0, -3.0));

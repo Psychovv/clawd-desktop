@@ -1,5 +1,8 @@
 //! O Clawd em pixel art e todas as animações (as mesmas do Orbit, portadas do CSS para código).
 //! Coordenadas em "pixels do sprite": o corpo ocupa 20 × 16; objetos passam desse quadro para o lado.
+//! O gatinho (`cat`) usa as mesmas poses e objetos, com o corpo dele.
+
+mod cat;
 
 use crate::behavior::{self, Action::{self, *}};
 use crate::canvas::Canvas;
@@ -23,6 +26,44 @@ pub const COLORS: [(&str, u32); 7] = [
 pub const PALETTE: [u32; 6] = [0xff5b8def, 0xff4cc38a, 0xffa77bf3, 0xffef6fa8, 0xffe6c14a, 0xff3fc1c9];
 const EYE: u32 = 0xff1b1411;
 
+/// Qual bichinho: o Clawd (original) ou o gatinho. Os dois fazem todas as animações.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Clawd,
+    Cat,
+}
+
+/// Bichinhos que dá para escolher no menu (o primeiro é o original).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const KINDS: [(&str, Kind); 2] = [("Clawd (original)", Kind::Clawd), ("Gatinho", Kind::Cat)];
+
+impl Kind {
+    /// Nome na rede e no config.
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Clawd => "clawd",
+            Kind::Cat => "gato",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Kind {
+        match s {
+            "gato" => Kind::Cat,
+            _ => Kind::Clawd,
+        }
+    }
+
+    /// Topo da cabeça (pixels do sprite): onde o balão aponta e a barra de vida fica.
+    pub fn head_top(self) -> f32 {
+        match self {
+            Kind::Clawd => 6.0,
+            // as orelhas do gatinho vão até o y 0
+            Kind::Cat => 2.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Tf {
     dx: f32,
@@ -45,12 +86,13 @@ pub struct Painter<'a> {
     pub flip: bool,
     /// Cor do corpo.
     pub body: u32,
+    pub kind: Kind,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -565,6 +607,28 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         _ => {}
     }
 
+    match pt.kind {
+        Kind::Clawd => clawd(pt, &p, action, t, body),
+        Kind::Cat => cat::body(pt, &p, action, t, body),
+    }
+    pt.pop(); // corpo inteiro
+
+    effects(pt, action, t);
+}
+
+/// Objeto na mão (lupa, caneca, regador, moeda), já no lugar do braço direito.
+fn held(pt: &mut Painter, action: Action, t: u64) {
+    match action {
+        Inspect => magnifier(pt),
+        Coffee => mug(pt, t),
+        Water => watering_can(pt, t),
+        Coin => coin(pt, t),
+        _ => {}
+    }
+}
+
+/// O corpo do Clawd: pernas, tronco, olhos e braços (dentro do quadro do corpo inteiro).
+fn clawd(pt: &mut Painter, p: &Pose, action: Action, t: u64, body: u32) {
     pt.push(0.0, p.leg_a);
     pt.rect(5.0, 13.0, 1.0, 3.0, body);
     pt.rect(12.0, 13.0, 1.0, 3.0, body);
@@ -612,13 +676,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     pt.rect(2.0, 9.0, 2.0, 2.0, body);
     pt.pop();
     pt.push(p.tool.0, p.tool.1);
-    match action {
-        Inspect => magnifier(pt),
-        Coffee => mug(pt, t),
-        Water => watering_can(pt, t),
-        Coin => coin(pt, t),
-        _ => {}
-    }
+    held(pt, action, t);
     pt.pop();
     pt.push(p.arm_r.0, p.arm_r.1);
     pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 } + p.reach, 2.0, body);
@@ -627,8 +685,12 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         clipboard(pt, t);
     }
     pt.pop(); // tronco
-    pt.pop(); // corpo inteiro
+}
 
+/// O que aparece em volta (fora do corpo): confete, coração, notas, zzz, golpes, poeira…
+fn effects(pt: &mut Painter, action: Action, t: u64) {
+    // o gatinho é mais alto (orelhas): o que fica em cima da cabeça sobe junto
+    let up = if pt.kind == Kind::Cat { 3.0 } else { 0.0 };
     match action {
         Juggle => juggle(pt, t),
         Balloon => balloon(pt, t),
@@ -638,9 +700,18 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
             pt.rect_alpha(17.0, 4.0 + 5.0 * q * q, 1.0, 1.0, 0xff7dd3fc, lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]));
         }
         Celebrate => confetti(pt, t),
-        Pet => heart(pt, t),
+        Pet => {
+            // (sobe só um pouquinho: o coração já vai até o topo da janela)
+            pt.push(0.0, -up / 3.0);
+            heart(pt, t);
+            pt.pop();
+        }
         Dance => notes(pt, t),
-        Sleep => zzz(pt, t),
+        Sleep => {
+            pt.push(up / 3.0, -up);
+            zzz(pt, t);
+            pt.pop();
+        }
         Ouch => whip_crack(pt, t),
         Punch => {
             let q = t as f32 / behavior::PUNCH_MS as f32;
@@ -654,7 +725,12 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
                 impact(pt, 28.0, 6.0, t);
             }
         }
-        Laser => laser(pt, t),
+        Laser => {
+            // sai dos olhos (os do gatinho ficam mais para cima)
+            pt.push(0.0, -up);
+            laser(pt, t);
+            pt.pop();
+        }
         Spin => whirl(pt, t),
         Block => shield(pt, t),
         Hurt => {
@@ -662,10 +738,14 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
                 impact(pt, 19.0, 8.0, t);
             }
         }
-        Ko => dizzy(pt, t),
+        Ko => {
+            pt.push(0.0, -up);
+            dizzy(pt, t);
+            pt.pop();
+        }
         Dizzy => {
             // em pé: as estrelinhas giram acima da cabeça
-            pt.push(0.0, -5.0);
+            pt.push(0.0, -5.0 - up);
             dizzy(pt, t);
             pt.pop();
         }
@@ -679,8 +759,8 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         Taunt => {
             if ph(t, 1400, 0) < 0.5 {
                 // "!" de provocação
-                pt.rect(10.0, -3.0, 1.0, 3.0, 0xffef4444);
-                pt.rect(10.0, 1.0, 1.0, 1.0, 0xffef4444);
+                pt.rect(10.0, -3.0 - up, 1.0, 3.0, 0xffef4444);
+                pt.rect(10.0, 1.0 - up, 1.0, 1.0, 0xffef4444);
             }
         }
         Duck => {
@@ -717,12 +797,22 @@ fn hand(pt: &mut Painter, action: Action) {
         Rock => {
             pt.rect(x - 0.5, y + 0.5, 4.0, 4.0, edge);
             pt.rect(x, y + 1.0, 3.0, 3.0, c);
+            if pt.kind == Kind::Cat {
+                // patinha fechada: os dedinhos rosa
+                for dy in [1.0, 2.0, 3.0] {
+                    pt.rect(x + 2.0, y + dy, 1.0, 0.6, 0xfff4a3b4);
+                }
+            }
         }
         Paper => {
             pt.rect(x - 0.5, y - 1.5, 4.0, 6.0, edge);
             pt.rect(x, y - 1.0, 3.0, 5.0, c);
             pt.rect(x + 1.0, y - 1.0, 0.4, 3.0, edge);
             pt.rect(x + 2.0, y - 1.0, 0.4, 3.0, edge);
+            if pt.kind == Kind::Cat {
+                // patinha aberta: a almofadinha
+                pt.rect(x + 0.5, y + 2.5, 2.0, 1.5, 0xfff4a3b4);
+            }
         }
         _ => {
             // tesoura: dois dedos em V
@@ -907,9 +997,14 @@ fn rising(pt: &mut Painter, t: u64, period: u64, offsets: [i64; 3], pixels: [(f3
 
 fn mug(pt: &mut Painter, t: u64) {
     rising(pt, t, 1800, [0, 600, 1200], [(19.0, 6.0), (20.0, 5.0), (19.0, 4.0)], 0xffd4d0e0, false);
-    pt.rect(18.0, 8.0, 3.0, 3.0, 0xfff4f1ea);
-    pt.rect(18.0, 8.0, 3.0, 1.0, 0xff6b4226);
-    pt.rect(21.0, 9.0, 1.0, 1.0, 0xfff4f1ea);
+    // o gatinho toma leite numa caneca azul
+    let (cup, drink) = match pt.kind {
+        Kind::Clawd => (0xfff4f1ea, 0xff6b4226),
+        Kind::Cat => (0xff7cb7f2, 0xfffffdf5),
+    };
+    pt.rect(18.0, 8.0, 3.0, 3.0, cup);
+    pt.rect(18.0, 8.0, 3.0, 1.0, drink);
+    pt.rect(21.0, 9.0, 1.0, 1.0, cup);
 }
 
 fn book(pt: &mut Painter, t: u64) {
@@ -1076,10 +1171,22 @@ mod tests {
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
-                    let mut c = Canvas::new(240, 160);
-                    let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, flip);
-                    draw(&mut p, action, t, (1.0, -1.0));
-                    assert!(c.px.iter().any(|px| px >> 24 > 0), "{action:?} desenhou nada");
+                    for (_, kind) in KINDS {
+                        let mut c = Canvas::new(240, 160);
+                        let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, flip);
+                        p.kind = kind;
+                        draw(&mut p, action, t, (1.0, -1.0));
+                        assert!(c.px.iter().any(|px| px >> 24 > 0), "{kind:?} {action:?} desenhou nada");
+                        // nada sai da janela (que deixa 18 pixels do sprite de cada lado e 12 em cima)
+                        let (x0, y0) = (90 - 18 * 3, 100 - 12 * 3);
+                        for y in 0..160 {
+                            for x in 0..240 {
+                                if c.px[y * 240 + x] >> 24 > 0 {
+                                    assert!(x >= x0 && x < 90 + 38 * 3 && y >= y0 && y < 100 + 16 * 3, "{kind:?} {action:?} t={t}: ({x}, {y}) fora");
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1123,11 +1230,14 @@ fn preview() {
             _ => 150 + f as u64 * 410,
         }
     };
+    // CLAWD_PREVIEW_KIND=gato: o gatinho
+    let kind = Kind::from_id(&std::env::var("CLAWD_PREVIEW_KIND").unwrap_or_default());
     let mut sheet = Canvas::new(cw * frames, ch * actions.len());
     for (row, action) in actions.iter().enumerate() {
         for f in 0..frames {
             let mut c = Canvas::new(cw, ch);
             let mut p = Painter::new(&mut c, 45.0, 55.0, 3.0, false);
+            p.kind = kind;
             draw(&mut p, *action, time(*action, f), (0.0, 0.0));
             for y in 0..ch {
                 for x in 0..cw {
@@ -1167,4 +1277,56 @@ fn icon_rgba() {
         }
         std::fs::write(format!("{dir}/icon-{size}.rgba"), out).unwrap();
     }
+}
+
+/// `CLAWD_SHEET_DIR=pasta cargo test anim_sheet -- --ignored` (`CLAWD_PREVIEW_KIND=gato`):
+/// todas as animações quadro a quadro, para `tools/sheet_gif.py` montar a folha animada.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn anim_sheet() {
+    use crate::behavior::BRAIN;
+    let Ok(dir) = std::env::var("CLAWD_SHEET_DIR") else { return };
+    let kind = Kind::from_id(&std::env::var("CLAWD_PREVIEW_KIND").unwrap_or_default());
+    let label = |a: Action| match a {
+        Walk => "andar", Idle => "parado", Look => "olhar", Inspect => "lupa", Jump => "pular",
+        Computer => "computador", Telescope => "telescópio", Coffee => "café", Read => "ler",
+        Dance => "dançar", Sleep => "dormir", Wave => "acenar", Leap => "pulão", Workout => "malhar",
+        Juggle => "malabares", Balloon => "balão", Meditate => "meditar", Yawn => "bocejar",
+        Checklist => "checklist", Coin => "moeda", Water => "regar", Celebrate => "comemorar",
+        Pet => "carinho", Dangle => "pendurado", Fall => "caindo", Land => "aterrissar",
+        Ouch => "chicotada", Guard => "guarda", Punch => "soco", Kick => "voadora", Laser => "laser",
+        Block => "escudo", Spin => "tornado", Hurt => "levou golpe", Ko => "nocaute", Run => "correr",
+        Flee => "fugir", Dash => "investida", Duck => "agachar", Grab => "agarrar", Throw => "arremessar",
+        Carry => "segurar", Ride => "carona", Taunt => "provocar", Vault => "pula-sela", Rock => "pedra",
+        Paper => "papel", Scissors => "tesoura", Dizzy => "tonto",
+    };
+    let actions: Vec<Action> = BRAIN
+        .iter()
+        .map(|(a, _)| *a)
+        .chain([Celebrate, Pet, Dangle, Fall, Land, Ouch, Guard, Punch, Kick, Laser, Block, Spin, Hurt, Ko])
+        .chain(NEW)
+        .collect();
+    let (cw, ch, frames, step) = (150usize, 100usize, 80u64, 60u64);
+    let mut bin = Vec::new();
+    for action in &actions {
+        let mut one = || 0.5;
+        // golpes e reações curtas repetem com uma pausinha
+        let cycle = behavior::duration(*action, &mut one).filter(|&d| d < 4000).map(|d| d + 400);
+        for f in 0..frames {
+            let t = cycle.map_or(f * step, |c| (f * step) % c);
+            let mut c = Canvas::new(cw, ch);
+            let mut p = Painter::new(&mut c, 45.0, 47.0, 3.0, false);
+            p.kind = kind;
+            draw(&mut p, *action, t, (0.0, 0.0));
+            for px in &c.px {
+                bin.extend_from_slice(&px.to_le_bytes());
+            }
+        }
+    }
+    let names: Vec<String> = actions.iter().map(|a| serde_json::Value::String(label(*a).into()).to_string()).collect();
+    std::fs::create_dir_all(&dir).unwrap();
+    let meta = format!("{{\"w\":{cw},\"h\":{ch},\"frames\":{frames},\"frame_ms\":{step},\"names\":[{}]}}", names.join(","));
+    std::fs::write(format!("{dir}/sheet.json"), meta).unwrap();
+    std::fs::write(format!("{dir}/sheet.bin"), bin).unwrap();
 }

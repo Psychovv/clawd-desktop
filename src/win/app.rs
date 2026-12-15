@@ -71,6 +71,7 @@ mod cmd {
     pub const PRACTICE: usize = 46;
     pub const DUEL_QUIT: usize = 47;
     pub const COLOR: usize = 50; // 50 + posição da cor
+    pub const KIND: usize = 70; // 70 + posição do bichinho
     pub const UPDATE_CHECK: usize = 60;
     pub const UPDATE_INSTALL: usize = 61;
     /// Ações por colega: PEER + SLOTS * posição na lista + ação.
@@ -483,14 +484,14 @@ pub fn run() {
         let instance = GetModuleHandleW(null());
         let class = wide(CLASS);
         let cfg = Config::load();
-        let icon = make_icon(cfg.body());
+        let icon = make_icon(cfg.body(), cfg.kind);
         let wc = WNDCLASSW {
             style: 0,
             lpfnWndProc: Some(wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: instance,
-            hIcon: make_icon(sprite::ORANGE),
+            hIcon: make_icon(sprite::ORANGE, sprite::Kind::Clawd),
             hCursor: LoadCursorW(null_mut(), IDC_HAND),
             hbrBackground: null_mut(),
             lpszMenuName: null(),
@@ -520,6 +521,7 @@ pub fn run() {
         sim.silent = cfg.silent;
         sim.whip_mode = cfg.whip;
         sim.body = cfg.body();
+        sim.kind = cfg.kind;
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
@@ -1139,7 +1141,9 @@ impl App {
         }
         let mine = self.cfg.body();
         let color = sprite::PALETTE.iter().copied().find(|&c| c != mine).unwrap_or(sprite::PALETTE[0]);
-        self.start_duel(Role::Practice, "Computador".into(), color, now);
+        // o computador luta com o outro bichinho
+        let kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
+        self.start_duel(Role::Practice, "Computador".into(), (color, kind), now);
     }
 
     /// Menu: chama um colega para um duelo.
@@ -1203,8 +1207,7 @@ impl App {
             }
             return;
         }
-        let color = look.map_or(sprite::PALETTE[(from % sprite::PALETTE.len() as u64) as usize], |l| l.color);
-        self.start_duel(Role::Guest(from), name, color, now);
+        self.start_duel(Role::Guest(from), name, foe_look(from, look), now);
     }
 
     fn duel_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, now: u64) {
@@ -1222,12 +1225,11 @@ impl App {
             }
             return;
         }
-        let color = look.map_or(sprite::PALETTE[(from % sprite::PALETTE.len() as u64) as usize], |l| l.color);
-        self.start_duel(Role::Host(from), name.to_string(), color, now);
+        self.start_duel(Role::Host(from), name.to_string(), foe_look(from, look), now);
     }
 
     /// Monta a arena em cima da barra de tarefas (no monitor onde o seu Clawd está) e começa.
-    fn start_duel(&mut self, role: Role, foe_name: String, foe_color: u32, now: u64) {
+    fn start_duel(&mut self, role: Role, foe_name: String, (foe_color, foe_kind): (u32, sprite::Kind), now: u64) {
         let Some(ring) = RingWin::new(CLASS) else { return };
         let foe_hwnd = clawd_window();
         if foe_hwnd.is_null() {
@@ -1259,6 +1261,7 @@ impl App {
         sim.set_puppet(true, now);
         sim.hush();
         sim.body = foe_color;
+        sim.kind = foe_kind;
         sim.tag = Some(foe_name);
         sim.silent = self.cfg.silent;
         let foe = Body::new(foe_hwnd, sim, None);
@@ -1682,7 +1685,7 @@ impl App {
                 sim.silent = self.cfg.silent;
                 sim.whip_mode = self.cfg.whip;
                 sim.online = true;
-                sim.body = look.map_or(sprite::PALETTE[(from.id % sprite::PALETTE.len() as u64) as usize], |l| l.color);
+                (sim.body, sim.kind) = foe_look(from.id, look);
                 sim.enter(&self.desk, flight, now);
                 sim.visit(now);
                 if let Some(text) = note {
@@ -1879,7 +1882,17 @@ impl App {
         });
     }
 
-    /// Cor e tamanho novos vão junto no próximo arremesso.
+    /// Ícone da bandeja com a cor e o bichinho de agora.
+    fn refresh_icon(&mut self) {
+        let icon = make_icon(self.cfg.body(), self.cfg.kind);
+        if !icon.is_null() {
+            let old = std::mem::replace(&mut self.icon, icon);
+            add_tray(self.tray, self.icon, true);
+            unsafe { DestroyIcon(old) };
+        }
+    }
+
+    /// Cor, tamanho e bichinho novos vão junto no próximo arremesso.
     fn sync_look(&mut self) {
         let look = self.cfg.look();
         if let Some(lan) = self.lan.as_mut() {
@@ -1986,11 +1999,17 @@ impl App {
                 self.cfg.save();
                 self.home.sim.body = self.cfg.body();
                 self.sync_look();
-                let icon = make_icon(self.cfg.body());
-                if !icon.is_null() {
-                    let old = std::mem::replace(&mut self.icon, icon);
-                    add_tray(self.tray, self.icon, true);
-                    unsafe { DestroyIcon(old) };
+                self.refresh_icon();
+            }
+            n if (cmd::KIND..cmd::KIND + sprite::KINDS.len()).contains(&n) => {
+                let kind = sprite::KINDS[n - cmd::KIND].1;
+                if kind != self.cfg.kind {
+                    self.cfg.kind = kind;
+                    self.cfg.save();
+                    self.home.sim.kind = kind;
+                    self.sync_look();
+                    self.refresh_icon();
+                    self.home.sim.say(if kind == sprite::Kind::Cat { "miau!" } else { "voltei a ser eu!" }, now);
                 }
             }
             cmd::BATTLE_MODE => {
@@ -2111,14 +2130,22 @@ fn icon_from(canvas: &Canvas, is_icon: bool, hot: (u32, u32)) -> HICON {
     }
 }
 
-/// Ícone da bandeja: o próprio Clawd, desenhado na hora.
-fn make_icon(body: u32) -> HICON {
+/// Cor e bichinho de um colega (versões antigas: cor sorteada, Clawd).
+fn foe_look(from: u64, look: Option<net::Look>) -> (u32, sprite::Kind) {
+    look.map_or((sprite::PALETTE[(from % sprite::PALETTE.len() as u64) as usize], sprite::Kind::Clawd), |l| (l.color, l.kind))
+}
+
+/// Ícone da bandeja: o próprio Clawd (ou o gatinho), desenhado na hora.
+fn make_icon(body: u32, kind: sprite::Kind) -> HICON {
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
     let mut canvas = Canvas::new(size as usize, size as usize);
     let s = size as f32 / 16.0;
+    // o rosto: do Clawd, a faixa y 6..16 do sprite; do gatinho, a cabeça com as orelhas (y 0..10)
+    let top = if kind == sprite::Kind::Cat { 0.0 } else { 6.0 };
     {
-        let mut p = Painter::new(&mut canvas, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - 6.0 * s, s, false);
+        let mut p = Painter::new(&mut canvas, -2.0 * s, (size as f32 - 10.0 * s) / 2.0 - top * s, s, false);
         p.body = body;
+        p.kind = kind;
         sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
     }
     let icon = icon_from(&canvas, true, (0, 0));
@@ -2174,6 +2201,7 @@ fn show_menu() {
         whip: bool,
         size: u8,
         color: u8,
+        kind: sprite::Kind,
         busy: bool,
         online: bool,
         online_line: String,
@@ -2197,6 +2225,7 @@ fn show_menu() {
         whip: a.cfg.whip,
         size: a.cfg.size,
         color: a.cfg.color,
+        kind: a.cfg.kind,
         busy: a.setup_running,
         update_busy: a.update_busy,
         newer: a.newer.as_ref().map(|r| r.tag.clone()),
@@ -2234,6 +2263,11 @@ fn show_menu() {
             item(colors, MF_STRING | check(st.color as usize == i), cmd::COLOR + i, name);
         }
         item(menu, MF_POPUP, colors as usize, "Cor");
+        let kinds = CreatePopupMenu();
+        for (i, (name, kind)) in sprite::KINDS.iter().enumerate() {
+            item(kinds, MF_STRING | check(st.kind == *kind), cmd::KIND + i, name);
+        }
+        item(menu, MF_POPUP, kinds as usize, "Bichinho");
         item(menu, MF_STRING | check(st.still), cmd::STILL, "Ficar parado (sem andar nem pular)");
         item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
         item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");

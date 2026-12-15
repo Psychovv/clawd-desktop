@@ -488,6 +488,8 @@ pub struct Frame<'a> {
     /// Acabou de levar chicotada: tudo mais rápido (desenha os risquinhos de velocidade).
     pub turbo: bool,
     pub body: u32,
+    /// Qual bichinho (Clawd ou gatinho).
+    pub kind: sprite::Kind,
     /// Plaquinha em cima dele (o nome do dono, quando é visitante).
     pub tag: Option<&'a str>,
     /// Vida na batalha (0..1): barrinha em cima da cabeça.
@@ -560,6 +562,7 @@ pub struct Sim {
     pub online: bool,
     /// Cor do corpo e plaquinha com o nome (visitantes do modo online).
     pub body: u32,
+    pub kind: sprite::Kind,
     pub tag: Option<String>,
     /// Vida na batalha (0..1), quando está lutando.
     pub hp: Option<f32>,
@@ -656,6 +659,7 @@ impl Sim {
             whip_mode: false,
             online: false,
             body: sprite::ORANGE,
+            kind: sprite::Kind::Clawd,
             tag: None,
             hp: None,
             away: false,
@@ -752,6 +756,7 @@ impl Sim {
             bubble: self.bubble.as_ref().filter(|(_, until)| *until > self.now).map(|(s, _)| s.as_str()),
             turbo: self.turbo(),
             body: self.body,
+            kind: self.kind,
             tag: self.tag.as_deref(),
             hp: self.hp,
         }
