@@ -96,9 +96,25 @@ fn hitbox(s: &Sim) -> (f32, f32, f32, f32) {
     (c - w * 0.3, s.feet - h * 0.75, c + w * 0.3, s.feet)
 }
 
-/// Dois Clawds na mesma tela se esbarrando. Chame a cada quadro para cada par.
+/// Dois Clawds na mesma tela se esbarrando, só a física (sem reações espertas).
 /// Devolve o que aconteceu (para testes e sons futuros).
 pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
+    bump_into(a, b, now, false)
+}
+
+/// Dois Clawds na mesma tela, um quadro: quem está de carona ou no colo vai junto, esbarram
+/// (desviando, pegando no colo, pulando por cima…) e prestam atenção um no outro (olham, seguem,
+/// tiram satisfação, vão ver se o outro está bem). Chame a cada quadro para cada par.
+pub fn together(a: &mut Sim, b: &mut Sim, d: &impl Desktop, now: u64) -> Bump {
+    hold(a, b, now);
+    hold(b, a, now);
+    let bump = if a.mount.is_some() || b.mount.is_some() { Bump::None } else { bump_into(a, b, now, true) };
+    social(a, b, d, now);
+    social(b, a, d, now);
+    bump
+}
+
+fn bump_into(a: &mut Sim, b: &mut Sim, now: u64, smart: bool) -> Bump {
     if a.away || b.away || a.drag.is_some() || b.drag.is_some() || a.fight || b.fight {
         return Bump::None;
     }
@@ -110,15 +126,16 @@ pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
         return Bump::None;
     }
     let (fa, fb) = (a.action == Action::Fall, b.action == Action::Fall);
-    if !fa && !fb {
-        return push_apart(a, b, ox, now);
-    }
     if now < a.bump_until.max(b.bump_until) {
+        // acabaram de se esbarrar (ou um está desviando): deixa passar
         return Bump::None;
     }
+    if !fa && !fb {
+        return push_apart(a, b, ox, now, smart);
+    }
     let bump = match (fa, fb) {
-        (true, false) => hit(a, b, now),
-        (false, true) => hit(b, a, now),
+        (true, false) => hit(a, b, now, smart),
+        (false, true) => hit(b, a, now, smart),
         _ => {
             // os dois voando: trocam de velocidade de lado e se separam
             std::mem::swap(&mut a.vx, &mut b.vx);
@@ -127,8 +144,8 @@ pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
         }
     };
     if bump != Bump::None {
-        a.bump_until = now + BUMP_MS;
-        b.bump_until = now + BUMP_MS;
+        a.bump_until = a.bump_until.max(now + BUMP_MS);
+        b.bump_until = b.bump_until.max(now + BUMP_MS);
     }
     bump
 }
@@ -144,11 +161,66 @@ pub enum Bump {
     Clash,
     /// No chão, um empurrou o outro.
     Push,
+    /// Caiu na cabeça do outro e ficou de carona.
+    Ride,
+    /// O outro pegou no colo.
+    Catch,
+    /// O outro desviou (agachou ou pulou).
+    Dodge,
+    /// Andando contra o outro, pulou por cima (pula-sela).
+    Vault,
 }
 
-/// `m` vem voando e acerta `o`.
-fn hit(m: &mut Sim, o: &mut Sim, now: u64) -> Bump {
+/// Parado no chão, livre para reagir a outro Clawd (pegar, desviar, dar carona).
+fn steady(o: &Sim) -> bool {
+    o.drag.is_none() && o.mount.is_none() && o.carrying.is_none() && o.place == Place::Ground && !behavior::airborne(o.action) && !o.fight
+}
+
+/// `m` vem voando e acerta `o`. `smart`: `o` pode reagir (desviar, pegar, dar carona).
+fn hit(m: &mut Sim, o: &mut Sim, now: u64, smart: bool) -> Bump {
     let (_, ot, _, of) = hitbox(o);
+    let (_, oh) = o.size();
+    if smart && m.vy > 0.0 && m.feet - ot < (of - ot) * 0.5 && steady(o) && now >= m.mount_at && m.rng.chance(0.4) {
+        // caiu na cabeça e ficou: carona
+        m.mount = Some(Mount { base: o.uid, kind: MountKind::Ride, until: now + 4000 + (m.rng.next() * 5000.0) as u64, seen: now });
+        o.carrying = Some(m.uid);
+        m.vx = 0.0;
+        m.vy = 0.0;
+        m.start(Action::Ride, now);
+        m.chat("eba, carona!", now);
+        if o.rng.chance(0.5) {
+            o.chat("ei! desce daí!", now);
+        }
+        return Bump::Ride;
+    }
+    if smart && m.vx.abs() >= KNOCK_SPEED * m.scale && steady(o) && (m.center() - o.center()) * o.facing as f32 > 0.0 {
+        // viu chegando
+        let slow = m.vx.abs() < 0.65 * m.scale;
+        if slow && now >= m.mount_at && o.rng.chance(0.45) {
+            o.facing = if m.center() > o.center() { 1 } else { -1 };
+            o.start(Action::Carry, now);
+            o.carrying = Some(m.uid);
+            o.chat("peguei!", now);
+            m.mount = Some(Mount { base: o.uid, kind: MountKind::Carried, until: now + 1500 + (o.rng.next() * 1200.0) as u64, seen: now });
+            m.vx = 0.0;
+            m.vy = 0.0;
+            m.start(Action::Dangle, now);
+            return Bump::Catch;
+        }
+        if o.rng.chance(0.4) {
+            if m.feet < o.feet - oh * 0.45 {
+                o.start(Action::Duck, now);
+            } else {
+                // vem baixo: pulinho por cima
+                o.fall(now);
+                o.vy = -0.55 * o.scale;
+            }
+            o.chat("errou!", now);
+            m.bump_until = now + 700;
+            o.bump_until = now + 700;
+            return Bump::Dodge;
+        }
+    }
     if m.vy > 0.0 && m.feet - ot < (of - ot) * 0.5 {
         // na cabeça: quica como num trampolim
         m.feet = ot;
@@ -167,6 +239,11 @@ fn hit(m: &mut Sim, o: &mut Sim, now: u64) -> Bump {
         let (ol, _, or, _) = hitbox(o);
         separate(m, o, mr.min(or) - ml.max(ol));
         o.chat("ei!", now);
+        if smart {
+            // caiu tonto e ficou bravo com quem derrubou
+            o.dizzy_on_land = true;
+            o.grudge = Some((m.uid, now + 25_000));
+        }
         return Bump::Knock;
     }
     Bump::None
@@ -179,10 +256,14 @@ fn separate(a: &mut Sim, b: &mut Sim, overlap: f32) {
     b.x -= dir * overlap / 2.0;
 }
 
-/// No chão: não ficam um dentro do outro. Quem anda para cima do outro para.
-fn push_apart(a: &mut Sim, b: &mut Sim, overlap: f32, now: u64) -> Bump {
+/// No chão: não ficam um dentro do outro. Quem anda para cima do outro para (ou, às vezes,
+/// pula por cima: pula-sela).
+fn push_apart(a: &mut Sim, b: &mut Sim, overlap: f32, now: u64, smart: bool) -> Bump {
     if behavior::airborne(a.action) || behavior::airborne(b.action) || (a.feet - b.feet).abs() > 2.0 {
         return Bump::None;
+    }
+    if smart && (try_vault(a, b, now) || try_vault(b, a, now)) {
+        return Bump::Vault;
     }
     let step = (overlap / 2.0).min(1.5 * a.scale);
     let a_left = a.center() <= b.center();
@@ -196,10 +277,169 @@ fn push_apart(a: &mut Sim, b: &mut Sim, overlap: f32, now: u64) -> Bump {
     Bump::Push
 }
 
+/// `s` andando contra `o`: às vezes pula por cima dele (e `o` se abaixa).
+fn try_vault(s: &mut Sim, o: &mut Sim, now: u64) -> bool {
+    let toward = if o.center() > s.center() { 1.0 } else { -1.0 };
+    let walking_in = behavior::stride(s.action).is_some() && (s.walk_to - s.x) * toward > 0.0;
+    if !walking_in || s.fight || s.mount.is_some() || s.carrying.is_some() || now < s.vault_at || s.reduced_motion {
+        return false;
+    }
+    s.vault_at = now + 6000;
+    if !s.rng.chance(0.4) {
+        return false;
+    }
+    s.vault_over(o, now);
+    if steady(o) && o.rng.chance(0.6) {
+        o.start(Action::Duck, now);
+    }
+    s.bump_until = now + 900;
+    o.bump_until = now + 900;
+    true
+}
+
+/// Quem está de carona (ou no colo) vai junto com quem está embaixo; acabou o tempo, desce.
+fn hold(r: &mut Sim, base: &mut Sim, now: u64) {
+    // o de cima já desceu sozinho (pegaram com o mouse, por exemplo): o de baixo fica livre
+    if base.carrying == Some(r.uid) && r.mount.is_none_or(|m| m.base != base.uid) {
+        base.carrying = None;
+        if base.action == Action::Carry && base.drag.is_none() {
+            base.ends = Some(now);
+        }
+    }
+    let Some(m) = r.mount else { return };
+    if m.base != base.uid {
+        return;
+    }
+    let broken = base.away
+        || base.drag.is_some()
+        || r.drag.is_some()
+        || base.fight
+        || r.fight
+        || (m.kind == MountKind::Ride && behavior::airborne(base.action))
+        || (m.kind == MountKind::Carried && base.action != Action::Carry);
+    if broken || now >= m.until {
+        r.mount = None;
+        r.mount_at = now + 6000;
+        base.carrying = None;
+        let (w, _) = r.size();
+        match m.kind {
+            MountKind::Ride => {
+                r.fall(now);
+                r.vy = -0.4 * r.scale;
+                r.vx = if r.rng.chance(0.5) { 0.15 } else { -0.15 } * r.scale;
+                if !broken {
+                    r.chat("valeu pela carona!", now);
+                }
+            }
+            MountKind::Carried => {
+                r.fall(now);
+                if !broken && base.rng.chance(0.5) {
+                    // lá vai!
+                    base.start(Action::Throw, now);
+                    base.chat("lá vai!", now);
+                    r.vx = base.facing as f32 * 0.85 * r.scale;
+                    r.vy = -0.6 * r.scale;
+                    r.dizzy_on_land = true;
+                    r.chat("aaaaa!", now);
+                } else {
+                    r.x += base.facing as f32 * w * 0.7;
+                    if base.action == Action::Carry && base.drag.is_none() {
+                        base.ends = Some(now);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if let Some(mm) = r.mount.as_mut() {
+        mm.seen = now;
+    }
+    let (rw, _) = r.size();
+    r.x = base.center() - rw / 2.0;
+    r.place = Place::Ground;
+    match m.kind {
+        // em cima da cabeça (o corpo começa 10 pixels do sprite acima dos pés)
+        MountKind::Ride => {
+            r.feet = base.feet - 10.0 * base.scale;
+            r.facing = base.facing;
+        }
+        // nos bracinhos levantados
+        MountKind::Carried => {
+            r.feet = base.feet - 12.0 * base.scale;
+            r.facing = -base.facing;
+        }
+    }
+}
+
+/// `a` prestando atenção em `b`: olha, segue de vez em quando, tira satisfação, vai ajudar.
+fn social(a: &mut Sim, b: &mut Sim, d: &impl Desktop, now: u64) {
+    if a.fight || b.fight || a.away || b.away {
+        a.look_at = None;
+        a.friend = None;
+        return;
+    }
+    let (w, h) = a.size();
+    let near = (a.center() - b.center()).abs() < 140.0 * a.scale && (a.feet - b.feet).abs() < 100.0 * a.scale;
+    a.look_at = near.then(|| (b.center(), b.feet - h * 0.55));
+    let floor = same_floor(a, b, d);
+    a.friend = floor.then_some(b.x);
+    if !floor || !a.free() {
+        return;
+    }
+    // derrubou ele: vai lá tirar satisfação
+    if let Some((who, until)) = a.grudge {
+        if who != b.uid {
+            return;
+        }
+        a.grudge = None;
+        if now > until {
+            return;
+        }
+        let left = a.center() < b.center();
+        let x = if left { b.x - w * 1.05 } else { b.x + w * 1.05 };
+        a.approach(d, x, if left { 1 } else { -1 }, Action::Taunt, Some("ei! isso doeu!".into()), now);
+        if b.free() {
+            if b.rng.chance(0.45) {
+                b.flee_from(d, a.center(), now);
+                b.chat("foi mal!!", now);
+            } else {
+                b.start(Action::Wave, now);
+                b.chat("foi sem querer!", now);
+            }
+        }
+        return;
+    }
+    // o outro caiu tonto (ou nocauteado): vai ver se está tudo bem
+    if matches!(b.action, Action::Dizzy | Action::Ko) && now >= a.care_at {
+        a.care_at = now + 20_000;
+        let left = a.center() < b.center();
+        let x = if left { b.x - w * 1.1 } else { b.x + w * 1.1 };
+        a.approach(d, x, if left { 1 } else { -1 }, Action::Look, Some("tudo bem?".into()), now);
+    }
+}
+
 /// Mesmo chão do mesmo monitor (dá para andar um até o outro).
 pub fn same_floor(a: &Sim, b: &Sim, d: &impl Desktop) -> bool {
     let (_, h) = a.size();
     (a.feet - b.feet).abs() < 2.0 && d.work_area(a.center(), a.feet - h / 2.0) == d.work_area(b.center(), b.feet - h / 2.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MountKind {
+    /// Sentado na cabeça do outro.
+    Ride,
+    /// No colo (nos braços levantados) do outro.
+    Carried,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mount {
+    /// `uid` de quem está embaixo.
+    base: u64,
+    kind: MountKind,
+    until: u64,
+    /// Última vez que o par passou por aqui (sumiu o de baixo: desce).
+    seen: u64,
 }
 
 /// Combinado para quando ele terminar de andar.
@@ -358,6 +598,26 @@ pub struct Sim {
     fight: bool,
     /// Duelo: posição e ação vêm prontas de fora (`pose`); a simulação dele fica parada.
     puppet: bool,
+    /// Identidade, para lembrar de outro Clawd (quem está de carona, quem derrubou quem).
+    pub uid: u64,
+    /// De carona ou no colo de outro Clawd.
+    mount: Option<Mount>,
+    /// Alguém está de carona ou no colo dele.
+    carrying: Option<u64>,
+    /// Ficou bravo com esse Clawd (derrubou ele): vai tirar satisfação. (uid, até quando)
+    grudge: Option<(u64, u64)>,
+    /// Outro Clawd perto: olha para ele em vez do cursor.
+    look_at: Option<(f32, f32)>,
+    /// Outro Clawd no mesmo chão (x dele): às vezes anda até perto.
+    friend: Option<f32>,
+    /// Próxima vez que pode ir ver se o outro está bem.
+    care_at: u64,
+    /// Próximo pula-sela.
+    vault_at: u64,
+    /// Acabou de descer: não sobe de novo logo.
+    mount_at: u64,
+    /// Foi derrubado: cai tonto.
+    dizzy_on_land: bool,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -423,6 +683,16 @@ impl Sim {
             bump_until: 0,
             fight: false,
             puppet: false,
+            uid: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1,
+            mount: None,
+            carrying: None,
+            grudge: None,
+            look_at: None,
+            friend: None,
+            care_at: 0,
+            vault_at: 0,
+            mount_at: 0,
+            dizzy_on_land: false,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -457,7 +727,14 @@ impl Sim {
     pub fn frame(&self, d: &impl Desktop) -> Frame<'_> {
         let (w, h) = self.size();
         let (cx, cy) = d.cursor();
-        let (mut ex, ey) = behavior::eye_offset(cx - (self.x + w / 2.0), cy - (self.feet - h * 0.55), 320.0 * self.scale / 3.0);
+        let (mx, my) = (self.x + w / 2.0, self.feet - h * 0.55);
+        // outro Clawd por perto e o cursor longe: olha para o outro
+        let cursor_far = (cx - mx).abs() + (cy - my).abs() > 200.0 * self.scale / 3.0;
+        let (cx, cy) = match self.look_at {
+            Some(p) if cursor_far => p,
+            _ => (cx, cy),
+        };
+        let (mut ex, ey) = behavior::eye_offset(cx - mx, cy - my, 320.0 * self.scale / 3.0);
         if self.facing < 0 {
             ex = -ex;
         }
@@ -556,7 +833,46 @@ impl Sim {
     }
 
     fn busy(&self) -> bool {
-        self.fight || self.drag.is_some() || behavior::airborne(self.action) || self.action == Action::Land
+        self.fight || self.drag.is_some() || self.mount.is_some() || behavior::airborne(self.action) || self.action == Action::Land
+    }
+
+    /// Livre para reagir a outro Clawd (tirar satisfação, ajudar, fugir).
+    fn free(&self) -> bool {
+        !self.fight
+            && !self.away
+            && self.drag.is_none()
+            && self.mount.is_none()
+            && self.carrying.is_none()
+            && self.place == Place::Ground
+            && !behavior::airborne(self.action)
+            && !matches!(self.action, Action::Land | Action::Pet | Action::Ouch | Action::Sleep | Action::Dizzy | Action::Throw | Action::Duck)
+            && self.then.is_none()
+            && self.exit.is_none()
+            && matches!(self.mood(), Mood::Idle)
+    }
+
+    /// Pula por cima de `o` (pula-sela), caindo do outro lado.
+    fn vault_over(&mut self, o: &Sim, now: u64) {
+        let (w, h) = self.size();
+        let dir = if o.center() > self.center() { 1.0 } else { -1.0 };
+        let to = (o.center() + dir * w * 0.95 - w / 2.0, self.feet);
+        self.facing = dir as i8;
+        self.then = None;
+        // sem a agachada do pulo para a janela: já vem correndo
+        self.leap = Some(Leap { from: (self.x, self.feet), to, start: now.saturating_sub(behavior::CROUCH_MS), dur: 520.0, lift: h * 1.3, target: None });
+        self.place = Place::Ground;
+        self.start(Action::Vault, now);
+        self.chat("pula-sela!", now);
+    }
+
+    /// Sai correndo para longe de `x` (o mais longe que der no chão onde está).
+    pub fn flee_from(&mut self, d: &impl Desktop, x: f32, now: u64) {
+        let (min_x, max_x, _) = self.bounds(d);
+        let target = if x > self.center() { min_x } else { max_x };
+        self.then = None;
+        self.walk_to = target;
+        self.facing = if target > self.x { 1 } else { -1 };
+        self.start(Action::Flee, now);
     }
 
     /// Limites da borda esquerda do sprite e linha dos pés onde ele está.
@@ -707,7 +1023,10 @@ impl Sim {
 
     /// Livre para brincar com outro Clawd: no chão, sem fazer nada importante.
     pub fn can_meet(&self, now: u64) -> bool {
-        !self.fight
+        self.mount.is_none()
+            && self.carrying.is_none()
+            && !matches!(self.action, Action::Dizzy | Action::Carry | Action::Throw | Action::Duck)
+            && !self.fight
             && !self.away
             && self.drag.is_none()
             && self.place == Place::Ground
@@ -826,6 +1145,15 @@ impl Sim {
         }
     }
 
+    /// Pousou: amortece (ou fica tonto, se foi derrubado).
+    fn touch_down(&mut self, now: u64) {
+        if std::mem::take(&mut self.dizzy_on_land) && !self.fight {
+            self.start(Action::Dizzy, now);
+        } else {
+            self.start(Action::Land, now);
+        }
+    }
+
     fn fall(&mut self, now: u64) {
         self.then = None;
         self.place = Place::Ground;
@@ -904,6 +1232,22 @@ impl Sim {
         self.board.expire(now);
         let (w, h) = self.size();
 
+        // de carona ou no colo: quem põe ele no lugar é o par (`together`)
+        if let Some(m) = self.mount {
+            if self.drag.is_none() && now <= m.seen + 300 {
+                return;
+            }
+            // pegaram ele com o mouse, ou o de baixo sumiu: desce
+            self.mount = None;
+            self.mount_at = now + 6000;
+            if self.drag.is_none() {
+                self.fall(now);
+            }
+        }
+        if self.carrying.is_some() && self.drag.is_some() {
+            self.carrying = None;
+        }
+
         // Abriu um terminal ou editor (de preferência com o Claude): ele vai até lá.
         let hosts: Vec<u64> = d.windows().iter().filter(|w| w.host >= 1).map(|w| w.id).collect();
         if hosts.iter().any(|id| !self.known_hosts.contains(id)) && self.react_to_agents {
@@ -963,8 +1307,8 @@ impl Sim {
         }
 
         match self.action {
-            Action::Walk => {
-                let step = WALK_SPEED * self.scale * dt * self.speed();
+            a if behavior::stride(a).is_some() => {
+                let step = WALK_SPEED * self.scale * dt * self.speed() * behavior::stride(a).unwrap_or(1.0);
                 let (min_x, max_x, _) = self.bounds(d);
                 let target = clamp(self.walk_to, min_x, max_x);
                 if (target - self.x).abs() <= step {
@@ -975,7 +1319,7 @@ impl Sim {
                     self.x += step * self.facing as f32;
                 }
             }
-            Action::Leap => {
+            Action::Leap | Action::Vault => {
                 if let Some(leap) = self.leap {
                     let t = (now.saturating_sub(leap.start) as f32 - behavior::CROUCH_MS as f32) / leap.dur;
                     if t >= 0.0 {
@@ -988,12 +1332,12 @@ impl Sim {
                         match leap.target {
                             Some((id, rect)) if d.window_rect(id) == Some(rect) => {
                                 self.place = Place::Perch { id, rect };
-                                self.start(Action::Land, now);
+                                self.touch_down(now);
                             }
                             Some(_) => self.fall(now),
                             None => {
                                 self.place = Place::Ground;
-                                self.start(Action::Land, now);
+                                self.touch_down(now);
                             }
                         }
                     }
@@ -1009,7 +1353,7 @@ impl Sim {
                 self.vx *= 1.0 - AIR_DRAG * dt;
                 self.x += self.vx * dt;
                 if self.x < screen.left || self.x + w > screen.right {
-                    if self.online && now >= self.no_exit_until && self.vx.abs() >= EXIT_SPEED * self.scale {
+                    if self.online && !self.fight && now >= self.no_exit_until && self.vx.abs() >= EXIT_SPEED * self.scale {
                         let side = if self.x < screen.left { Side::Left } else { Side::Right };
                         let y = ((self.feet - screen.top) / screen.height()).clamp(0.0, 1.0);
                         self.exit = Some(Flight { side, y, vx: self.vx / self.scale, vy: self.vy / self.scale });
@@ -1045,7 +1389,7 @@ impl Sim {
                     self.feet = win.rect.top;
                     self.vx = 0.0;
                     self.place = Place::Perch { id: win.id, rect: win.rect };
-                    self.start(Action::Land, now);
+                    self.touch_down(now);
                 } else if landed {
                     if impact > BOUNCE_MIN * self.scale * 2.0 {
                         // quica e continua indo para o lado
@@ -1054,7 +1398,7 @@ impl Sim {
                     } else {
                         self.vx = 0.0;
                         self.place = Place::Ground;
-                        self.start(Action::Land, now);
+                        self.touch_down(now);
                     }
                 }
             }
@@ -1144,6 +1488,11 @@ impl Sim {
             Action::Walk => {
                 let mut r = || self.rng.next();
                 self.walk_to = behavior::pick_walk_target(self.x, min_x, max_x, &mut r);
+                // outro Clawd no mesmo chão: às vezes vai para perto dele
+                if let Some(fx) = self.friend.filter(|_| self.rng.chance(0.3)) {
+                    let side = if fx > self.x { -1.0 } else { 1.0 };
+                    self.walk_to = clamp(fx + side * w * 1.3, min_x, max_x);
+                }
                 if (self.walk_to - self.x).abs() < 4.0 {
                     self.start(Action::Idle, now);
                     return;
@@ -1767,6 +2116,177 @@ mod tests {
         assert_eq!(collide(&mut a, &mut b, t), Bump::Head);
         assert!(a.vy < 0.0, "quicou para cima");
         assert_eq!(b.action(), Action::Ouch);
+    }
+
+    /// Roda os dois juntos (cada um no seu passo e o par) por `ms`.
+    fn run_pair(a: &mut Sim, b: &mut Sim, d: &Fake, mut t: u64, ms: u64) -> (u64, Vec<Bump>) {
+        let mut bumps = Vec::new();
+        let end = t + ms;
+        while t < end {
+            t += 16;
+            a.tick(d, t);
+            b.tick(d, t);
+            let bump = together(a, b, d, t);
+            if bump != Bump::None {
+                bumps.push(bump);
+            }
+        }
+        (t, bumps)
+    }
+
+    #[test]
+    fn falling_on_the_head_sometimes_rides_along() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut rides = 0;
+        for seed in 0..30u64 {
+            let mut a = Sim::new(&d, 3.0, seed * 3 + 1, 0);
+            let mut b = Sim::new(&d, 3.0, seed * 7 + 2, 0);
+            let t = run(&mut a, &d, 0, 2000);
+            run(&mut b, &d, 0, 2000);
+            b.start(Action::Idle, t);
+            a.x = b.x;
+            a.fall(t);
+            a.feet = b.feet - b.size().1 * 0.6;
+            a.vy = 0.8;
+            if together(&mut a, &mut b, &d, t) != Bump::Ride {
+                continue;
+            }
+            rides += 1;
+            assert_eq!(a.action(), Action::Ride);
+            // o de baixo anda: o de cima vai junto, sentado na cabeça
+            b.walk_to = b.x + 300.0;
+            b.start(Action::Walk, t);
+            let (t, _) = run_pair(&mut a, &mut b, &d, t, 600);
+            assert!((a.center() - b.center()).abs() < 1.0);
+            assert_eq!(a.feet, b.feet - 10.0 * 3.0);
+            // depois de um tempo desce e cai no chão
+            let (_, _) = run_pair(&mut a, &mut b, &d, t, 10_000);
+            assert!(a.mount.is_none() && b.carrying.is_none());
+            assert_ne!(a.action(), Action::Ride);
+        }
+        assert!(rides >= 5, "só {rides} caronas em 30");
+    }
+
+    #[test]
+    fn grabbing_the_rider_with_the_mouse_takes_it_off() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        a.mount = Some(Mount { base: b.uid, kind: MountKind::Ride, until: t + 60_000, seen: t });
+        b.carrying = Some(a.uid);
+        a.start(Action::Ride, t);
+        let (t, _) = run_pair(&mut a, &mut b, &d, t, 100);
+        a.grab((a.x + 10.0, a.feet - 10.0), t);
+        run_pair(&mut a, &mut b, &d, t, 100);
+        assert!(a.mount.is_none() && b.carrying.is_none());
+    }
+
+    #[test]
+    fn a_clawd_thrown_at_one_who_sees_it_can_be_caught_or_dodged() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut caught, mut dodged, mut knocked) = (0, 0, 0);
+        for seed in 0..40u64 {
+            let mut a = Sim::new(&d, 3.0, seed * 5 + 1, 0);
+            let mut b = Sim::new(&d, 3.0, seed * 11 + 3, 0);
+            let t = run(&mut a, &d, 0, 2000);
+            run(&mut b, &d, 0, 2000);
+            b.start(Action::Idle, t);
+            b.x = 800.0;
+            b.facing = -1;
+            a.x = 770.0;
+            a.fall(t);
+            a.vx = 1.0;
+            a.vy = 0.0;
+            a.feet = b.feet - 3.0;
+            match together(&mut a, &mut b, &d, t) {
+                Bump::Catch => {
+                    caught += 1;
+                    assert_eq!(b.action(), Action::Carry);
+                    let (t, _) = run_pair(&mut a, &mut b, &d, t, 200);
+                    assert!(a.feet < b.feet - 30.0, "no alto");
+                    // depois põe no chão ou arremessa; o de baixo volta ao normal
+                    run_pair(&mut a, &mut b, &d, t, 6000);
+                    assert!(a.mount.is_none() && b.carrying.is_none());
+                    assert_ne!(b.action(), Action::Carry);
+                }
+                Bump::Dodge => dodged += 1,
+                Bump::Knock => {
+                    knocked += 1;
+                    assert!(b.dizzy_on_land && b.grudge.is_some());
+                }
+                other => panic!("semente {seed}: {other:?}"),
+            }
+        }
+        assert!(caught > 3 && dodged > 3 && knocked > 3, "pegou {caught}, desviou {dodged}, caiu {knocked}");
+    }
+
+    #[test]
+    fn knocked_over_it_lands_dizzy_then_goes_after_the_one_who_did_it() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        b.x = 800.0;
+        b.facing = 1; // de costas: não vê chegando
+        a.x = 770.0;
+        a.fall(t);
+        a.vx = 1.2;
+        a.vy = 0.0;
+        assert_eq!(together(&mut a, &mut b, &d, t), Bump::Knock);
+        let mut t = t;
+        let mut dizzy = false;
+        let mut taunted = false;
+        for _ in 0..800 {
+            t += 16;
+            a.tick(&d, t);
+            b.tick(&d, t);
+            together(&mut a, &mut b, &d, t);
+            dizzy |= b.action() == Action::Dizzy;
+            taunted |= b.action() == Action::Taunt || b.then.as_ref().is_some_and(|th| th.action == Action::Taunt);
+        }
+        assert!(dizzy, "caiu tonto");
+        assert!(taunted, "foi tirar satisfação");
+    }
+
+    #[test]
+    fn walking_into_each_other_sometimes_leapfrogs() {
+        let mut d = desk();
+        d.wins.clear();
+        let mut vaults = 0;
+        for seed in 0..30u64 {
+            let mut a = Sim::new(&d, 3.0, seed * 13 + 1, 0);
+            let mut b = Sim::new(&d, 3.0, seed * 17 + 2, 0);
+            let t = run(&mut a, &d, 0, 2000);
+            run(&mut b, &d, 0, 2000);
+            b.start(Action::Idle, t);
+            b.x = 900.0;
+            a.x = 800.0;
+            a.walk_to = 1300.0;
+            a.start(Action::Walk, t);
+            let (_, bumps) = run_pair(&mut a, &mut b, &d, t, 2500);
+            if bumps.contains(&Bump::Vault) {
+                vaults += 1;
+                assert!(a.x > b.x, "passou para o outro lado");
+                assert_eq!(a.feet, 1040.0);
+            }
+        }
+        assert!(vaults >= 5, "só {vaults} pula-selas em 30");
+    }
+
+    #[test]
+    fn they_look_at_each_other_when_close() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        a.x = 700.0;
+        b.x = 850.0;
+        a.facing = 1;
+        // cursor longe, à esquerda: mesmo assim os olhos vão para o outro (à direita)
+        d.cursor.set((10.0, 1000.0));
+        a.start(Action::Idle, t);
+        together(&mut a, &mut b, &d, t);
+        assert!(a.frame(&d).eyes.0 > 0.0);
     }
 
     #[test]

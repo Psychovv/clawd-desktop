@@ -712,13 +712,14 @@ impl App {
         self.run_duel(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
+        // e prestam atenção um no outro: carona, colo, desvio, pula-sela, olhar, tirar satisfação
         for g in self.guests.iter_mut() {
-            sim::collide(&mut self.home.sim, &mut g.sim, now);
+            sim::together(&mut self.home.sim, &mut g.sim, &self.desk, now);
         }
         for i in 0..self.guests.len() {
             let (left, right) = self.guests.split_at_mut(i + 1);
             for other in right {
-                sim::collide(&mut left[i].sim, &mut other.sim, now);
+                sim::together(&mut left[i].sim, &mut other.sim, &self.desk, now);
             }
         }
 
