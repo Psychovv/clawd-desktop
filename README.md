@@ -77,6 +77,19 @@ Eles também têm física entre si: arremesse um Clawd no outro e ele derruba o 
 de ficar um dentro do outro. Jogue o visitante com força contra a borda da tela e ele volta voando
 para casa.
 
+### Modo batalha ⚔
+
+- **Desafiar para batalha** (menu Colegas → pessoa): o seu Clawd voa até a tela dela, luta contra o Clawd
+  de lá e volta contando ("venci a batalha contra a Ana!" ou "perdi… revanche!").
+- **Batalhar com o Clawd de… agora**: aparece quando o Clawd da pessoa está na sua tela.
+- **Modo batalha** (menu): quando eles se encontram, às vezes brigam em vez de brincar.
+
+Na luta os dois ficam em guarda (sobrancelha brava, punhos erguidos) com uma barra de vida em cima da
+cabeça e trocam golpes: **soco**, **voadora**, **laser dos olhos** e o **especial** (um tornado). Às vezes
+o outro **defende** com um escudo. Quem apanha pisca de branco e recua. No nocaute, o perdedor sai voando,
+cai achatado com olhos de X e estrelinhas girando, e o vencedor comemora. **Clique num lutador para
+torcer**: o próximo golpe dele fica mais forte (até 3 cliques acumulam).
+
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
 trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
 
