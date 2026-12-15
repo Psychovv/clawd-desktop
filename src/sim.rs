@@ -99,7 +99,7 @@ fn hitbox(s: &Sim) -> (f32, f32, f32, f32) {
 /// Dois Clawds na mesma tela se esbarrando. Chame a cada quadro para cada par.
 /// Devolve o que aconteceu (para testes e sons futuros).
 pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
-    if a.away || b.away || a.drag.is_some() || b.drag.is_some() {
+    if a.away || b.away || a.drag.is_some() || b.drag.is_some() || a.fight || b.fight {
         return Bump::None;
     }
     let (al, at, ar, af) = hitbox(a);
@@ -249,6 +249,8 @@ pub struct Frame<'a> {
     pub body: u32,
     /// Plaquinha em cima dele (o nome do dono, quando é visitante).
     pub tag: Option<&'a str>,
+    /// Vida na batalha (0..1): barrinha em cima da cabeça.
+    pub hp: Option<f32>,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -318,6 +320,8 @@ pub struct Sim {
     /// Cor do corpo e plaquinha com o nome (visitantes do modo online).
     pub body: u32,
     pub tag: Option<String>,
+    /// Vida na batalha (0..1), quando está lutando.
+    pub hp: Option<f32>,
     /// Está na tela de outro PC (não desenha nem se mexe aqui).
     away: bool,
     exit: Option<Flight>,
@@ -350,6 +354,8 @@ pub struct Sim {
     resume: Option<Action>,
     /// Logo depois de uma trombada não conta outra (senão grudam).
     bump_until: u64,
+    /// Em batalha: quem manda nas ações é o `battle`.
+    fight: bool,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -386,6 +392,7 @@ impl Sim {
             online: false,
             body: sprite::ORANGE,
             tag: None,
+            hp: None,
             away: false,
             exit: None,
             leave_at: None,
@@ -412,6 +419,7 @@ impl Sim {
             turbo_until: 0,
             resume: None,
             bump_until: 0,
+            fight: false,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -461,6 +469,7 @@ impl Sim {
             turbo: self.turbo(),
             body: self.body,
             tag: self.tag.as_deref(),
+            hp: self.hp,
         }
     }
 
@@ -544,7 +553,7 @@ impl Sim {
     }
 
     fn busy(&self) -> bool {
-        self.drag.is_some() || behavior::airborne(self.action) || self.action == Action::Land
+        self.fight || self.drag.is_some() || behavior::airborne(self.action) || self.action == Action::Land
     }
 
     /// Limites da borda esquerda do sprite e linha dos pés onde ele está.
@@ -693,7 +702,8 @@ impl Sim {
 
     /// Livre para brincar com outro Clawd: no chão, sem fazer nada importante.
     pub fn can_meet(&self, now: u64) -> bool {
-        !self.away
+        !self.fight
+            && !self.away
             && self.drag.is_none()
             && self.place == Place::Ground
             && !behavior::airborne(self.action)
@@ -704,6 +714,40 @@ impl Sim {
             && now >= self.no_exit_until
             && !self.bubble.as_ref().is_some_and(|(_, until)| *until > now)
             && matches!(self.mood(), Mood::Idle)
+    }
+
+    /* ---------- Batalha (quem comanda é o `battle`) ---------- */
+
+    pub fn fighting(&self) -> bool {
+        self.fight
+    }
+
+    /// Entra ou sai do modo luta. Saindo, volta à vida normal no próximo quadro.
+    pub fn set_fight(&mut self, on: bool, now: u64) {
+        self.fight = on;
+        if on {
+            // a hora de ir embora continua marcada: só não sai no meio da luta
+            self.drag = None;
+        } else {
+            self.hp = None;
+            self.then = None;
+            if !behavior::airborne(self.action) {
+                self.ends = Some(now);
+            }
+        }
+    }
+
+    /// Faz um golpe (ou leva, ou cai nocauteado) agora.
+    pub fn act(&mut self, action: Action, now: u64) {
+        self.now = self.now.max(now);
+        self.start(action, now);
+    }
+
+    /// Sai voando (nocaute).
+    pub fn knock(&mut self, vx: f32, vy: f32, now: u64) {
+        self.fall(now);
+        self.vx = vx;
+        self.vy = vy;
     }
 
     /// Anda até `x` (borda esquerda) e, chegando, vira para `facing` e faz `action`.
@@ -992,6 +1036,10 @@ impl Sim {
             if let Some(line) = then.line {
                 self.chat(&line, now);
             }
+            return;
+        }
+        if self.fight {
+            self.start(Action::Guard, now);
             return;
         }
         let (w, h) = self.size();
