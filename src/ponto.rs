@@ -40,6 +40,7 @@ const NAGS: u8 = 2;
 const NAG_EVERY_MS: u64 = 4 * 60_000;
 const NAG_TEXTS: [&str; 2] = ["e aí, já bateu o ponto? e o card?", "não esquece do ponto e do card, hein!"];
 
+#[derive(Default)]
 pub struct Ponto {
     day: u32,
     /// Horário de hoje de cada aviso (já com o sorteio).
@@ -49,11 +50,6 @@ pub struct Ponto {
     nag: Option<(usize, u64, u8)>,
 }
 
-impl Default for Ponto {
-    fn default() -> Self {
-        Ponto { day: 0, when: [0; 4], done: [false; 4], nag: None }
-    }
-}
 
 impl Ponto {
     /// Chamado de vez em quando (a cada segundo basta). Devolve o que ele deve falar agora.

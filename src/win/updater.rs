@@ -29,26 +29,7 @@ fn last_error(what: &str) -> String {
 
 /// GET https, seguindo redirecionamentos (o GitHub manda o exe de outro endereço).
 fn get(url: &str) -> Result<Vec<u8>, String> {
-    get_from(url, "application/vnd.github+json, application/octet-stream", "o GitHub")
-}
-
-/// Calendário publicado (.ics): o texto dele. Aceita `webcal://`.
-pub fn fetch_calendar(url: &str) -> Result<String, String> {
-    let url = url.trim();
-    let url = match url.strip_prefix("webcal://") {
-        Some(rest) => format!("https://{rest}"),
-        None => url.to_string(),
-    };
-    let body = get_from(&url, "text/calendar, */*", "o servidor do calendário")?;
-    let text = String::from_utf8_lossy(&body).into_owned();
-    if !text.contains("BEGIN:VCALENDAR") {
-        return Err("esse link não devolveu um calendário (.ics)".into());
-    }
-    Ok(text)
-}
-
-fn get_from(url: &str, accept: &str, who: &str) -> Result<Vec<u8>, String> {
-    let (host, path) = update::split_url(url).ok_or("endereço inválido (tem que começar com https://)")?;
+    let (host, path) = update::split_url(url).ok_or("endereço inválido")?;
     unsafe {
         let agent = wide(&format!("Clawd-Desktop/{}", update::VERSION));
         let session = Handle(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
@@ -65,15 +46,15 @@ fn get_from(url: &str, accept: &str, who: &str) -> Result<Vec<u8>, String> {
         if request.0.is_null() {
             return Err(last_error("não consegui abrir o pedido"));
         }
-        let headers = wide(&format!("Accept: {accept}\r\n"));
+        let headers = wide("Accept: application/vnd.github+json, application/octet-stream\r\n");
         if WinHttpSendRequest(request.0, headers.as_ptr(), u32::MAX, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
-            return Err(last_error(&format!("sem resposta d{who}")));
+            return Err(last_error("sem resposta do GitHub"));
         }
         let mut status: u32 = 0;
         let mut len = std::mem::size_of::<u32>() as u32;
         WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), &mut status as *mut u32 as *mut c_void, &mut len, null_mut());
         if status != 200 {
-            return Err(format!("{who} respondeu {status}"));
+            return Err(format!("o GitHub respondeu {status}"));
         }
         let mut body = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
