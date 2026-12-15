@@ -167,35 +167,78 @@ acumulam).
 
 ### Duelo 🎮 (vocês controlam)
 
-Aqui quem luta é você, pelo teclado. Aparece um **ringue em cima da barra de tarefas**, com cordas,
-barras de vida, barra do especial e o tempo, e os dois Clawds lutam dentro dele.
+Aqui quem luta é você, pelo teclado, num mini jogo de luta. Aparece um **ringue em cima da barra de
+tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois Clawds lutam dentro dele.
+
+![Duelo](docs/duelo.gif)
 
 - **Treinar luta contra o computador** (menu, funciona até sem rede): você contra um Clawd do
-  computador. Bom para pegar o jeito das teclas.
-- **Chamar para um duelo** (menu Colegas → pessoa): o colega recebe uma pergunta e, se aceitar, o
-  ringue abre **nas duas telas ao mesmo tempo**. Cada um vê o seu Clawd e o do outro e controla só o
-  seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o jogo e manda para o outro
-  umas 60 vezes por segundo (na rede local o atraso é de poucos milissegundos).
+  computador, em **luta única**, **melhor de 3** ou **melhor de 5**. Bom para pegar o jeito.
+- **Chamar para um duelo** (menu Colegas → pessoa → luta única / melhor de 3 / melhor de 5): o colega
+  recebe o convite já dizendo quantos rounds e, se aceitar, o ringue abre **nas duas telas ao mesmo
+  tempo**. Cada um controla só o seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o
+  jogo e manda para o outro umas 60 vezes por segundo (na rede local o atraso é de poucos milissegundos).
 
 | Tecla | O quê |
 | --- | --- |
-| **A / D** (ou ← →) | andar |
-| **W** (ou ↑, espaço) | pular (dá para pular o laser) |
-| **S** (ou ↓), segurando | defender: leva só ¼ do dano de frente |
-| **J** (ou Z) | soco: rápido, curto |
-| **K** (ou X) | voadora: mais forte, alcança um pouco mais |
-| **L** (ou C) | laser dos olhos: alcance maior, recarrega em 1,5 s |
-| **I** (ou V) | especial (tornado): precisa da barra amarela cheia, que enche batendo e apanhando |
-| **U** (ou B) | agarrar e arremessar: passa pela defesa, mas tem que estar colado e o outro no chão (pular escapa) |
-| **Esc** | sair do duelo |
+| **A / D** (ou ← →) | andar. **Segurar para trás defende** (só quando vem golpe; senão anda para trás) |
+| **S** (ou ↓), segurando | agachar. Agachado e para trás defende golpe baixo |
+| **W** (ou ↑, espaço) | pular (dá para pular a bola de laser e a rasteira) |
+| **J** (ou Z) | soco: rápido, curto. Agachado vira soco baixo |
+| **K** (ou X) | chute: mais forte, alcança mais. Agachado vira chute baixo. No ar, os dois pegam por cima |
+| **U** (ou B) | agarrar e arremessar: passa pela defesa, mas tem que estar colado |
+| **I** (ou V) | com 1 barra: especial (tornado). Com 2 barras: **SUPER LASER** |
+| **Esc** | sair do duelo (sair no meio conta como derrota) |
 
-Cada um tem 100 de vida e a luta dura até 90 segundos. Acabando o tempo, ganha quem tem mais vida.
+Golpes especiais, por comando (aperte as setas **uma depois da outra**, nada de diagonal) ou pelo
+atalho de uma tecla:
+
+| Comando | Atalho | Golpe |
+| --- | --- | --- |
+| ↓ → J | **L** (ou C) | **bola de laser**: um tiro que atravessa o ringue (uma de cada vez) |
+| → ↓ → J | **O** (ou N) | **gancho**: sobe acertando, fica invulnerável no começo e derruba (bom contra quem pula) |
+| ↓ ← K | **P** (ou M) | **rasteira**: golpe baixo que derruba, só defende agachado |
+| ↓ → ↓ → J | **I** com 2 barras | **SUPER LASER**: a tela escurece e sai um raio gigante |
+
+"Para frente" é para o lado do outro: se você estiver à direita dele, o → vira ←.
+
+- **Combos**: golpe leve emenda no forte e nos especiais (soco → chute → gancho). O contador mostra
+  "N HITS!" e cada golpe a mais do combo tira um pouco menos.
+- **Peso dos golpes**: cada acerto congela a luta por um instante, sai faísca e o ringue treme. Gancho,
+  rasteira, tornado, super e arremesso derrubam: o outro cai e levanta tonto.
+- **Defesa**: golpe no meio defende em pé ou agachado; golpe baixo (rasteira, chute baixo) só agachado;
+  golpe do ar só em pé. Defendendo, golpe normal não tira nada e especial tira só ¼.
+- **Barra de super**: enche batendo e apanhando, tem 2 níveis. 1 barra = especial, 2 = super.
+- **Rounds**: cada round vale 100 de vida e até 90 segundos (60 nos melhor de 3/5). Aparece ROUND 1,
+  LUTEM!, K.O.!, PERFEITO! (sem levar dano) ou TEMPO! (ganha quem tem mais vida). As bolinhas no placar
+  mostram quantos rounds cada um ganhou.
+
 Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo contra a Ana!").
+
+![Momentos do duelo](docs/duelo-momentos.png)
+
+#### Skins 🏆
+
+Vencer duelos libera skins para o seu Clawd. Escolha no menu **Skins 🏆**: as bloqueadas aparecem
+cinzas dizendo quanto falta. Os colegas veem a sua skin, na tela deles e no duelo.
+
+| Skin | Como liberar |
+| --- | --- |
+| Faixa de lutador | vencer 5 treinos contra o computador |
+| Óculos escuros | vencer 3 duelos contra colegas |
+| Capa de herói | vencer 10 duelos |
+| Aura de fogo | vencer 3 duelos seguidos |
+| Coroa | vencer 25 duelos |
+| Dourado | vencer 50 duelos |
+
+As vitórias contra colegas também dão um título que aparece no placar do duelo: **Novato** (1), **Briguento** (3),
+**Lutador** (10), **Faixa preta** (25) e **Lenda** (50). O placar fica salvo junto com as outras
+configurações.
 
 As teclas só vão para o jogo enquanto o ringue está em primeiro plano. Se você clicar em outra janela,
 o placar pede **"clique aqui para controlar o seu Clawd"**: clique no placar ou no seu Clawd e pronto.
-Os dois PCs precisam estar com a versão nova do Clawd. Na versão antiga o convite não chega, e o seu
-Clawd avisa.
+Os dois PCs precisam estar com a versão nova do Clawd (o duelo com rounds não fala com a versão
+antiga). Se o colega estiver numa versão antiga, o seu Clawd avisa que ele precisa atualizar.
 
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
 trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
@@ -288,9 +331,10 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
-| `src/demo.rs`, `tools/demo_gif.py` | Gera os GIFs deste README a partir da simulação |
-| `src/duel.rs` | Duelo controlado pelo teclado: golpes, defesa, vida, especial e o computador do treino |
-| `src/ring.rs` | O ringue e o placar do duelo |
+| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py` | Gera os GIFs deste README a partir da simulação |
+| `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
+| `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
+| `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
 | `src/sprite.rs` | A pixel art e as 49 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |

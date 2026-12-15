@@ -51,7 +51,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let ox = (w as f32 / 2.0 - sprite_w / 2.0).round();
     // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite); na batalha, acima da
     // barra de vida.
-    let crown = frame.kind.head_top();
+    let crown = frame.kind.head_top() - frame.skin.above_head();
     let head = if frame.hp.is_some() { crown - 5.0 } else { crown - 2.0 };
     let tip = |oy: f32| (oy + head * s).round() as i32;
     let mut oy = (ABOVE * s).round();
@@ -72,6 +72,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         let mut p = Painter::new(canvas, ox, oy, s, frame.flip);
         p.body = frame.body;
         p.kind = frame.kind;
+        p.skin = frame.skin;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
@@ -145,7 +146,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, tag: None, hp: None }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);

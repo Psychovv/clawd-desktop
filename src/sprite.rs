@@ -64,6 +64,72 @@ impl Kind {
     }
 }
 
+/// Visual que dá para usar depois de vencer duelos (aparece em todo lugar, inclusive na tela
+/// dos colegas). Quando cada um libera fica em `skins`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Skin {
+    #[default]
+    None,
+    /// Faixa vermelha na testa.
+    Bandana,
+    /// Óculos escuros.
+    Shades,
+    /// Capa de herói.
+    Cape,
+    /// Aura de fogo em volta.
+    Fire,
+    /// Coroa dourada.
+    Crown,
+    /// O corpo inteiro dourado e brilhando.
+    Gold,
+}
+
+/// Todas, na ordem em que vão sendo liberadas.
+pub const SKINS: [Skin; 6] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Crown, Skin::Gold];
+
+/// Dourado das skins.
+const GOLD: u32 = 0xffe8b923;
+
+impl Skin {
+    /// Nome na rede e no config.
+    pub fn id(self) -> &'static str {
+        match self {
+            Skin::None => "",
+            Skin::Bandana => "faixa",
+            Skin::Shades => "oculos",
+            Skin::Cape => "capa",
+            Skin::Fire => "fogo",
+            Skin::Crown => "coroa",
+            Skin::Gold => "dourado",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Skin {
+        SKINS.into_iter().find(|k| k.id() == s).unwrap_or(Skin::None)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Skin::None => "Nenhuma",
+            Skin::Bandana => "Faixa de lutador",
+            Skin::Shades => "Óculos escuros",
+            Skin::Cape => "Capa de herói",
+            Skin::Fire => "Aura de fogo",
+            Skin::Crown => "Coroa",
+            Skin::Gold => "Dourado",
+        }
+    }
+
+    /// Quanto sobe acima da cabeça (o balão e a barra de vida sobem junto).
+    pub fn above_head(self) -> f32 {
+        if self == Skin::Crown {
+            3.0
+        } else {
+            0.0
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Tf {
     dx: f32,
@@ -87,12 +153,14 @@ pub struct Painter<'a> {
     /// Cor do corpo.
     pub body: u32,
     pub kind: Kind,
+    /// Visual liberado vencendo duelos.
+    pub skin: Skin,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -586,19 +654,128 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.arm_l.1 = 1.0;
             p.arm_r.1 = 1.0;
         }
+        Crouch => {
+            // agachado de guarda: achatado, punhos na frente, balançando de leve
+            p.whole = (0.0, 0.0, 1.15, CROUCH_SY + st(ph(t, 600, 0), &[(0.0, 0.0), (0.5, 0.03)]));
+            p.arm_l = (16.0, -2.0);
+            p.arm_r = (0.0, -1.0);
+            p.eyes = (1.0, 0.0);
+            p.brows = true;
+        }
+        LowBlock => {
+            p.whole = (-0.5, 0.0, 1.15, CROUCH_SY);
+            p.arm_l = (15.0, -1.0);
+            p.arm_r = (-1.0, -2.0);
+            p.eye_sy = 0.5;
+            p.brows = true;
+        }
+        LowPunch => {
+            let q = (t as f32 / behavior::LOW_PUNCH_MS as f32).min(1.0);
+            p.whole = (lin(q, &[(0.0, 0.0), (0.4, 2.0), (0.7, 2.0), (1.0, 0.0)]), 0.0, 1.15, CROUCH_SY);
+            p.reach = lin(q, &[(0.0, 0.0), (0.3, 0.0), (0.4, 4.0), (0.7, 4.0), (0.85, 0.0)]);
+            p.arm_r.1 = 1.0;
+            p.arm_l = (16.0, -2.0);
+            p.eyes = (1.0, 0.0);
+            p.brows = true;
+        }
+        LowKick => {
+            let q = (t as f32 / behavior::LOW_KICK_MS as f32).min(1.0);
+            p.whole = (lin(q, &[(0.0, 0.0), (0.4, 2.0), (0.8, 2.0), (1.0, 0.0)]), 0.0, 1.2, CROUCH_SY);
+            // perna da frente varrendo rente ao chão
+            p.kick = if (0.3..0.8).contains(&q) { 6.0 } else { 0.0 };
+            p.arm_l = (16.0, -3.0);
+            p.arm_r.1 = -2.0;
+            p.eyes = (1.0, 1.0);
+            p.brows = true;
+        }
+        Uppercut => {
+            let q = (t as f32 / behavior::UPPERCUT_MS as f32).min(1.0);
+            // abaixa, sobe esticado com o punho para cima e cai encolhido
+            let sy = lin(q, &[(0.0, 1.0), (0.12, 0.75), (0.2, 1.15), (0.55, 1.1), (0.8, 1.0), (1.0, 1.0)]);
+            p.whole = (lin(q, &[(0.0, 0.0), (0.2, 2.0), (1.0, 1.0)]), 0.0, 2.0 - sy, sy);
+            let up = (0.15..0.75).contains(&q);
+            p.arm_r = if up { (-2.0, -7.0) } else { (0.0, -1.0) };
+            p.reach = if up { 1.0 } else { 0.0 };
+            p.arm_l = (16.0, -3.0);
+            p.eyes = (1.0, -1.0);
+            p.brows = true;
+            p.mouth = up.then_some(0.6);
+        }
+        Sweep => {
+            let q = (t as f32 / behavior::SWEEP_MS as f32).min(1.0);
+            // agachado girando com a perna esticada
+            let c = (t as f32 / 110.0 * std::f32::consts::PI).cos();
+            let turn = if (0.2..0.85).contains(&q) { c.signum() * c.abs().max(0.35) } else { 1.0 };
+            p.whole = (lin(q, &[(0.0, 0.0), (0.4, 2.0), (1.0, 0.0)]), 0.0, 1.2 * turn, CROUCH_SY);
+            p.kick = if (0.25..0.85).contains(&q) { 7.0 } else { 0.0 };
+            p.arm_l = (1.0, 1.0);
+            p.arm_r = (-1.0, 1.0);
+            p.brows = true;
+        }
+        Fireball => {
+            let q = (t as f32 / behavior::FIREBALL_MS as f32).min(1.0);
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+            if q < 0.4 {
+                // puxa as mãos para trás, carregando (olhos piscando)
+                p.whole.0 = -1.0;
+                p.arm_l = (12.0, -1.0);
+                p.arm_r = (-3.0, 0.0);
+                p.eye_color = st(ph(t, 100, 0), &[(0.0, 0xffef4444), (0.5, 0xfffde68a)]);
+            } else {
+                // empurra as duas mãos para a frente
+                p.whole.0 = lin(q, &[(0.4, -1.0), (0.5, 2.0), (0.8, 2.0), (1.0, 0.0)]);
+                p.arm_l = (16.0, 0.0);
+                p.reach = lin(q, &[(0.4, 0.0), (0.5, 3.0), (0.8, 3.0), (1.0, 0.0)]);
+                p.eye_color = 0xffef4444;
+            }
+        }
+        Super => {
+            let q = (t as f32 / behavior::SUPER_MS as f32).min(1.0);
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+            if q < 0.3 {
+                // concentrando: braços para cima, olhos brilhando
+                p.arm_l = (3.0, -5.0);
+                p.arm_r = (-3.0, -5.0);
+                p.whole.1 = -st(ph(t, 120, 0), &[(0.0, 0.0), (0.5, 1.0)]);
+                p.eye_color = 0xfffde68a;
+            } else {
+                p.whole.0 = if q < 0.9 { -1.5 } else { 0.0 };
+                p.arm_l = (16.0, -1.0);
+                p.reach = 3.0;
+                p.eye_color = st(ph(t, 80, 0), &[(0.0, 0xffef4444), (0.5, 0xfffde68a)]);
+                p.mouth = Some(1.0);
+            }
+        }
+        Floored => {
+            // caído no chão; no fim levanta
+            let q = (t as f32 / behavior::FLOORED_MS as f32).min(1.0);
+            let sy = lin(q, &[(0.0, 0.55), (0.7, 0.55), (1.0, 1.0)]);
+            p.whole = (0.0, 0.0, 2.0 - sy - 0.25 * (1.0 - sy), sy);
+            p.eye_sy = 0.5;
+            p.mouth = Some(0.6);
+            p.arm_l = (-1.0, 2.0);
+            p.arm_r = (1.0, 2.0);
+        }
     }
     p
 }
+
+/// Agachado: quanto da altura sobra.
+const CROUCH_SY: f32 = 0.65;
 
 /* ---------- Desenho ---------- */
 
 /// Desenha o Clawd fazendo `action`, `t` ms depois de começar. `track`: olhos seguindo o cursor.
 pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     let p = pose(action, t, track);
+    let base = if pt.skin == Skin::Gold { GOLD } else { pt.body };
     // levou golpe: pisca de branco
-    let body = if action == Hurt && t < 120 { 0xffffffff } else { pt.body };
+    let body = if action == Hurt && t < 120 { 0xffffffff } else { base };
     let (dx, dy, sx, sy) = p.whole;
     pt.push_scale(dx, dy, sx, sy, 10.0, 16.0);
+    wear_back(pt, &p, t);
 
     match action {
         Computer => desk(pt, t),
@@ -611,9 +788,95 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         Kind::Clawd => clawd(pt, &p, action, t, body),
         Kind::Cat => cat::body(pt, &p, action, t, body),
     }
+    if pt.skin == Skin::Gold {
+        sparkles(pt, t);
+    }
     pt.pop(); // corpo inteiro
 
     effects(pt, action, t);
+}
+
+/* ---------- Skins ---------- */
+
+/// O que fica atrás do corpo: a capa e a aura de fogo.
+fn wear_back(pt: &mut Painter, p: &Pose, t: u64) {
+    let up = if pt.kind == Kind::Cat { 3.0 } else { 0.0 };
+    match pt.skin {
+        Skin::Cape => {
+            // presa nos ombros, balançando atrás (as costas são o lado esquerdo do sprite)
+            let flap = st(ph(t, 500, 0), &[(0.0, 0.0), (0.5, 1.0)]);
+            let (red, dark) = (0xffdc2626, 0xff991b1b);
+            pt.push(p.torso.0, p.torso.1.min(0.0));
+            pt.rect(2.0, 7.0 - up, 3.0, 2.0, dark);
+            pt.rect(1.0, 8.0 - up, 4.0, 5.0 + up, red);
+            pt.rect(0.0 - flap, 10.0 - up, 2.0, 3.0 + up, red);
+            pt.rect(0.0 - flap, 13.0, 2.0, 1.0, dark);
+            pt.pop();
+        }
+        Skin::Fire => {
+            // chamas subindo em volta do corpo
+            for (i, x) in [3.0, 16.0, 5.0, 14.0, 8.0, 11.0, 2.0, 17.0].iter().enumerate() {
+                let q = ph(t, 520, -(i as i64) * 65);
+                let color = st(q, &[(0.0, 0xfffde68a), (0.35, 0xfff59e0b), (0.7, 0xffef4444)]);
+                let y = 14.0 - (10.0 + up) * q;
+                let wob = ((q * 9.0 + i as f32).sin() * 0.7).round();
+                pt.rect_alpha(x + wob - 0.5, y, 1.5, 1.5, color, 1.0 - q * 0.8);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// O que vai na cabeça (dentro do tronco, depois dos olhos). `up`: o gatinho tem a cabeça mais alta.
+fn wear_head(pt: &mut Painter, t: u64, up: f32) {
+    let y = |v: f32| v - up;
+    match pt.skin {
+        Skin::Bandana => {
+            let red = 0xffef4444;
+            pt.rect(4.0, y(6.5), 12.0, 1.0, red);
+            // pontas soltas atrás, balançando
+            let flap = st(ph(t, 360, 0), &[(0.0, 0.0), (0.5, 1.0)]);
+            pt.rect(2.0, y(7.0), 2.0, 1.0, red);
+            pt.rect(0.0, y(7.5) + flap, 2.0, 1.0, red);
+        }
+        Skin::Shades => {
+            let dark = 0xff111827;
+            pt.rect(5.0, y(7.5), 3.0, 2.0, dark);
+            pt.rect(12.0, y(7.5), 3.0, 2.0, dark);
+            pt.rect(8.0, y(7.5), 4.0, 0.6, dark);
+            pt.rect(4.0, y(7.5), 1.0, 0.6, dark);
+            pt.rect(15.0, y(7.5), 1.0, 0.6, dark);
+            pt.rect(5.5, y(7.9), 1.0, 0.6, 0xffcbd5e1);
+            pt.rect(12.5, y(7.9), 1.0, 0.6, 0xffcbd5e1);
+        }
+        Skin::Crown => {
+            // no gatinho fica entre as orelhas, encostada na testa
+            let y = |v: f32| v - up.min(2.0);
+            let edge = 0xffb45309;
+            pt.rect(6.0, y(4.0), 8.0, 2.0, GOLD);
+            pt.rect(6.0, y(5.5), 8.0, 0.5, edge);
+            for x in [6.0, 9.25, 12.5] {
+                pt.rect(x, y(2.5), 1.5, 1.5, GOLD);
+            }
+            pt.rect(9.6, y(4.4), 0.8, 0.8, 0xffef4444);
+            if ph(t, 1600, 0) < 0.12 {
+                pt.rect(13.0, y(2.0), 1.0, 1.0, 0xffffffff);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Brilhinhos piscando no corpo dourado.
+fn sparkles(pt: &mut Painter, t: u64) {
+    for (i, (x, y)) in [(5.0, 7.0), (14.0, 11.0), (9.0, 12.0)].iter().enumerate() {
+        let q = ph(t, 1500, -(i as i64) * 500);
+        if q < 0.15 {
+            pt.rect(*x, *y, 1.0, 1.0, 0xffffffff);
+            pt.rect_alpha(*x - 1.0, *y, 3.0, 1.0, 0xfffff7d6, 0.6);
+            pt.rect_alpha(*x, *y - 1.0, 1.0, 3.0, 0xfffff7d6, 0.6);
+        }
+    }
 }
 
 /// Objeto na mão (lupa, caneca, regador, moeda), já no lugar do braço direito.
@@ -669,6 +932,7 @@ fn clawd(pt: &mut Painter, p: &Pose, action: Action, t: u64, body: u32) {
     if let Some(m) = p.mouth {
         pt.rect(8.0, 11.0, 4.0, m, EYE);
     }
+    wear_head(pt, t, 0.0);
     if action == Read {
         book(pt, t);
     }
@@ -770,6 +1034,75 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
             }
         }
         Rock | Paper | Scissors if t >= behavior::RPS_SHAKE_MS => hand(pt, action),
+        LowBlock => {
+            // escudo baixo, rente ao chão
+            pt.rect_alpha(19.0, 8.0, 2.0, 8.0, 0xff60a5fa, 0.85);
+            pt.rect_alpha(18.0, 9.0, 1.0, 6.0, 0xff60a5fa, 0.85);
+            pt.rect_alpha(19.0, 9.0, 1.0, 2.0, 0xffe0f2fe, 0.85);
+        }
+        LowPunch => {
+            let q = t as f32 / behavior::LOW_PUNCH_MS as f32;
+            if (0.4..0.65).contains(&q) {
+                impact(pt, 25.0, 12.0, t);
+            }
+        }
+        LowKick => {
+            let q = t as f32 / behavior::LOW_KICK_MS as f32;
+            if (0.4..0.65).contains(&q) {
+                impact(pt, 28.0, 13.0, t);
+            }
+        }
+        Uppercut => {
+            let q = t as f32 / behavior::UPPERCUT_MS as f32;
+            if (0.15..0.45).contains(&q) {
+                impact(pt, 18.0, -1.0 - up, t);
+            }
+            if (0.15..0.6).contains(&q) {
+                // risquinhos de subida embaixo
+                for (x, off) in [(7.0, 0i64), (11.0, -60), (15.0, -120)] {
+                    let k = ph(t, 180, off);
+                    pt.rect_alpha(x, 12.0 + 2.0 * k, 1.0, 2.0, 0xffd4d0e0, 1.0 - k);
+                }
+            }
+        }
+        Sweep => {
+            let q = t as f32 / behavior::SWEEP_MS as f32;
+            if (0.25..0.85).contains(&q) {
+                dust(pt, t);
+                for x in [-4.0, 24.0] {
+                    pt.rect_alpha(x, 14.0, 4.0, 1.0, 0xffd4d0e0, 0.7);
+                }
+            }
+            if (0.45..0.65).contains(&q) {
+                impact(pt, 29.0, 13.0, t);
+            }
+        }
+        Fireball => {
+            let q = t as f32 / behavior::FIREBALL_MS as f32;
+            if q < 0.45 {
+                // a bolinha crescendo entre as mãos
+                let r = 1.0 + 2.0 * (q / 0.45);
+                pt.rect_alpha(19.0 - r / 2.0, 9.5 - r / 2.0, r, r, 0xffef4444, 0.85);
+                pt.rect_alpha(19.0 - r / 4.0, 9.5 - r / 4.0, r / 2.0, r / 2.0, 0xfffde68a, 1.0);
+            }
+        }
+        Super => {
+            let q = t as f32 / behavior::SUPER_MS as f32;
+            if q < 0.3 {
+                // faíscas subindo em volta
+                rising(pt, t, 300, [0, -100, -200], [(1.0, 10.0), (18.0, 8.0), (10.0, 3.0)], 0xfffde68a, false);
+            } else if q < 0.9 {
+                // o começo do raio sai das mãos (o resto é desenhado no ringue)
+                let flick = st(ph(t, 70, 0), &[(0.0, 0.0), (0.5, 1.0)]);
+                pt.rect(19.0, 6.0 - flick, 12.0, 7.0 + 2.0 * flick, 0xffef4444);
+                pt.rect(19.0, 8.0, 12.0, 3.0, 0xfffde68a);
+            }
+        }
+        Floored if t < 500 => {
+            pt.push(0.0, 3.0 - up);
+            dizzy(pt, t);
+            pt.pop();
+        }
         _ => {}
     }
     if action == Flee {
@@ -1160,6 +1493,10 @@ fn zzz(pt: &mut Painter, t: u64) {
 #[cfg(test)]
 const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taunt, Vault, Rock, Paper, Scissors, Dizzy];
 
+/// Animações do duelo (jogo de luta).
+#[cfg(test)]
+const FIGHT: [Action; 9] = [Crouch, LowBlock, LowPunch, LowKick, Uppercut, Sweep, Fireball, Super, Floored];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1167,7 +1504,7 @@ mod tests {
 
     #[test]
     fn every_action_draws_without_panicking_and_stays_near_the_body() {
-        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW);
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW).chain(FIGHT);
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
@@ -1193,6 +1530,45 @@ mod tests {
     }
 
     #[test]
+    fn every_skin_stays_in_the_window_and_shows() {
+        for skin in SKINS {
+            for action in [Idle, Walk, Guard, Punch, Kick, Hurt, Ko, Crouch, Sweep, Uppercut, Super, Floored, Sleep, Celebrate] {
+                for t in (0..3000).step_by(137) {
+                    for (_, kind) in KINDS {
+                        let mut plain = Canvas::new(240, 160);
+                        let mut p = Painter::new(&mut plain, 90.0, 100.0, 3.0, false);
+                        p.kind = kind;
+                        draw(&mut p, action, t, (0.0, 0.0));
+                        let mut c = Canvas::new(240, 160);
+                        let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, true);
+                        p.kind = kind;
+                        p.skin = skin;
+                        draw(&mut p, action, t, (0.0, 0.0));
+                        let (x0, y0) = (90 - 18 * 3, 100 - 12 * 3);
+                        for y in 0..160 {
+                            for x in 0..240 {
+                                if c.px[y * 240 + x] >> 24 > 0 {
+                                    assert!(x >= x0 && x < 90 + 38 * 3 && y >= y0 && y < 100 + 16 * 3, "{skin:?} {kind:?} {action:?} t={t}: ({x}, {y}) fora");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // a skin muda o desenho
+            let mut plain = Canvas::new(240, 160);
+            draw(&mut Painter::new(&mut plain, 90.0, 100.0, 3.0, false), Idle, 50, (0.0, 0.0));
+            let mut c = Canvas::new(240, 160);
+            let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, false);
+            p.skin = skin;
+            draw(&mut p, Idle, 50, (0.0, 0.0));
+            assert_ne!(plain.px, c.px, "{skin:?} não aparece");
+            assert_eq!(Skin::from_id(skin.id()), skin);
+        }
+        assert_eq!(Skin::from_id("???"), Skin::None);
+    }
+
+    #[test]
     fn flip_mirrors_the_props() {
         let mut right = Canvas::new(240, 160);
         draw(&mut Painter::new(&mut right, 90.0, 100.0, 3.0, false), Computer, 0, (0.0, 0.0));
@@ -1214,9 +1590,11 @@ fn preview() {
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
     // CLAWD_PREVIEW_SET=batalha: só as poses da batalha, quadros espalhados pela duração de cada golpe
     let set = std::env::var("CLAWD_PREVIEW_SET").unwrap_or_default();
-    let battle = set == "batalha" || set == "novas";
+    let battle = set == "batalha" || set == "novas" || set == "luta";
     let actions: Vec<Action> = if set == "novas" {
         NEW.to_vec()
+    } else if set == "luta" {
+        FIGHT.to_vec()
     } else if battle {
         vec![Guard, Punch, Kick, Laser, Spin, Block, Hurt, Ko]
     } else {
@@ -1299,13 +1677,17 @@ fn anim_sheet() {
         Block => "escudo", Spin => "tornado", Hurt => "levou golpe", Ko => "nocaute", Run => "correr",
         Flee => "fugir", Dash => "investida", Duck => "agachar", Grab => "agarrar", Throw => "arremessar",
         Carry => "segurar", Ride => "carona", Taunt => "provocar", Vault => "pula-sela", Rock => "pedra",
-        Paper => "papel", Scissors => "tesoura", Dizzy => "tonto",
+        Paper => "papel", Scissors => "tesoura", Dizzy => "tonto", Crouch => "agachado",
+        LowBlock => "defesa baixa", LowPunch => "soco agachado", LowKick => "chute baixo",
+        Uppercut => "gancho", Sweep => "rasteira", Fireball => "bola de laser", Super => "super",
+        Floored => "derrubado",
     };
     let actions: Vec<Action> = BRAIN
         .iter()
         .map(|(a, _)| *a)
         .chain([Celebrate, Pet, Dangle, Fall, Land, Ouch, Guard, Punch, Kick, Laser, Block, Spin, Hurt, Ko])
         .chain(NEW)
+        .chain(FIGHT)
         .collect();
     let (cw, ch, frames, step) = (150usize, 100usize, 80u64, 60u64);
     let mut bin = Vec::new();

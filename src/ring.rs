@@ -1,14 +1,17 @@
-//! O ringue do duelo: cordas dos lados e o placar em cima (vida, especial, tempo, nomes),
-//! mais a contagem e o resultado bem grandes. Os Clawds são desenhados nas janelas deles, por cima.
+//! O ringue do duelo: cordas dos lados e o placar em cima (vida, barra de super, tempo, rounds,
+//! nomes), mais a contagem, as faixas grandes ("ROUND 2", "K.O.!") e o resultado. Também desenha o
+//! que voa pela arena: a bola de laser, o raio do super e as faíscas das pancadas. Os Clawds são
+//! desenhados nas janelas deles, por cima.
 
+use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
-use crate::duel::{Outcome, Stage, View, ARENA_W};
+use crate::duel::{Finish, Outcome, Stage, View, ARENA_W, BANNER_MS, MAX_METER};
 use crate::render::TextRaster;
 
 /// Espaço dos postes de cada lado da arena (pixels do sprite).
 const SIDE: f32 = 5.0;
 /// Altura do ringue inteiro (placar em cima, chão embaixo).
-const HEIGHT: f32 = 84.0;
+const HEIGHT: f32 = 88.0;
 const POST_H: f32 = 26.0;
 const PANEL: u32 = 0xd81b1730;
 const PANEL_EDGE: u32 = 0xff3a3550;
@@ -18,12 +21,19 @@ const METER_FULL: u32 = 0xfffde68a;
 const WHITE: u32 = 0xffffffff;
 const HINT: u32 = 0xffc9c3e6;
 const CALL: u32 = 0xfffacc15;
+const COMBO: u32 = 0xfffb923c;
+const WIN_DOT: u32 = 0xfffacc15;
+const RED: u32 = 0xffef4444;
+const YELLOW: u32 = 0xfffde68a;
 
-pub const KEYS_HINT: &str = "A/D andar · W pular · S defender · J soco · K voadora · L laser · I especial · U agarrar · Esc sair";
+pub const KEYS_HINT: &str = "A/D andar (para trás defende) · S agachar · W pular · J soco · K chute · U agarrar · I especial · Esc sair";
+pub const MOVES_HINT: &str = "↓ → J bola de laser (L) · → ↓ → J gancho (O) · ↓ ← K rasteira (P) · ↓ → ↓ → J super (2 barras)";
 
 pub struct Info<'a> {
     pub names: [&'a str; 2],
     pub colors: [u32; 2],
+    /// Título de cada um pelas vitórias ("Faixa preta"), se tiver.
+    pub titles: [&'a str; 2],
     /// Qual dos dois é você.
     pub me: usize,
     /// O ringue tem o foco do teclado (senão pede para clicar).
@@ -46,11 +56,57 @@ pub fn layout(scale: f32) -> Layout {
     Layout { w, h: (HEIGHT * scale).round() as i32, arena_x: (SIDE * scale).round() as i32 }
 }
 
+/// Fase do raio do super (0: não tem; depois muda a cada piscada).
+fn beam_phase(view: &View, i: usize) -> Option<u64> {
+    let f = &view.fighters[i];
+    let q = f.t as f32 / behavior::SUPER_MS as f32;
+    (f.action == Action::Super && (0.3..0.9).contains(&q)).then_some(f.t / 70)
+}
+
+/// A faixa grande no meio (contagem, "ROUND 2", "K.O.!", resultado).
+fn banner(view: &View, info: &Info) -> Option<String> {
+    if let Some(n) = info.notice {
+        return Some(n.to_string());
+    }
+    if view.flash.is_some() {
+        return Some("SUPER!".into());
+    }
+    let finish = |f: Finish| match f {
+        Finish::Ko => "K.O.!",
+        Finish::Perfect => "PERFEITO!",
+        Finish::Time => "TEMPO!",
+    };
+    let multi = view.need > 1;
+    match (view.stage, view.outcome) {
+        (Stage::Countdown, _) if !multi => Some(view.secs.max(1).to_string()),
+        (Stage::Countdown, _) if view.secs <= 1 => Some("LUTEM!".into()),
+        (Stage::Countdown, _) => {
+            let last = view.fighters.iter().all(|f| f.wins + 1 >= view.need);
+            Some(if last { "ROUND FINAL".into() } else { format!("ROUND {}", view.round) })
+        }
+        (Stage::Fight, _) if view.stage_t < 500 => Some("LUTEM!".into()),
+        (Stage::RoundEnd | Stage::End, _) if view.stage_t < BANNER_MS && view.finish.is_some() => view.finish.map(|f| finish(f).to_string()),
+        (Stage::RoundEnd, _) => {
+            let won: Vec<usize> = (0..2).filter(|&i| view.fighters[i].action == Action::Celebrate).collect();
+            Some(match won.as_slice() {
+                [w] if *w == info.me => "VOCÊ GANHOU O ROUND!".into(),
+                [w] => format!("{} ganhou o round", info.names[*w]),
+                _ => "round empatado".into(),
+            })
+        }
+        (Stage::End | Stage::Over, Some(Outcome::Winner(w))) if w == info.me => Some("VOCÊ VENCEU!".into()),
+        (Stage::End | Stage::Over, Some(Outcome::Winner(w))) => Some(format!("{} venceu", info.names[w])),
+        (Stage::End | Stage::Over, Some(Outcome::Draw)) => Some("EMPATE!".into()),
+        _ => None,
+    }
+}
+
 /// Texto que resume o quadro: se não mudou, não precisa redesenhar.
 pub fn key(view: &View, info: &Info) -> String {
     let f = &view.fighters;
+    let shots: Vec<String> = view.shots.iter().map(|s| format!("{:.0}", s.x * 2.0)).collect();
     format!(
-        "{:?}{}{:?}{:.2}{:.2}{:.2}{:.2}{}{:?}{}",
+        "{:?}{}{:?}{:.2}{:.2}{:.2}{:.2}{}{:?}{}|{}{}{}{}|{:?}|{}|{:?}|{:?}{:?}|{:?}",
         view.stage,
         view.secs,
         view.outcome,
@@ -62,6 +118,16 @@ pub fn key(view: &View, info: &Info) -> String {
         info.notice,
         // especial cheio pisca
         (f[0].meter >= 1.0 || f[1].meter >= 1.0) as u8 * (view.secs % 2) as u8,
+        f[0].wins,
+        f[1].wins,
+        f[0].hits,
+        f[1].hits,
+        banner(view, info),
+        shots.join(","),
+        view.spark.map(|s| (s.x as i32, s.age / 40)),
+        beam_phase(view, 0),
+        beam_phase(view, 1),
+        view.flash,
     )
 }
 
@@ -86,6 +152,19 @@ fn outlined(canvas: &mut Canvas, text: &mut impl TextRaster, s: &str, px: i32, c
     canvas.blit_mask(x, y, &mask, color);
 }
 
+/// Estrela de pancada: um "+" com pontas, do tamanho `r` (pixels de tela).
+fn burst(canvas: &mut Canvas, cx: i32, cy: i32, r: i32, color: u32, core: u32) {
+    let t = (r / 3).max(1);
+    canvas.fill(cx - r, cy - t / 2, cx + r + 1, cy + t / 2 + 1, color);
+    canvas.fill(cx - t / 2, cy - r, cx + t / 2 + 1, cy + r + 1, color);
+    let d = r * 2 / 3;
+    for (sx, sy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+        let (x, y) = (cx + sx * d, cy + sy * d);
+        canvas.fill(x - t / 2, y - t / 2, x + t / 2 + 1, y + t / 2 + 1, color);
+    }
+    canvas.fill(cx - t, cy - t, cx + t + 1, cy + t + 1, core);
+}
+
 pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mut impl TextRaster) -> Layout {
     let l = layout(scale);
     let s = scale;
@@ -99,6 +178,13 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
     let arena_w = u(ARENA_W);
     let (a0, a1) = (l.arena_x, l.arena_x + arena_w);
     let one = u(0.5).max(1);
+    // ponto da arena (x do duelo, altura acima do chão) → pixel do quadro
+    let at = |x: f32, y: f32| (l.arena_x + u(x), floor - u(y));
+
+    // super: a arena escurece
+    if view.flash.is_some() {
+        canvas.fill(a0, u(15.0), a1, floor, 0x99000000);
+    }
 
     // postes e cordas (atrás dos lutadores)
     let post_top = floor - u(POST_H);
@@ -110,6 +196,51 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
         let y = floor - u(*h);
         let color = if i == 1 { 0xa0ffffff } else { 0xc0ef4444 };
         canvas.fill(a0 - u(1.5), y, a1 + u(1.5), y + one, color);
+    }
+
+    // raio do super: da frente de quem solta até a ponta da arena
+    for i in 0..2 {
+        if let Some(phase) = beam_phase(view, i) {
+            let f = &view.fighters[i];
+            let front = if f.facing > 0 { f.x + 19.0 } else { f.x + 1.0 };
+            let (x0, x1) = if f.facing > 0 { (front, ARENA_W) } else { (0.0, front) };
+            let wob = (phase % 2) as f32;
+            let (bx0, by0) = at(x0, f.y + 11.0 + wob);
+            let (bx1, by1) = at(x1, f.y + 2.0 - wob);
+            canvas.fill(bx0, by0, bx1, by1, RED);
+            let (_, cy0) = at(0.0, f.y + 8.0);
+            let (_, cy1) = at(0.0, f.y + 5.0);
+            canvas.fill(bx0, cy0, bx1, cy1, YELLOW);
+        }
+    }
+
+    // bolas de laser: a bola e um rastro atrás
+    for shot in &view.shots {
+        let (cx, cy) = at(shot.x, 8.0);
+        let r = u(2.5).max(3);
+        for k in 1..=3 {
+            let tx = cx - shot.dir as i32 * k * r;
+            let a = 0xff - k as u32 * 0x40;
+            let tr = r - k * r / 4;
+            canvas.fill(tx - tr, cy - tr / 2, tx + tr, cy + tr / 2 + 1, (a << 24) | (info.colors[shot.owner] & 0xffffff));
+        }
+        canvas.fill(cx - r, cy - r + one, cx + r, cy + r - one, RED);
+        canvas.fill(cx - r + one, cy - r, cx + r - one, cy + r, RED);
+        canvas.fill(cx - r / 2, cy - r / 2, cx + r / 2, cy + r / 2, YELLOW);
+    }
+
+    // faísca do último golpe
+    if let Some(sp) = view.spark {
+        let (cx, cy) = at(sp.x, sp.y);
+        let grow = 1.0 + sp.age as f32 / 150.0;
+        let (size, color, core) = match sp.kind {
+            1 => (2.5, 0xff93c5fd, WHITE),
+            2 => (5.0, YELLOW, WHITE),
+            _ => (3.5, YELLOW, WHITE),
+        };
+        if sp.age < 220 {
+            burst(canvas, cx, cy, u(size * grow), color, core);
+        }
     }
 
     // placar
@@ -131,54 +262,86 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
             let (f0, f1) = if i == 0 { (x0, x0 + fill) } else { (x1 - fill, x1) };
             canvas.fill(f0, by0, f1, by1, hp_color(f.hp));
         }
-        canvas.fill(x0, my0, x1, my1, BAR_BACK);
-        let full = f.meter >= 1.0;
-        let mfill = (bar_w as f32 * f.meter.clamp(0.0, 1.0)).round() as i32;
-        if mfill > 0 {
-            let color = if full && view.secs.is_multiple_of(2) { METER_FULL } else { METER };
-            let (f0, f1) = if i == 0 { (x0, x0 + mfill) } else { (x1 - mfill, x1) };
-            canvas.fill(f0, my0, f1, my1, color);
+        // barra de super: dois níveis
+        let seg_gap = u(1.0).max(1);
+        let seg_w = (bar_w - seg_gap) / 2;
+        for level in 0..2 {
+            let (s0, s1) = if i == 0 {
+                (x0 + level * (seg_w + seg_gap), x0 + level * (seg_w + seg_gap) + seg_w)
+            } else {
+                (x1 - level * (seg_w + seg_gap) - seg_w, x1 - level * (seg_w + seg_gap))
+            };
+            canvas.fill(s0, my0, s1, my1, BAR_BACK);
+            let part = (f.meter - level as f32).clamp(0.0, 1.0);
+            let mfill = (seg_w as f32 * part).round() as i32;
+            if mfill > 0 {
+                let color = if part >= 1.0 && view.secs.is_multiple_of(2) { METER_FULL } else { METER };
+                let (f0, f1) = if i == 0 { (s0, s0 + mfill) } else { (s1 - mfill, s1) };
+                canvas.fill(f0, my0, f1, my1, color);
+            }
         }
-        let name = if i == info.me { format!("{} (você)", info.names[i]) } else { info.names[i].to_string() };
-        let name = if full { format!("{name} · especial pronto!") } else { name };
+        // rounds ganhos: bolinhas perto do relógio
+        if view.need > 1 {
+            let r = u(1.0).max(2);
+            for k in 0..view.need as i32 {
+                let cx = if i == 0 { mid - gap - u(2.0) - k * u(3.0) } else { mid + gap + u(2.0) + k * u(3.0) };
+                let cy = u(11.5);
+                let color = if (k as u8) < f.wins { WIN_DOT } else { BAR_BACK };
+                canvas.fill(cx - r, cy - r, cx + r, cy + r, PANEL_EDGE);
+                canvas.fill(cx - r + 1, cy - r + 1, cx + r - 1, cy + r - 1, color);
+            }
+        }
+        let mut name = if i == info.me { format!("{} (você)", info.names[i]) } else { info.names[i].to_string() };
+        if f.meter >= MAX_METER {
+            name.push_str(" · SUPER pronto!");
+        } else if f.meter >= 1.0 {
+            name.push_str(" · especial pronto!");
+        } else if !info.titles[i].is_empty() {
+            name.push_str(" · ");
+            name.push_str(info.titles[i]);
+        }
         let px = u(3.0).max(10);
-        let mask = text.mask(&name, px, bar_w.max(1));
+        let dots = if view.need > 1 { u(3.0) * view.need as i32 + u(2.0) } else { 0 };
+        let mask = text.mask(&name, px, (bar_w - dots).max(1));
         let x = if i == 0 { x0 } else { x1 - mask.w as i32 };
         canvas.blit_mask(x, u(9.8), &mask, WHITE);
     }
     // tempo no meio
     let clock = match view.stage {
         Stage::Fight => view.secs.to_string(),
-        Stage::Countdown => "—".into(),
+        Stage::Countdown | Stage::RoundEnd => "—".into(),
         _ => "fim".into(),
     };
     outlined(canvas, text, &clock, u(5.0).max(14), mid, u(2.5), WHITE);
 
-    // linha das teclas (ou o pedido de clique)
-    let hint_px = u(2.6).max(10);
-    let (hint, color) = if info.focused { (KEYS_HINT, HINT) } else { ("clique aqui para controlar o seu Clawd com o teclado", CALL) };
-    let mask = text.mask(hint, hint_px, arena_w);
-    let (hw, hh) = (mask.w as i32 + u(4.0), mask.h as i32 + u(1.2));
+    // teclas (duas linhas) ou o pedido de clique
+    let hint_px = u(2.5).max(10);
+    let lines: Vec<(&str, u32)> = if info.focused { vec![(KEYS_HINT, HINT), (MOVES_HINT, HINT)] } else { vec![("clique aqui para controlar o seu Clawd com o teclado", CALL)] };
+    let masks: Vec<_> = lines.iter().map(|(t, _)| text.mask(t, hint_px, arena_w)).collect();
+    let hw = masks.iter().map(|m| m.w as i32).max().unwrap_or(0) + u(4.0);
+    let line_h = masks.first().map_or(0, |m| m.h as i32);
+    let hh = line_h * masks.len() as i32 + u(1.2);
     let hx = mid - hw / 2;
     let hy = panel_h + u(1.0);
     canvas.rounded(hx, hy, hx + hw, hy + hh, u(1.5).max(3), PANEL, if info.focused { PANEL_EDGE } else { CALL });
-    canvas.blit_mask(hx + u(2.0), hy + u(0.6), &mask, color);
+    for (k, (mask, (_, color))) in masks.iter().zip(lines.iter()).enumerate() {
+        canvas.blit_mask(mid - mask.w as i32 / 2, hy + u(0.6) + k as i32 * line_h, mask, *color);
+    }
 
-    // no meio, grande: contagem, resultado ou aviso
-    let big = if let Some(n) = info.notice {
-        Some(n.to_string())
-    } else {
-        match (view.stage, view.outcome) {
-            (Stage::Countdown, _) => Some(view.secs.max(1).to_string()),
-            (Stage::End | Stage::Over, Some(Outcome::Winner(w))) if w == info.me => Some("VOCÊ VENCEU!".into()),
-            (Stage::End | Stage::Over, Some(Outcome::Winner(w))) => Some(format!("{} venceu", info.names[w])),
-            (Stage::End | Stage::Over, Some(Outcome::Draw)) => Some("EMPATE!".into()),
-            _ => None,
+    // contador de combo do lado de quem está batendo
+    for i in 0..2 {
+        let hits = view.fighters[i].hits;
+        if hits >= 2 {
+            let cx = if i == 0 { a0 + arena_w / 5 } else { a1 - arena_w / 5 };
+            outlined(canvas, text, &format!("{hits} HITS!"), u(4.5).max(14), cx, hy + hh + u(2.0), COMBO);
         }
-    };
-    if let Some(big) = big {
+    }
+
+    // no meio, grande: contagem, faixa do round, resultado ou aviso
+    if let Some(big) = banner(view, info) {
         let px = if big.chars().count() <= 2 { u(10.0) } else { u(6.5) };
-        outlined(canvas, text, &big, px.max(16), mid, hy + hh + u(3.0), WHITE);
+        let color = if view.flash.is_some() || big.starts_with("K.O") || big.starts_with("PERFEITO") { YELLOW } else { WHITE };
+        outlined(canvas, text, &big, px.max(16), mid, hy + hh + u(3.0), color);
     }
     l
 }
@@ -198,7 +361,7 @@ mod tests {
     }
 
     fn info(focused: bool) -> Info<'static> {
-        Info { names: ["Vini", "Ana"], colors: [0xffd97757, 0xff5b8def], me: 0, focused, notice: None }
+        Info { names: ["Vini", "Ana"], colors: [0xffd97757, 0xff5b8def], titles: ["", "Faixa preta"], me: 0, focused, notice: None }
     }
 
     #[test]
@@ -237,5 +400,60 @@ mod tests {
         let a = key(&d.view(), &info(true));
         assert_eq!(a, key(&d.view(), &info(true)));
         assert_ne!(a, key(&d.view(), &info(false)));
+    }
+
+    #[test]
+    fn banners_for_rounds_knockouts_and_the_super() {
+        let i = info(true);
+        let mut v = crate::duel::Duel::with_rules(crate::duel::Rules::new(3), 0).view();
+        assert_eq!(banner(&v, &i).as_deref(), Some("ROUND 1"));
+        v.secs = 1;
+        assert_eq!(banner(&v, &i).as_deref(), Some("LUTEM!"));
+        v.secs = 3;
+        v.round = 3;
+        v.fighters[0].wins = 1;
+        v.fighters[1].wins = 1;
+        assert_eq!(banner(&v, &i).as_deref(), Some("ROUND FINAL"));
+        v.stage = Stage::RoundEnd;
+        v.finish = Some(Finish::Perfect);
+        v.stage_t = 100;
+        assert_eq!(banner(&v, &i).as_deref(), Some("PERFEITO!"));
+        v.stage_t = BANNER_MS + 10;
+        v.fighters[1].action = Action::Celebrate;
+        assert_eq!(banner(&v, &i).as_deref(), Some("Ana ganhou o round"));
+        v.flash = Some(0);
+        assert_eq!(banner(&v, &i).as_deref(), Some("SUPER!"));
+        // luta de um round só: contagem em números
+        let v = Duel::new(0).view();
+        assert_eq!(banner(&v, &i).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn shots_sparks_combos_and_round_dots_show_up() {
+        let mut c = Canvas::new(1, 1);
+        let mut v = crate::duel::Duel::with_rules(crate::duel::Rules::new(3), 0).view();
+        v.stage = Stage::Fight;
+        v.stage_t = 5000;
+        let l = draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+        let before = c.px.clone();
+        // a bola no meio da arena, na altura dela
+        v.shots = vec![crate::duel::ShotView { x: 100.0, dir: 1, owner: 0 }];
+        draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+        assert!(c.opaque_at(l.arena_x + 300, l.h - 24));
+        assert!(!before.iter().zip(c.px.iter()).all(|(a, b)| a == b));
+        // faísca
+        v.shots.clear();
+        v.spark = Some(crate::duel::Spark { x: 50.0, y: 10.0, kind: 2, age: 0 });
+        draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+        assert!(c.opaque_at(l.arena_x + 150, l.h - 30));
+        // round ganho: a bolinha acende
+        v.fighters[0].wins = 1;
+        let k = key(&v, &info(true));
+        draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+        let mid = l.w / 2;
+        let gap = 14 * 3;
+        assert_eq!(c.px[(11.5f32 * 3.0) as usize * c.w + (mid - gap - 6) as usize], WIN_DOT);
+        v.fighters[0].hits = 3;
+        assert_ne!(k, key(&v, &info(true)), "o combo redesenha");
     }
 }

@@ -28,8 +28,9 @@ use super::text::GdiText;
 use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::battle::{Battle, End};
 use crate::play::{Game, Play};
-use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Stage, View};
+use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Rules, Stage, View};
 use crate::ring;
+use crate::skins;
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
@@ -73,13 +74,17 @@ mod cmd {
     pub const BATTLE_MODE: usize = 45;
     pub const PRACTICE: usize = 46;
     pub const DUEL_QUIT: usize = 47;
+    /// Treino em melhor de 3 e de 5.
+    pub const PRACTICE3: usize = 48;
+    pub const PRACTICE5: usize = 49;
+    pub const SKIN: usize = 80; // 80 + posição da skin (0 = nenhuma)
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const KIND: usize = 70; // 70 + posição do bichinho
     pub const UPDATE_CHECK: usize = 60;
     pub const UPDATE_INSTALL: usize = 61;
     /// Ações por colega: PEER + SLOTS * posição na lista + ação.
     pub const PEER: usize = 1000;
-    pub const SLOTS: usize = 8;
+    pub const SLOTS: usize = 10;
     pub const NOTE: usize = 0;
     pub const VISIT: usize = 1;
     pub const SEND_BACK: usize = 2;
@@ -87,6 +92,8 @@ mod cmd {
     pub const CHALLENGE: usize = 4;
     pub const FIGHT: usize = 5;
     pub const DUEL: usize = 6;
+    pub const DUEL3: usize = 7;
+    pub const DUEL5: usize = 8;
     pub const QUIT: usize = 99;
 }
 
@@ -209,6 +216,8 @@ struct DuelRun {
     pad: Pad,
     names: [String; 2],
     colors: [u32; 2],
+    /// Título de cada um pelas vitórias ("Faixa preta").
+    titles: [&'static str; 2],
     /// Qual lutador é o seu.
     me: usize,
     scale: f32,
@@ -416,8 +425,10 @@ struct App {
     duel: Option<DuelRun>,
     /// Convite de duelo que você mandou: (para quem, prazo).
     duel_out: Option<(u64, u64)>,
-    /// Convite que chegou e ainda não foi respondido: (de quem, cor e tamanho, prazo).
-    duel_in: Option<(u64, Option<net::Look>, u64)>,
+    /// Quantos rounds no convite que você mandou.
+    duel_rounds: u8,
+    /// Convite que chegou e ainda não foi respondido: (de quem, cor e tamanho, prazo, rounds).
+    duel_in: Option<(u64, Option<net::Look>, u64, u8)>,
     update: Arc<Mutex<Option<UpdateMsg>>>,
     update_busy: bool,
     /// Procura pedida no menu (mostra o resultado mesmo se não tiver nada novo).
@@ -538,7 +549,7 @@ pub fn run() {
 
         let instance = GetModuleHandleW(null());
         let class = wide(CLASS);
-        let cfg = Config::load();
+        let mut cfg = Config::load();
         let icon = make_icon(cfg.body(), cfg.kind);
         let wc = WNDCLASSW {
             style: 0,
@@ -577,6 +588,10 @@ pub fn run() {
         sim.whip_mode = cfg.whip;
         sim.body = cfg.body();
         sim.kind = cfg.kind;
+        if !cfg.record.unlocked(cfg.skin) {
+            cfg.skin = sprite::Skin::None;
+        }
+        sim.skin = cfg.skin;
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
@@ -624,6 +639,7 @@ pub fn run() {
             fight_wait: None,
             duel: None,
             duel_out: None,
+            duel_rounds: 1,
             duel_in: None,
             update: Arc::new(Mutex::new(None)),
             update_busy: false,
@@ -1221,8 +1237,8 @@ impl App {
         }
     }
 
-    /// Menu: treino contra o computador.
-    fn practice(&mut self) {
+    /// Menu: treino contra o computador (`rounds`: 1, 3 ou 5).
+    fn practice(&mut self, rounds: u8) {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
@@ -1232,21 +1248,24 @@ impl App {
         let color = sprite::PALETTE.iter().copied().find(|&c| c != mine).unwrap_or(sprite::PALETTE[0]);
         // o computador luta com o outro bichinho
         let kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
-        self.start_duel(Role::Practice, "Computador".into(), (color, kind), now);
+        let look = net::Look { color, size: self.cfg.size, kind, skin: sprite::Skin::None, wins: 0 };
+        self.start_duel(Role::Practice, "Computador".into(), look, Rules::new(rounds), now);
     }
 
-    /// Menu: chama um colega para um duelo.
-    fn invite_duel(&mut self, to: u64) {
+    /// Menu: chama um colega para um duelo (`rounds`: 1, 3 ou 5).
+    fn invite_duel(&mut self, to: u64, rounds: u8) {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
             return;
         }
         let name = self.peer_name(to);
+        let rules = Rules::new(rounds);
         let Some(lan) = self.lan.as_mut() else { return };
-        if lan.send_duel_ask(to, now) {
+        if lan.send_duel_ask(to, rules.rounds, now) {
             self.duel_out = Some((to, now + DUEL_ASK_MS));
-            self.home.sim.say(&format!("chamei {name} pro duelo! esperando…"), now);
+            self.duel_rounds = rules.rounds;
+            self.home.sim.say(&format!("chamei {name} pro duelo ({})! esperando…", rules.label()), now);
         }
     }
 
@@ -1255,22 +1274,27 @@ impl App {
             let line = format!("{} não aceitou o duelo…", self.peer_name(to));
             self.home.sim.say(&line, now);
         }
-        if self.duel_in.as_ref().is_some_and(|(_, _, until)| now >= *until) {
+        if self.duel_in.as_ref().is_some_and(|(_, _, until, _)| now >= *until) {
             self.duel_in = None;
         }
     }
 
     /// Chegou convite: se dá, pergunta (fora do relógio); se não, recusa na hora.
-    fn duel_asked(&mut self, from: u64, name: &str, look: Option<net::Look>, now: u64) {
+    fn duel_asked(&mut self, from: u64, name: &str, look: Option<net::Look>, rounds: u8, version: u8, now: u64) {
         let busy = self.duel_busy().is_some() || self.duel_in.is_some() || self.duel_out.is_some();
-        if busy {
+        if busy || version < net::DUEL_VERSION {
             if let Some(lan) = self.lan.as_mut() {
                 lan.send_duel_reply(from, false, now);
             }
-            self.home.sim.chat(&format!("{name} me chamou pro duelo, mas agora não dá"), now);
+            let line = if busy {
+                format!("{name} me chamou pro duelo, mas agora não dá")
+            } else {
+                format!("{name} me chamou pro duelo, mas o Clawd de lá precisa ser atualizado")
+            };
+            self.home.sim.chat(&line, now);
             return;
         }
-        self.duel_in = Some((from, look, now + DUEL_ASK_MS));
+        self.duel_in = Some((from, look, now + DUEL_ASK_MS, Rules::new(rounds).rounds));
         self.home.sim.say(&format!("{name} chamou pro duelo!"), now);
         unsafe { PostMessageW(self.tray, WM_DUEL_ASK, 0, 0) };
     }
@@ -1279,7 +1303,7 @@ impl App {
     fn answer_duel(&mut self, from: u64, accept: bool) {
         let now = self.now();
         let name = self.peer_name(from);
-        let Some((_, look, _)) = self.duel_in.take_if(|(id, _, _)| *id == from) else {
+        let Some((_, look, _, rounds)) = self.duel_in.take_if(|(id, _, _, _)| *id == from) else {
             if accept {
                 self.home.sim.say(&format!("o convite de {name} expirou…"), now);
             }
@@ -1296,15 +1320,23 @@ impl App {
             }
             return;
         }
-        self.start_duel(Role::Guest(from), name, foe_look(from, look), now);
+        self.start_duel(Role::Guest(from), name, foe_look(from, look), Rules::new(rounds), now);
     }
 
-    fn duel_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, now: u64) {
+    fn duel_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, version: u8, now: u64) {
         let asked = self.duel_out.take_if(|(id, _)| *id == from).is_some();
         if !accept {
             if asked {
                 self.home.sim.say(&format!("{name} não quis duelar agora…"), now);
             }
+            return;
+        }
+        if asked && version < net::DUEL_VERSION {
+            // versão antiga do outro lado: não dá para jogar o duelo novo
+            if let Some(lan) = self.lan.as_mut() {
+                lan.send_duel_quit(from, now);
+            }
+            self.home.sim.say(&format!("{name} precisa atualizar o Clawd para o duelo novo!"), now);
             return;
         }
         if !asked || self.duel_busy().is_some() {
@@ -1314,11 +1346,13 @@ impl App {
             }
             return;
         }
-        self.start_duel(Role::Host(from), name.to_string(), foe_look(from, look), now);
+        let rules = Rules::new(self.duel_rounds);
+        self.start_duel(Role::Host(from), name.to_string(), foe_look(from, look), rules, now);
     }
 
     /// Monta a arena em cima da barra de tarefas (no monitor onde o seu Clawd está) e começa.
-    fn start_duel(&mut self, role: Role, foe_name: String, (foe_color, foe_kind): (u32, sprite::Kind), now: u64) {
+    fn start_duel(&mut self, role: Role, foe_name: String, foe_look: net::Look, rules: Rules, now: u64) {
+        let (foe_color, foe_kind) = (foe_look.color, foe_look.kind);
         let Some(ring) = RingWin::new(CLASS) else { return };
         let foe_hwnd = clawd_window();
         if foe_hwnd.is_null() {
@@ -1341,9 +1375,17 @@ impl App {
         let me = if matches!(role, Role::Guest(_)) { 1 } else { 0 };
         let mut names = [self.cfg.name.clone(), foe_name.clone()];
         let mut colors = [self.cfg.body(), foe_color];
+        let mut titles = [skins::title(self.cfg.record.wins), skins::title(foe_look.wins)];
+        if foe_look.skin == sprite::Skin::Gold {
+            colors[1] = 0xffe8b923;
+        }
+        if self.cfg.skin == sprite::Skin::Gold {
+            colors[0] = 0xffe8b923;
+        }
         if me == 1 {
             names.swap(0, 1);
             colors.swap(0, 1);
+            titles.swap(0, 1);
         }
         let seed = now ^ (self.lan_id.rotate_left(17));
         let mut sim = Sim::new(&self.desk, scale, seed, now);
@@ -1351,6 +1393,7 @@ impl App {
         sim.hush();
         sim.body = foe_color;
         sim.kind = foe_kind;
+        sim.skin = foe_look.skin;
         sim.tag = Some(foe_name);
         sim.silent = self.cfg.silent;
         let foe = Body::new(foe_hwnd, sim, None);
@@ -1359,8 +1402,8 @@ impl App {
         self.home.sim.scale = scale;
         self.home.sim.tag = Some(self.cfg.name.clone());
         let host = !matches!(role, Role::Guest(_));
-        let game = host.then(|| Duel::new(now));
-        let view = Duel::new(now).view();
+        let game = host.then(|| Duel::with_rules(rules, now));
+        let view = Duel::with_rules(rules, now).view();
         let run = DuelRun {
             role,
             game,
@@ -1375,6 +1418,7 @@ impl App {
             pad: Pad::default(),
             names,
             colors,
+            titles,
             me,
             scale,
             ring_left,
@@ -1406,6 +1450,8 @@ impl App {
             d.pad.release_all();
         }
         d.ring.focused = focused;
+        // os comandos (↓ → + soco) dependem de para que lado o seu Clawd está virado
+        d.pad.facing = d.view.fighters[d.me].facing;
         let input = d.pad.input();
         let silent = now.saturating_sub(d.heard_at) > DUEL_SILENCE_MS;
         match d.role {
@@ -1460,7 +1506,8 @@ impl App {
         for i in 0..2 {
             let f = &d.view.fighters[i];
             let body = if i == d.me { &mut self.home } else { &mut d.foe };
-            let x = d.arena_left + f.x * d.scale;
+            // golpe forte: a arena treme
+            let x = d.arena_left + (f.x + d.view.shake) * d.scale;
             let feet = d.floor - f.y * d.scale;
             body.sim.pose(x, feet, f.facing, f.action, f.t, Some(f.hp), now);
             if f.say_n != d.said[i] {
@@ -1476,8 +1523,9 @@ impl App {
         let Some(d) = self.duel.as_mut() else { return };
         d.foe.draw(&self.desk, &mut self.text);
         let names = [d.names[0].as_str(), d.names[1].as_str()];
-        let info = ring::Info { names, colors: d.colors, me: d.me, focused: d.ring.focused, notice: d.notice.as_deref() };
-        d.ring.draw(d.scale, &d.view, &info, &mut self.text, d.ring_left, d.floor.round() as i32);
+        let info = ring::Info { names, colors: d.colors, titles: d.titles, me: d.me, focused: d.ring.focused, notice: d.notice.as_deref() };
+        let shake = (d.view.shake * d.scale).round() as i32;
+        d.ring.draw(d.scale, &d.view, &info, &mut self.text, d.ring_left + shake, d.floor.round() as i32);
         if !d.stacked {
             // o ringue acabou de aparecer: os Clawds vão para cima dele
             d.stacked = true;
@@ -1490,7 +1538,7 @@ impl App {
     fn duel_key(&mut self, hwnd: HWND, vk: u16, down: bool) -> bool {
         let now = self.now();
         let Some(d) = self.duel.as_mut().filter(|d| d.ring.hwnd == hwnd) else { return false };
-        match d.pad.key(vk, down) {
+        match d.pad.key(vk, down, now) {
             Some(Key::Quit) if down => {
                 self.quit_duel(false, now);
                 true
@@ -1523,6 +1571,10 @@ impl App {
                 if let (Some(to), Some(lan)) = (role.peer(), self.lan.as_mut()) {
                     lan.send_duel_quit(to, now);
                 }
+                // desistiu com a luta rolando: conta como derrota (no treino, não conta nada)
+                if matches!(role, Role::Guest(_)) && d.got > 0 && d.view.outcome.is_none() {
+                    d.view.outcome = Some(Outcome::Winner(1 - d.me));
+                }
                 self.end_duel(Some("saí do duelo".into()), now);
             }
         }
@@ -1545,10 +1597,39 @@ impl App {
                 Outcome::Draw => format!("empatei com {foe}!"),
             })
         });
+        let result = d.view.outcome.map(|o| match o {
+            Outcome::Winner(w) if w == d.me => skins::Result::Win,
+            Outcome::Winner(_) => skins::Result::Loss,
+            Outcome::Draw => skins::Result::Draw,
+        });
         drop(d);
         self.sync_own();
+        let unlocked = result.map(|r| self.cfg.record.record(practice, r)).unwrap_or_default();
+        if result.is_some() {
+            self.cfg.save();
+            self.sync_look();
+        }
+        let line = match unlocked.last() {
+            Some(skin) => Some(format!("liberei a skin {}! 🏆 (menu Skins)", skin.name())),
+            None => line,
+        };
         if let Some(line) = line {
             self.home.sim.say(&line, now);
+        }
+    }
+
+    /// Menu: escolhe uma skin (só as liberadas).
+    fn set_skin(&mut self, skin: sprite::Skin) {
+        let now = self.now();
+        if !self.cfg.record.unlocked(skin) {
+            return;
+        }
+        self.cfg.skin = skin;
+        self.cfg.save();
+        self.home.sim.skin = skin;
+        self.sync_look();
+        if skin != sprite::Skin::None {
+            self.home.sim.say("ficou bom?", now);
         }
     }
 
@@ -1735,7 +1816,7 @@ impl App {
                 if self.duel_out.is_some_and(|(to, _)| to == p.id) {
                     self.duel_out = None;
                 }
-                if self.duel_in.as_ref().is_some_and(|(from, _, _)| *from == p.id) {
+                if self.duel_in.as_ref().is_some_and(|(from, _, _, _)| *from == p.id) {
                     self.duel_in = None;
                 }
                 // o dono sumiu da rede (às vezes é só o Wi-Fi): o Clawd dele tenta voltar para casa
@@ -1774,7 +1855,8 @@ impl App {
                 sim.silent = self.cfg.silent;
                 sim.whip_mode = self.cfg.whip;
                 sim.online = true;
-                (sim.body, sim.kind) = foe_look(from.id, look);
+                let l = foe_look(from.id, look);
+                (sim.body, sim.kind, sim.skin) = (l.color, l.kind, l.skin);
                 sim.enter(&self.desk, flight, now);
                 sim.visit(now);
                 if let Some(text) = note {
@@ -1856,10 +1938,10 @@ impl App {
                     self.end_duel(Some(format!("perdi a conexão com {name}…")), now);
                 }
             }
-            Event::DuelAsk { from, look } => self.duel_asked(from.id, &from.name, look, now),
-            Event::DuelReply { from, accept, look } => self.duel_replied(from.id, &from.name, accept, look, now),
+            Event::DuelAsk { from, look, rounds, v } => self.duel_asked(from.id, &from.name, look, rounds, v, now),
+            Event::DuelReply { from, accept, look, v } => self.duel_replied(from.id, &from.name, accept, look, v, now),
             Event::DuelQuit { from } => {
-                if self.duel_in.as_ref().is_some_and(|(id, _, _)| *id == from.id) {
+                if self.duel_in.as_ref().is_some_and(|(id, _, _, _)| *id == from.id) {
                     self.duel_in = None;
                 }
                 if self.duel_out.is_some_and(|(id, _)| id == from.id) {
@@ -1874,6 +1956,9 @@ impl App {
                     Some((Role::Guest(id), d)) if id == from.id => {
                         // quem convidou saiu: se a luta já tinha começado, você ganha
                         let line = if d.got == 0 { format!("{} cancelou o duelo", from.name) } else { format!("{} saiu do duelo… venci!", from.name) };
+                        if d.got > 0 && d.view.outcome.is_none() {
+                            d.view.outcome = Some(Outcome::Winner(d.me));
+                        }
                         self.end_duel(Some(line), now);
                     }
                     _ => {}
@@ -2233,7 +2318,13 @@ impl App {
                     away.recalled_at.get_or_insert(now);
                 }
             }
-            cmd::PRACTICE => self.practice(),
+            cmd::PRACTICE => self.practice(1),
+            cmd::PRACTICE3 => self.practice(3),
+            cmd::PRACTICE5 => self.practice(5),
+            n if (cmd::SKIN..=cmd::SKIN + sprite::SKINS.len()).contains(&n) => {
+                let skin = if n == cmd::SKIN { sprite::Skin::None } else { sprite::SKINS[n - cmd::SKIN - 1] };
+                self.set_skin(skin);
+            }
             cmd::DUEL_QUIT => self.quit_duel(false, now),
             cmd::UPDATE_CHECK => self.start_update_check(true),
             cmd::UPDATE_INSTALL => self.start_install(),
@@ -2334,8 +2425,14 @@ fn icon_from(canvas: &Canvas, is_icon: bool, hot: (u32, u32)) -> HICON {
 }
 
 /// Cor e bichinho de um colega (versões antigas: cor sorteada, Clawd).
-fn foe_look(from: u64, look: Option<net::Look>) -> (u32, sprite::Kind) {
-    look.map_or((sprite::PALETTE[(from % sprite::PALETTE.len() as u64) as usize], sprite::Kind::Clawd), |l| (l.color, l.kind))
+fn foe_look(from: u64, look: Option<net::Look>) -> net::Look {
+    look.unwrap_or(net::Look {
+        color: sprite::PALETTE[(from % sprite::PALETTE.len() as u64) as usize],
+        size: 3,
+        kind: sprite::Kind::Clawd,
+        skin: sprite::Skin::None,
+        wins: 0,
+    })
 }
 
 /// Ícone da bandeja: o próprio Clawd (ou o gatinho), desenhado na hora.
@@ -2420,6 +2517,8 @@ fn show_menu() {
         dueling: bool,
         duel_blocked: bool,
         people: Vec<Person>,
+        skin: sprite::Skin,
+        record: skins::Record,
     }
     let Some(st) = with_app(|a| State {
         tray: a.tray,
@@ -2450,6 +2549,8 @@ fn show_menu() {
         dueling: a.duel.is_some(),
         duel_blocked: a.duel_busy().is_some() || a.duel_out.is_some(),
         people: a.people(),
+        skin: a.cfg.skin,
+        record: a.cfg.record,
     }) else {
         return;
     };
@@ -2500,8 +2601,22 @@ fn show_menu() {
             item(menu, MF_STRING, cmd::DUEL_QUIT, "Sair do duelo (Esc)");
         } else {
             let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
-            item(menu, MF_STRING | blocked, cmd::PRACTICE, "Treinar luta contra o computador 🎮 (você controla)");
+            let practice = CreatePopupMenu();
+            item(practice, MF_STRING, cmd::PRACTICE, "Luta única");
+            item(practice, MF_STRING, cmd::PRACTICE3, "Melhor de 3");
+            item(practice, MF_STRING, cmd::PRACTICE5, "Melhor de 5");
+            item(menu, MF_POPUP | blocked, practice as usize, "Treinar luta contra o computador 🎮 (você controla)");
         }
+        let skins_menu = CreatePopupMenu();
+        item(skins_menu, MF_STRING | MF_GRAYED, 0, &st.record.summary());
+        AppendMenuW(skins_menu, MF_SEPARATOR, 0, null());
+        item(skins_menu, MF_STRING | check(st.skin == sprite::Skin::None), cmd::SKIN, "Nenhuma");
+        for (i, skin) in sprite::SKINS.iter().enumerate() {
+            let open = st.record.unlocked(*skin);
+            let flags = MF_STRING | check(st.skin == *skin) | if open { 0 } else { MF_GRAYED };
+            item(skins_menu, flags, cmd::SKIN + 1 + i, &st.record.label(*skin));
+        }
+        item(menu, MF_POPUP, skins_menu as usize, "Skins 🏆 (vença duelos para liberar)");
         item(menu, MF_STRING | check(st.online), cmd::ONLINE, "Modo online (rede local)");
         if st.online {
             item(menu, MF_STRING | MF_GRAYED, 0, &st.online_line);
@@ -2518,7 +2633,11 @@ fn show_menu() {
                     item(sub, MF_STRING | busy, base + cmd::VISIT, "Mandar meu Clawd visitar");
                     item(sub, MF_STRING | busy, base + cmd::CHALLENGE, "Desafiar para batalha ⚔");
                     let duel_busy = if st.duel_blocked { MF_GRAYED } else { 0 };
-                    item(sub, MF_STRING | duel_busy, base + cmd::DUEL, "Chamar para um duelo 🎮 (vocês controlam)");
+                    let duel = CreatePopupMenu();
+                    item(duel, MF_STRING, base + cmd::DUEL, "Luta única");
+                    item(duel, MF_STRING, base + cmd::DUEL3, "Melhor de 3");
+                    item(duel, MF_STRING, base + cmd::DUEL5, "Melhor de 5");
+                    item(sub, MF_POPUP | duel_busy, duel as usize, "Chamar para um duelo 🎮 (vocês controlam)");
                     if person.guest_here {
                         item(sub, MF_STRING | busy, base + cmd::FIGHT, &format!("Batalhar com o Clawd de {} agora", person.name));
                     }
@@ -2608,7 +2727,13 @@ fn show_menu() {
                     with_app(|a| a.fight_now(id));
                 }
                 (cmd::DUEL, Some(id), _) => {
-                    with_app(|a| a.invite_duel(id));
+                    with_app(|a| a.invite_duel(id, 1));
+                }
+                (cmd::DUEL3, Some(id), _) => {
+                    with_app(|a| a.invite_duel(id, 3));
+                }
+                (cmd::DUEL5, Some(id), _) => {
+                    with_app(|a| a.invite_duel(id, 5));
                 }
                 (cmd::FORGET, _, Some(ip)) => {
                     with_app(|a| a.forget_ip(ip));
@@ -2626,14 +2751,16 @@ fn show_menu() {
 
 /// Chegou convite para duelo: pergunta se aceita.
 fn duel_invite_dialog() {
-    let Some((from, name)) = with_app(|a| a.duel_in.as_ref().map(|(id, _, _)| (*id, a.peer_name(*id)))).flatten() else {
+    let Some((from, name, rounds)) = with_app(|a| a.duel_in.as_ref().map(|(id, _, _, r)| (*id, a.peer_name(*id), *r))).flatten() else {
         return;
     };
     let text = format!(
-        "{name} chamou você para um duelo de Clawds! 🎮\n\n\
+        "{name} chamou você para um duelo de Clawds ({})! 🎮\n\n\
          Cada um controla o seu Clawd pelo teclado, e a luta aparece na tela dos dois, num ringue em cima da barra de tarefas.\n\n\
-         {}\n\nAceitar?",
-        ring::KEYS_HINT
+         {}\n{}\n\nAceitar?",
+        Rules::new(rounds).label(),
+        ring::KEYS_HINT,
+        ring::MOVES_HINT
     );
     let yes = ask_yes_no(&text);
     with_app(|a| a.answer_duel(from, yes));

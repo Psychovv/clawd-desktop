@@ -79,6 +79,25 @@ pub enum Action {
     Scissors,
     /// Tonto depois de levar um tombo.
     Dizzy,
+    // Duelo (jogo de luta)
+    /// Agachado em guarda.
+    Crouch,
+    /// Defesa agachada (pega golpe baixo).
+    LowBlock,
+    /// Soco agachado.
+    LowPunch,
+    /// Chute baixo, agachado (só defende agachado).
+    LowKick,
+    /// Gancho: sobe batendo (pega quem pula).
+    Uppercut,
+    /// Rasteira giratória (golpe baixo, derruba).
+    Sweep,
+    /// Solta a bola de laser (a bola é desenhada no ringue).
+    Fireball,
+    /// Super: concentra e solta o raio gigante.
+    Super,
+    /// Derrubado no chão, levantando.
+    Floored,
 }
 
 use Action::*;
@@ -164,6 +183,14 @@ pub const PUNCH_MS: u64 = 500;
 pub const KICK_MS: u64 = 700;
 pub const LASER_MS: u64 = 800;
 pub const SPIN_MS: u64 = 900;
+/// Golpes do duelo (jogo de luta): duração da animação.
+pub const LOW_PUNCH_MS: u64 = 320;
+pub const LOW_KICK_MS: u64 = 460;
+pub const UPPERCUT_MS: u64 = 650;
+pub const SWEEP_MS: u64 = 700;
+pub const FIREBALL_MS: u64 = 600;
+pub const SUPER_MS: u64 = 1100;
+pub const FLOORED_MS: u64 = 900;
 
 /// Duração de um pulinho (a animação usa o mesmo valor).
 pub const HOP_MS: u64 = 600;
@@ -216,7 +243,7 @@ pub fn pick_next(previous: Option<Action>, rand: &mut impl FnMut() -> f32, opts:
 /// Quanto tempo a ação dura, em ms. Andar, pular, cair e ser arrastado acabam por conta própria: `None`.
 pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
     let (min, max): (u64, u64) = match action {
-        Walk | Leap | Fall | Dangle | Guard | Run | Flee | Dash | Vault | Ride | Carry => return None,
+        Walk | Leap | Fall | Dangle | Guard | Run | Flee | Dash | Vault | Ride | Carry | Crouch | LowBlock => return None,
         Idle => (2500, 5000),
         Look => (3000, 4500),
         Inspect => (4000, 6500),
@@ -256,6 +283,13 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Taunt => (1200, 1600),
         Rock | Paper | Scissors => (2200, 2200),
         Dizzy => (1500, 2100),
+        LowPunch => (LOW_PUNCH_MS, LOW_PUNCH_MS),
+        LowKick => (LOW_KICK_MS, LOW_KICK_MS),
+        Uppercut => (UPPERCUT_MS, UPPERCUT_MS),
+        Sweep => (SWEEP_MS, SWEEP_MS),
+        Fireball => (FIREBALL_MS, FIREBALL_MS),
+        Super => (SUPER_MS, SUPER_MS),
+        Floored => (FLOORED_MS, FLOORED_MS),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }

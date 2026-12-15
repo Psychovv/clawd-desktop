@@ -25,6 +25,7 @@ mod rng;
 mod saude;
 mod setup;
 mod sim;
+mod skins;
 mod sprite;
 mod teams;
 mod update;

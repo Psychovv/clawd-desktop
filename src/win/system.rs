@@ -44,6 +44,10 @@ pub struct Config {
     pub update_checked: u64,
     /// Modo batalha: quando se encontram, às vezes brigam em vez de brincar.
     pub battle: bool,
+    /// Skin escolhida (das liberadas nos duelos).
+    pub skin: crate::sprite::Skin,
+    /// Vitórias e derrotas nos duelos.
+    pub record: crate::skins::Record,
 }
 
 impl Config {
@@ -52,7 +56,7 @@ impl Config {
     }
 
     pub fn look(&self) -> crate::net::Look {
-        crate::net::Look { color: self.body(), size: self.size, kind: self.kind }
+        crate::net::Look { color: self.body(), size: self.size, kind: self.kind, skin: self.skin, wins: self.record.wins }
     }
 
     fn path() -> std::path::PathBuf {
@@ -77,6 +81,11 @@ impl Config {
             color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
             kind: crate::sprite::Kind::from_id(v["pet"].as_str().unwrap_or("")),
             battle: v["battle"].as_bool().unwrap_or(false),
+            record: {
+                let n = |k: &str| v["duels"][k].as_u64().unwrap_or(0).min(1_000_000) as u32;
+                crate::skins::Record { wins: n("wins"), losses: n("losses"), practice_wins: n("practice"), streak: n("streak"), best_streak: n("best_streak") }
+            },
+            skin: crate::sprite::Skin::from_id(v["skin"].as_str().unwrap_or("")),
             update_checked: v["update_checked"].as_u64().unwrap_or(0),
             auto_visit: v["auto_visit"].as_bool().unwrap_or(false),
             manual: v["manual"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
@@ -85,7 +94,9 @@ impl Config {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle });
+        let r = &self.record;
+        let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

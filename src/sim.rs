@@ -490,6 +490,8 @@ pub struct Frame<'a> {
     pub body: u32,
     /// Qual bichinho (Clawd ou gatinho).
     pub kind: sprite::Kind,
+    /// Skin dos duelos (faixa, coroa…).
+    pub skin: sprite::Skin,
     /// Plaquinha em cima dele (o nome do dono, quando é visitante).
     pub tag: Option<&'a str>,
     /// Vida na batalha (0..1): barrinha em cima da cabeça.
@@ -563,6 +565,7 @@ pub struct Sim {
     /// Cor do corpo e plaquinha com o nome (visitantes do modo online).
     pub body: u32,
     pub kind: sprite::Kind,
+    pub skin: sprite::Skin,
     pub tag: Option<String>,
     /// Vida na batalha (0..1), quando está lutando.
     pub hp: Option<f32>,
@@ -660,6 +663,7 @@ impl Sim {
             online: false,
             body: sprite::ORANGE,
             kind: sprite::Kind::Clawd,
+            skin: sprite::Skin::None,
             tag: None,
             hp: None,
             away: false,
@@ -757,6 +761,7 @@ impl Sim {
             turbo: self.turbo(),
             body: self.body,
             kind: self.kind,
+            skin: self.skin,
             tag: self.tag.as_deref(),
             hp: self.hp,
         }

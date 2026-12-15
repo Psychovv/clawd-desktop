@@ -61,11 +61,12 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Dance => Tail::Up { h: 4, lean: st(ph(t, 800, 0), &[(0.0, -1.0), (0.5, 1.0)]), curl: true },
         Dangle => Tail::Hang { swing: (t as f32 / 1800.0 * std::f32::consts::TAU).sin() },
         Ouch | Hurt | Flee | Duck => Tail::Puff,
-        Run | Spin | Dash => Tail::Back { wave: sway(300, 1.0) },
-        Ko => Tail::Flat,
+        Run | Spin | Dash | Sweep | Uppercut => Tail::Back { wave: sway(300, 1.0) },
+        Ko | Floored => Tail::Flat,
         Dizzy => Tail::Up { h: 4, lean: sway(800, 1.0), curl: false },
         // briga e brincadeira: rabo em pé, a ponta chicoteando
-        Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors => {
+        Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
+        | LowKick | Fireball | Super => {
             Tail::Up { h: 4, lean: sway(380, 0.8), curl: false }
         }
     }
@@ -73,7 +74,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
 
 fn ears_for(action: Action, t: u64) -> Ears {
     match action {
-        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash => Ears::Flat,
+        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash | LowBlock | Floored | Fireball => Ears::Flat,
         Idle | Look | Read | Computer | Coffee | Walk if ph(t, 3700, 0) > 0.95 => Ears::Twitch,
         _ => Ears::Up,
     }
@@ -159,6 +160,7 @@ pub(super) fn body(pt: &mut Painter, p: &Pose, action: Action, t: u64, fur: u32)
             pt.rect(9.0 + fx, 8.0 + m - 0.7, 2.0, 0.7, PINK);
         }
     }
+    super::wear_head(pt, t, 3.0);
     if action == Read {
         book(pt, t);
     }

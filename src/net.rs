@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 use serde_json::{json, Value};
 
-use crate::duel::{self, FighterView, Input, Outcome, Stage, View};
+use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, Stage, View};
 
 /// Porta de todos os Clawds (precisa ser a mesma em todo mundo para se acharem).
 pub const PORT: u16 = 47474;
@@ -59,7 +59,15 @@ pub struct Look {
     pub size: u8,
     /// Qual bichinho (versões antigas não mandam: Clawd).
     pub kind: crate::sprite::Kind,
+    /// Skin liberada nos duelos (versões antigas não mandam: nenhuma).
+    pub skin: crate::sprite::Skin,
+    /// Duelos vencidos contra colegas (para o título no placar).
+    pub wins: u32,
 }
+
+/// Versão do duelo. A 2 tem rounds, combos, golpes especiais e defesa segurando para trás;
+/// quem tem a 1 (ou não manda) não consegue duelar com a 2.
+pub const DUEL_VERSION: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -78,8 +86,9 @@ pub enum Msg {
     Ack { id: u64, seq: u64 },
     Bye { id: u64 },
     /// Convite para um duelo (os dois controlam o seu Clawd pelo teclado).
-    DuelAsk { id: u64, seq: u64, name: String, look: Option<Look> },
-    DuelReply { id: u64, seq: u64, accept: bool, look: Option<Look> },
+    /// `rounds`: 1, 3 ou 5. `v`: versão do duelo de quem mandou.
+    DuelAsk { id: u64, seq: u64, name: String, look: Option<Look>, rounds: u8, v: u8 },
+    DuelReply { id: u64, seq: u64, accept: bool, look: Option<Look>, v: u8 },
     /// Saiu do duelo (desistiu, fechou, pausou).
     DuelQuit { id: u64, seq: u64 },
     /// Teclas de quem foi convidado, várias vezes por segundo (sem confirmação; `n` só cresce).
@@ -100,6 +109,12 @@ fn look_into(v: &mut Value, look: &Option<Look>) {
         if l.kind != crate::sprite::Kind::Clawd {
             v["pet"] = json!(l.kind.id());
         }
+        if l.skin != crate::sprite::Skin::None {
+            v["skin"] = json!(l.skin.id());
+        }
+        if l.wins > 0 {
+            v["wins"] = json!(l.wins);
+        }
     }
 }
 
@@ -108,6 +123,8 @@ fn look_from(v: &Value) -> Option<Look> {
         color: 0xff00_0000 | (c as u32 & 0xff_ffff),
         size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
         kind: crate::sprite::Kind::from_id(v.get("pet").and_then(Value::as_str).unwrap_or("")),
+        skin: crate::sprite::Skin::from_id(v.get("skin").and_then(Value::as_str).unwrap_or("")),
+        wins: v.get("wins").and_then(Value::as_u64).unwrap_or(0).min(1_000_000) as u32,
     })
 }
 
@@ -122,19 +139,45 @@ fn stage_code(s: Stage) -> u8 {
         Stage::Fight => 1,
         Stage::End => 2,
         Stage::Over => 3,
+        Stage::RoundEnd => 4,
     }
 }
 
 fn view_json(view: &View) -> Value {
     let f = |f: &FighterView| {
-        json!([short(f.x), short(f.y), f.facing, duel::action_code(f.action), f.t.min(60_000), short(f.hp), short(f.meter), f.say_n, f.say])
+        json!([short(f.x), short(f.y), f.facing, duel::action_code(f.action), f.t.min(60_000), short(f.hp), short(f.meter), f.say_n, f.say, f.hits, f.wins])
     };
     let outcome = match view.outcome {
         None => -1,
         Some(Outcome::Winner(w)) => w as i64,
         Some(Outcome::Draw) => 2,
     };
-    json!({ "st": stage_code(view.stage), "s": view.secs, "o": outcome, "f": [f(&view.fighters[0]), f(&view.fighters[1])] })
+    let finish = match view.finish {
+        None => -1,
+        Some(Finish::Ko) => 0,
+        Some(Finish::Perfect) => 1,
+        Some(Finish::Time) => 2,
+    };
+    let mut v = json!({
+        "st": stage_code(view.stage),
+        "s": view.secs,
+        "o": outcome,
+        "f": [f(&view.fighters[0]), f(&view.fighters[1])],
+        "rd": [view.round, view.need, view.stage_t.min(60_000), finish],
+    });
+    if !view.shots.is_empty() {
+        v["b"] = json!(view.shots.iter().map(|s| json!([short(s.x), s.dir, s.owner])).collect::<Vec<_>>());
+    }
+    if let Some(sp) = view.spark {
+        v["sp"] = json!([short(sp.x), short(sp.y), sp.kind, sp.age]);
+    }
+    if view.shake != 0.0 {
+        v["k"] = short(view.shake);
+    }
+    if let Some(w) = view.flash {
+        v["fl"] = json!(w);
+    }
+    v
 }
 
 fn view_from(v: &Value) -> Option<View> {
@@ -148,17 +191,45 @@ fn view_from(v: &Value) -> Option<View> {
             action: duel::action_from(a.get(3)?.as_u64()?),
             t: num(4)?.clamp(0.0, 60_000.0) as u64,
             hp: (num(5)? as f32).clamp(0.0, 1.0),
-            meter: (num(6)? as f32).clamp(0.0, 1.0),
+            meter: (num(6)? as f32).clamp(0.0, duel::MAX_METER),
             say_n: a.get(7)?.as_u64()? as u32,
             say: clean(a.get(8)?.as_str()?, MAX_TEXT),
+            hits: num(9).unwrap_or(0.0).clamp(0.0, 99.0) as u8,
+            wins: num(10).unwrap_or(0.0).clamp(0.0, 9.0) as u8,
         })
     };
     let f = v.get("f")?.as_array()?;
+    let rd = |i: usize| v.get("rd").and_then(|r| r.get(i)).and_then(Value::as_i64);
+    let shots = v
+        .get("b")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .take(2)
+                .filter_map(|s| {
+                    Some(ShotView {
+                        x: (s.get(0)?.as_f64()? as f32).clamp(-10.0, duel::ARENA_W + 10.0),
+                        dir: if s.get(1)?.as_i64()? < 0 { -1 } else { 1 },
+                        owner: (s.get(2)?.as_u64()? as usize).min(1),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let spark = v.get("sp").and_then(|s| {
+        Some(Spark {
+            x: (s.get(0)?.as_f64()? as f32).clamp(-10.0, duel::ARENA_W + 10.0),
+            y: (s.get(1)?.as_f64()? as f32).clamp(0.0, 200.0),
+            kind: s.get(2)?.as_u64()?.min(2) as u8,
+            age: s.get(3)?.as_u64()?.min(1000),
+        })
+    });
     Some(View {
         stage: match v.get("st")?.as_u64()? {
             0 => Stage::Countdown,
             1 => Stage::Fight,
             2 => Stage::End,
+            4 => Stage::RoundEnd,
             _ => Stage::Over,
         },
         secs: v.get("s")?.as_u64()?.min(999) as u32,
@@ -169,11 +240,25 @@ fn view_from(v: &Value) -> Option<View> {
             _ => None,
         },
         fighters: [fighter(f.first()?)?, fighter(f.get(1)?)?],
+        round: rd(0).unwrap_or(1).clamp(1, 9) as u8,
+        need: rd(1).unwrap_or(1).clamp(1, 5) as u8,
+        stage_t: rd(2).unwrap_or(0).clamp(0, 60_000) as u64,
+        finish: match rd(3) {
+            Some(0) => Some(Finish::Ko),
+            Some(1) => Some(Finish::Perfect),
+            Some(2) => Some(Finish::Time),
+            _ => None,
+        },
+        shots,
+        spark,
+        shake: v.get("k").and_then(Value::as_f64).unwrap_or(0.0).clamp(-4.0, 4.0) as f32,
+        flash: v.get("fl").and_then(Value::as_u64).map(|w| (w as usize).min(1)),
     })
 }
 
 fn input_json(i: &Input) -> Value {
-    let keys = i.left as u8 | (i.right as u8) << 1 | (i.block as u8) << 2;
+    // (o bit 4 era a defesa da versão 1)
+    let keys = i.left as u8 | (i.right as u8) << 1 | (i.down as u8) << 3;
     json!({ "k": keys, "tp": i.taps })
 }
 
@@ -184,7 +269,7 @@ fn input_from(v: &Value) -> Option<Input> {
     for (slot, x) in taps.iter_mut().zip(tp.iter()) {
         *slot = (x.as_u64()? & 0xff) as u8;
     }
-    Some(Input { left: keys & 1 != 0, right: keys & 2 != 0, block: keys & 4 != 0, taps })
+    Some(Input { left: keys & 1 != 0, right: keys & 2 != 0, down: keys & 8 != 0, taps })
 }
 
 fn flight_json(f: &Flight) -> Value {
@@ -238,13 +323,13 @@ pub fn encode(m: &Msg) -> String {
         Msg::Recall { id } => json!({ "t": "recall", "id": id_str(id) }),
         Msg::Ack { id, seq } => json!({ "t": "ack", "id": id_str(id), "seq": seq }),
         Msg::Bye { id } => json!({ "t": "bye", "id": id_str(id) }),
-        Msg::DuelAsk { id, seq, name, look } => {
-            let mut v = json!({ "t": "duel", "id": id_str(id), "seq": seq, "name": name });
+        Msg::DuelAsk { id, seq, name, look, rounds, v: ver } => {
+            let mut v = json!({ "t": "duel", "id": id_str(id), "seq": seq, "name": name, "r": rounds, "v": ver });
             look_into(&mut v, look);
             v
         }
-        Msg::DuelReply { id, seq, accept, look } => {
-            let mut v = json!({ "t": "duel-reply", "id": id_str(id), "seq": seq, "ok": accept });
+        Msg::DuelReply { id, seq, accept, look, v: ver } => {
+            let mut v = json!({ "t": "duel-reply", "id": id_str(id), "seq": seq, "ok": accept, "v": ver });
             look_into(&mut v, look);
             v
         }
@@ -304,13 +389,25 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
         "recall" => Msg::Recall { id },
         "ack" => Msg::Ack { id, seq: seq()? },
         "bye" => Msg::Bye { id },
-        "duel" => Msg::DuelAsk { id, seq: seq()?, name: text("name", MAX_NAME)?, look: look_from(&v) },
-        "duel-reply" => Msg::DuelReply { id, seq: seq()?, accept: v.get("ok")?.as_bool()?, look: look_from(&v) },
+        "duel" => Msg::DuelAsk {
+            id,
+            seq: seq()?,
+            name: text("name", MAX_NAME)?,
+            look: look_from(&v),
+            rounds: duel::Rules::new(v.get("r").and_then(Value::as_u64).unwrap_or(1).min(9) as u8).rounds,
+            v: version(&v),
+        },
+        "duel-reply" => Msg::DuelReply { id, seq: seq()?, accept: v.get("ok")?.as_bool()?, look: look_from(&v), v: version(&v) },
         "duel-quit" => Msg::DuelQuit { id, seq: seq()? },
         "di" => Msg::DuelInput { id, n: v.get("n")?.as_u64()? as u32, input: input_from(&v)? },
         "ds" => Msg::DuelState { id, n: v.get("n")?.as_u64()? as u32, view: view_from(&v)? },
         _ => return None,
     })
+}
+
+/// Versão do duelo de quem mandou (as antigas não mandam: 1).
+fn version(v: &Value) -> u8 {
+    v.get("v").and_then(Value::as_u64).unwrap_or(1).min(255) as u8
 }
 
 /// O que o seu Clawd conta quando volta da casa do colega.
@@ -359,8 +456,8 @@ pub enum Event {
     Recall { from: Peer },
     /// Ninguém confirmou o recebimento.
     Undelivered { kind: Kind, to: u64 },
-    DuelAsk { from: Peer, look: Option<Look> },
-    DuelReply { from: Peer, accept: bool, look: Option<Look> },
+    DuelAsk { from: Peer, look: Option<Look>, rounds: u8, v: u8 },
+    DuelReply { from: Peer, accept: bool, look: Option<Look>, v: u8 },
     DuelQuit { from: Peer },
     DuelInput { from: Peer, n: u32, input: Input },
     DuelState { from: Peer, n: u32, view: View },
@@ -410,7 +507,7 @@ impl Lan {
             peers: Vec::new(),
             manual: Vec::new(),
             broadcasts: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port)],
-            look: Look { color: crate::sprite::ORANGE, size: 3, kind: crate::sprite::Kind::Clawd },
+            look: Look { color: crate::sprite::ORANGE, size: 3, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0 },
             hosting: Vec::new(),
             gone: Vec::new(),
             seq: 0,
@@ -507,14 +604,14 @@ impl Lan {
     }
 
     /// Chama o colega para um duelo.
-    pub fn send_duel_ask(&mut self, to: u64, now: u64) -> bool {
+    pub fn send_duel_ask(&mut self, to: u64, rounds: u8, now: u64) -> bool {
         let (id, name, look) = (self.id, self.name.clone(), Some(self.look));
-        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelAsk { id, seq, name, look }, now)
+        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelAsk { id, seq, name, look, rounds, v: DUEL_VERSION }, now)
     }
 
     pub fn send_duel_reply(&mut self, to: u64, accept: bool, now: u64) -> bool {
         let (id, look) = (self.id, Some(self.look));
-        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelReply { id, seq, accept, look }, now)
+        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelReply { id, seq, accept, look, v: DUEL_VERSION }, now)
     }
 
     pub fn send_duel_quit(&mut self, to: u64, now: u64) -> bool {
@@ -687,14 +784,14 @@ impl Lan {
                     events.push(Event::Returned { from: peer, flight, pets, whips, won });
                 }
             }
-            Msg::DuelAsk { seq, look, .. } => {
+            Msg::DuelAsk { seq, look, rounds, v, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::DuelAsk { from: peer, look });
+                    events.push(Event::DuelAsk { from: peer, look, rounds, v });
                 }
             }
-            Msg::DuelReply { seq, accept, look, .. } => {
+            Msg::DuelReply { seq, accept, look, v, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::DuelReply { from: peer, accept, look });
+                    events.push(Event::DuelReply { from: peer, accept, look, v });
                 }
             }
             Msg::DuelQuit { seq, .. } => {
@@ -725,7 +822,7 @@ mod tests {
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![u64::MAX, 7]) },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![]) },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
-            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat }), battle: false },
+            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31 }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
             Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, won: None },
             Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, won: Some(true) },
@@ -734,16 +831,36 @@ mod tests {
             Msg::Recall { id: 9 },
             Msg::Ack { id: 9, seq: 4 },
             Msg::Bye { id: 9 },
-            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8, kind: crate::sprite::Kind::Clawd }) },
-            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: None },
-            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat }) },
-            Msg::DuelReply { id: 4, seq: 10, accept: false, look: None },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0 }), rounds: 3, v: DUEL_VERSION },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: None, rounds: 1, v: 1 },
+            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4 }), v: DUEL_VERSION },
+            Msg::DuelReply { id: 4, seq: 10, accept: false, look: None, v: 1 },
             Msg::DuelQuit { id: 4, seq: 11 },
-            Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, block: true, taps: [1, 255, 0, 3, 9, 2] } },
+            Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, down: true, taps: [1, 255, 0, 3, 9, 2, 7, 8, 9] } },
         ];
         for m in all {
             assert_eq!(decode(encode(&m).as_bytes()), Some(m));
         }
+    }
+
+    #[test]
+    fn duel_frames_carry_rounds_shots_and_sparks() {
+        let mut view = crate::duel::Duel::with_rules(crate::duel::Rules::new(3), 0).view();
+        view.stage = Stage::RoundEnd;
+        view.round = 2;
+        view.finish = Some(Finish::Perfect);
+        view.stage_t = 900;
+        view.fighters[0].hits = 4;
+        view.fighters[1].wins = 1;
+        view.fighters[1].meter = 1.5;
+        view.shots = vec![ShotView { x: 50.5, dir: -1, owner: 1 }];
+        view.spark = Some(Spark { x: 80.0, y: 8.0, kind: 2, age: 40 });
+        view.shake = -1.5;
+        view.flash = Some(1);
+        let bytes = encode(&Msg::DuelState { id: 5, n: 1, view: view.clone() });
+        assert!(bytes.len() < 400, "{} bytes: {bytes}", bytes.len());
+        let Some(Msg::DuelState { view: back, .. }) = decode(bytes.as_bytes()) else { panic!("{bytes}") };
+        assert_eq!(back, view);
     }
 
     #[test]
@@ -775,14 +892,14 @@ mod tests {
         let (mut a, mut b) = pair(47871);
         let mut now = 0;
         settle(&mut a, &mut b, &mut now);
-        assert!(a.send_duel_ask(2, now));
+        assert!(a.send_duel_ask(2, 3, now));
         let (ea, eb) = settle(&mut a, &mut b, &mut now);
-        assert_eq!(eb.iter().filter(|e| matches!(e, Event::DuelAsk { from, look: Some(_) } if from.name == "Ana")).count(), 1, "{eb:?}");
+        assert_eq!(eb.iter().filter(|e| matches!(e, Event::DuelAsk { from, look: Some(_), rounds: 3, v: DUEL_VERSION } if from.name == "Ana")).count(), 1, "{eb:?}");
         assert!(!ea.iter().any(|e| matches!(e, Event::Undelivered { .. })));
         assert!(b.send_duel_reply(1, true, now));
         b.send_duel_input(1, 1, &Input::default());
         let (ea, _) = settle(&mut a, &mut b, &mut now);
-        assert!(ea.iter().any(|e| matches!(e, Event::DuelReply { accept: true, .. })), "{ea:?}");
+        assert!(ea.iter().any(|e| matches!(e, Event::DuelReply { accept: true, v: DUEL_VERSION, .. })), "{ea:?}");
         assert!(ea.iter().any(|e| matches!(e, Event::DuelInput { n: 1, .. })), "{ea:?}");
     }
 
@@ -796,6 +913,7 @@ mod tests {
         settle(&mut host, &mut guest, &mut now);
         let mut game = Duel::new(now);
         let mut pad = Pad::default();
+        pad.facing = -1;
         let (mut remote, mut seen, mut sent) = (Input::default(), None::<View>, 0u32);
         let mut punched_at = None;
         for step in 0..400 {
@@ -804,7 +922,7 @@ mod tests {
             if step == 220 {
                 game.fighters[0].x = 60.0;
                 game.fighters[1].x = 78.0;
-                pad.key(0x4A, true);
+                pad.key(0x4A, true, now);
             }
             sent += 1;
             guest.send_duel_input(1, sent, &pad.input());
@@ -845,10 +963,15 @@ mod tests {
         let old = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
         assert!(matches!(old, Msg::Throw { look: None, .. }));
         let big = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","color":4294967295,"size":99,"f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
-        assert!(matches!(big, Msg::Throw { look: Some(Look { color: 0xffffffff, size: 8, kind: crate::sprite::Kind::Clawd }), .. }));
+        assert!(matches!(big, Msg::Throw { look: Some(Look { color: 0xffffffff, size: 8, kind: crate::sprite::Kind::Clawd, .. }), .. }));
         // bichinho que esta versão não conhece: vira o Clawd
         let odd = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","color":1,"pet":"dragao","f":{"side":"l","y":0.5,"vx":1,"vy":0}}"#).unwrap();
         assert!(matches!(odd, Msg::Throw { look: Some(Look { kind: crate::sprite::Kind::Clawd, .. }), .. }));
+        // convite da versão antiga: sem rounds, versão 1
+        let old = decode(br#"{"t":"duel","id":"1","seq":1,"name":"x"}"#).unwrap();
+        assert!(matches!(old, Msg::DuelAsk { rounds: 1, v: 1, .. }));
+        let odd = decode(br#"{"t":"duel","id":"1","seq":1,"name":"x","r":4,"v":2}"#).unwrap();
+        assert!(matches!(odd, Msg::DuelAsk { rounds: 5, v: 2, .. }));
         let wild = decode(br#"{"t":"throw","id":"1","seq":1,"name":"x","f":{"side":"l","y":9,"vx":99,"vy":-99}}"#).unwrap();
         let Msg::Throw { flight, .. } = wild else { panic!() };
         assert_eq!((flight.y, flight.vx, flight.vy), (1.0, 3.0, -3.0));
