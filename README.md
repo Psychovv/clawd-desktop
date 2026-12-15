@@ -72,6 +72,11 @@ Quando o seu Clawd e um visitante estão no mesmo chão do mesmo monitor, eles b
 um até o outro e acenam, dançam, pulam ("toca aqui!"), comemoram ou um faz malabarismo para o outro.
 Logo que a visita chega rola um "oi"; depois, a cada meio minuto mais ou menos.
 
+Eles também têm física entre si: arremesse um Clawd no outro e ele derruba o outro, que sai voando
+("ei!"); caia em cima da cabeça de um e ele quica como num trampolim; no chão eles se esbarram em vez
+de ficar um dentro do outro. Jogue o visitante com força contra a borda da tela e ele volta voando
+para casa.
+
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
 trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
 
