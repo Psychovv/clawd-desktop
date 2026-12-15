@@ -20,6 +20,7 @@ const BUBBLE_FILL: u32 = 0xfffbfaff;
 const BUBBLE_BORDER: u32 = 0xff2a2540;
 const BUBBLE_TEXT: u32 = 0xff1b1411;
 const TAG_FILL: u32 = 0xe02a2540;
+const HP_BACK: u32 = 0xe0201a2e;
 
 pub struct Placed {
     /// Canto de cima/esquerdo da janela na tela e o tamanho dela.
@@ -48,8 +49,10 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let mut w = body_w.max(2 * bw + 8);
     w += w & 1;
     let ox = (w as f32 / 2.0 - sprite_w / 2.0).round();
-    // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite).
-    let tip = |oy: f32| (oy + 4.0 * s).round() as i32;
+    // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite); na batalha, acima da
+    // barra de vida.
+    let head = if frame.hp.is_some() { 1.0 } else { 4.0 };
+    let tip = |oy: f32| (oy + head * s).round() as i32;
     let mut oy = (ABOVE * s).round();
     if bw > 0 && tip(oy) - tail - bh < 0 {
         oy += (bh + tail - tip(oy)) as f32;
@@ -80,9 +83,24 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         let pad = (font / 3).max(2);
         let (tw, th) = (mask.w as i32 + 2 * pad, mask.h as i32 + pad);
         let tx = (w - tw) / 2;
-        let ty1 = (oy + 4.0 * s).round() as i32;
+        let ty1 = (oy + head * s).round() as i32;
         canvas.rounded(tx, ty1 - th, tx + tw, ty1, 2, TAG_FILL, TAG_FILL);
         canvas.blit_mask(tx + pad, ty1 - th + pad / 2, &mask, 0xffffffff);
+    }
+
+    // barra de vida (batalha): verde, amarela, vermelha
+    if let Some(hp) = frame.hp {
+        let hp = hp.clamp(0.0, 1.0);
+        let bw = (16.0 * s).round() as i32;
+        let bx = (w - bw) / 2;
+        let (by0, by1) = ((oy + 2.0 * s).round() as i32, (oy + 4.0 * s).round() as i32);
+        canvas.fill(bx, by0, bx + bw, by1, HP_BACK);
+        let pad = (s / 2.0).round().max(1.0) as i32;
+        let color = if hp > 0.5 { 0xff4ade80 } else if hp > 0.25 { 0xfffacc15 } else { 0xffef4444 };
+        let fill_w = ((bw - 2 * pad) as f32 * hp).round() as i32;
+        if fill_w > 0 {
+            canvas.fill(bx + pad, by0 + pad, bx + pad + fill_w, by1 - pad, color);
+        }
     }
 
     let mut placed_bubble = None;
@@ -125,7 +143,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, tag: None }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, tag: None, hp: None }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);
@@ -140,6 +158,20 @@ mod tests {
         let foot_x = 500 + 5 * 3 + 1 - p.left;
         assert!(c.opaque_at(foot_x, p.h - 1));
         assert!(p.bubble.is_none());
+    }
+
+    #[test]
+    fn battle_shows_a_health_bar() {
+        let mut f = frame(500.0, None);
+        f.hp = Some(0.4);
+        let mut c = Canvas::new(1, 1);
+        let p = render(&mut c, &f, 3.0, &WORK, &mut Blocks);
+        let y = p.h - 16 * 3 + 3 * 3;
+        // metade esquerda pintada de amarelo (40%), a direita só o fundo
+        let left = c.px[(y as usize) * c.w + (p.w / 2 - 20) as usize];
+        let right = c.px[(y as usize) * c.w + (p.w / 2 + 20) as usize];
+        assert_eq!(left, 0xfffacc15);
+        assert_eq!(right >> 24, HP_BACK >> 24, "só o fundo escuro, meio transparente");
     }
 
     #[test]
