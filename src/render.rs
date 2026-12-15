@@ -51,7 +51,8 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let ox = (w as f32 / 2.0 - sprite_w / 2.0).round();
     // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite); na batalha, acima da
     // barra de vida.
-    let head = if frame.hp.is_some() { 1.0 } else { 4.0 };
+    let crown = frame.kind.head_top();
+    let head = if frame.hp.is_some() { crown - 5.0 } else { crown - 2.0 };
     let tip = |oy: f32| (oy + head * s).round() as i32;
     let mut oy = (ABOVE * s).round();
     if bw > 0 && tip(oy) - tail - bh < 0 {
@@ -70,6 +71,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     {
         let mut p = Painter::new(canvas, ox, oy, s, frame.flip);
         p.body = frame.body;
+        p.kind = frame.kind;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
@@ -93,7 +95,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         let hp = hp.clamp(0.0, 1.0);
         let bw = (16.0 * s).round() as i32;
         let bx = (w - bw) / 2;
-        let (by0, by1) = ((oy + 2.0 * s).round() as i32, (oy + 4.0 * s).round() as i32);
+        let (by0, by1) = ((oy + (crown - 4.0) * s).round() as i32, (oy + (crown - 2.0) * s).round() as i32);
         canvas.fill(bx, by0, bx + bw, by1, HP_BACK);
         let pad = (s / 2.0).round().max(1.0) as i32;
         let color = if hp > 0.5 { 0xff4ade80 } else if hp > 0.25 { 0xfffacc15 } else { 0xffef4444 };
@@ -143,7 +145,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, tag: None, hp: None }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, tag: None, hp: None }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);

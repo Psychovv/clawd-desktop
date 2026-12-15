@@ -102,7 +102,8 @@ impl Film {
                 self.bin.extend_from_slice(&px.to_le_bytes());
             }
             // topo da cabeça (com a barra de vida, um pouco acima)
-            let head = s.feet - (sprite::H - if f.hp.is_some() { 1.0 } else { 4.0 }) * SCALE;
+            let top = f.kind.head_top();
+            let head = s.feet - (sprite::H - if f.hp.is_some() { top - 5.0 } else { top - 2.0 }) * SCALE;
             let (text, kind) = match (bubble, tag) {
                 (Some(b), _) => (b, "b"),
                 (None, Some(t)) => (t, "t"),
@@ -204,9 +205,15 @@ fn battle_scene(dir: &str) {
 }
 
 fn play_scene(dir: &str, name: &str, games: &[Game], two: bool, xa: f32, xb: f32, ok: impl Fn(&Play) -> bool) {
+    play_scene_with(dir, name, games, two, xa, xb, ok, |_, _| {});
+}
+
+#[allow(clippy::too_many_arguments)]
+fn play_scene_with(dir: &str, name: &str, games: &[Game], two: bool, xa: f32, xb: f32, ok: impl Fn(&Play) -> bool, setup: impl Fn(&mut Sim, &mut Sim)) {
     let d = desk(two);
     'seeds: for seed in 1..200 {
         let (mut a, mut b, t0) = pair(&d, xa, xb, seed);
+        setup(&mut a, &mut b);
         let mut film = Film::new();
         let mut t = t0;
         for &game in games {
@@ -310,6 +317,7 @@ fn demo_scenes() {
         match only.as_str() {
             "fisica" => physics_scene(&dir),
             "batalha" => battle_scene(&dir),
+            "gatinho" => cat_scene(&dir),
             _ => {}
         }
         return;
@@ -318,4 +326,20 @@ fn demo_scenes() {
     battle_scene(&dir);
     play_scene(&dir, "pega-pega", &[Game::Tag], true, 300.0, 420.0, |p| p.tags >= 2 && p.hops >= 1);
     play_scene(&dir, "brincadeiras", &[Game::Rps, Game::Leapfrog], false, 200.0, 420.0, |p| p.game != Game::Rps || p.score.iter().any(|&s| s == 2));
+    cat_scene(&dir);
+}
+
+/// O gatinho (laranja) brincando com o Clawd (azul): pega-pega pelas telas e pedra-papel-tesoura.
+fn cat_scene(dir: &str) {
+    let cat = |a: &mut Sim, b: &mut Sim| {
+        a.body = sprite::PALETTE[0];
+        b.kind = sprite::Kind::Cat;
+        b.body = sprite::ORANGE;
+    };
+    let ok = |p: &Play| match p.game {
+        Game::Tag => p.tags >= 2 && p.hops >= 1,
+        Game::Rps => p.score.iter().any(|&s| s == 2),
+        _ => true,
+    };
+    play_scene_with(dir, "gatinho", &[Game::Tag, Game::Rps], true, 300.0, 420.0, ok, cat);
 }
