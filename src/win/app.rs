@@ -563,7 +563,6 @@ impl App {
         if let Some(flight) = self.home.sim.take_exit() {
             self.throw_away(flight, now);
         }
-        self.home.draw(&self.desk, &mut self.text);
 
         let mut i = 0;
         while i < self.guests.len() {
@@ -575,8 +574,23 @@ impl App {
                 self.sync_own();
                 continue;
             }
-            g.draw(&self.desk, &mut self.text);
             i += 1;
+        }
+
+        // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
+        for g in self.guests.iter_mut() {
+            sim::collide(&mut self.home.sim, &mut g.sim, now);
+        }
+        for i in 0..self.guests.len() {
+            let (left, right) = self.guests.split_at_mut(i + 1);
+            for other in right {
+                sim::collide(&mut left[i].sim, &mut other.sim, now);
+            }
+        }
+
+        self.home.draw(&self.desk, &mut self.text);
+        for g in self.guests.iter_mut() {
+            g.draw(&self.desk, &mut self.text);
         }
 
         self.meet(now);
