@@ -299,6 +299,8 @@ struct App {
     next_meet: u64,
     first_meet: bool,
     fight: Option<Fight>,
+    /// Batalha pedida, esperando os dois ficarem no chão: (visitante, prazo).
+    fight_wait: Option<(u64, u64)>,
     update: Arc<Mutex<Option<UpdateMsg>>>,
     update_busy: bool,
     /// Procura pedida no menu (mostra o resultado mesmo se não tiver nada novo).
@@ -451,6 +453,7 @@ pub fn run() {
             next_meet: 0,
             first_meet: false,
             fight: None,
+            fight_wait: None,
             update: Arc::new(Mutex::new(None)),
             update_busy: false,
             update_manual: false,
@@ -598,6 +601,7 @@ impl App {
             i += 1;
         }
 
+        self.try_pending_fight(now);
         self.run_fight(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
@@ -720,6 +724,7 @@ impl App {
         }
         self.trip = None;
         self.home.sim.stay();
+        self.fight_wait = None;
         if self.fight.take().is_some() {
             self.home.sim.set_fight(false, now);
         }
@@ -813,15 +818,35 @@ impl App {
     /// Menu: "Batalhar com o Clawd de…" (ele está aqui).
     fn fight_now(&mut self, from: u64) {
         let now = self.now();
-        let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from)) else { return };
+        if self.fight.is_none() {
+            self.fight_wait = Some((from, now + 8000));
+        }
+    }
+
+    /// Batalha pedida: quem está em cima de janela desce; começa quando os dois estão no chão.
+    fn try_pending_fight(&mut self, now: u64) {
+        let Some((from, deadline)) = self.fight_wait else { return };
+        if self.fight.is_some() {
+            self.fight_wait = None;
+            return;
+        }
+        let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from)) else {
+            self.fight_wait = None;
+            return;
+        };
+        self.home.sim.come_down(now);
+        self.guests[i].sim.come_down(now);
         let ready = {
             let (h, g) = (&self.home.sim, &self.guests[i].sim);
-            h.can_meet(now) && g.can_meet(now) && sim::same_floor(h, g, &self.desk)
+            h.can_fight() && g.can_fight() && sim::same_floor(h, g, &self.desk)
         };
-        if self.fight.is_none() && ready {
+        if ready {
+            self.fight_wait = None;
             self.start_fight(i, now);
-        } else {
-            self.home.sim.say("agora não dá… (os dois no chão, de boa)", now);
+        } else if now >= deadline {
+            self.fight_wait = None;
+            let line = if self.home.sim.is_away() { "tô fora de casa agora!" } else { "não deu pra brigar agora… tenta de novo" };
+            self.home.sim.say(line, now);
         }
     }
 
@@ -1069,9 +1094,14 @@ impl App {
                 let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0, challenge: battle, won: None }));
                 body.size = Some(size);
                 self.guests.push(body);
-                // chegou visita: dá um oi logo que ela pousar
-                self.next_meet = now + 3000;
-                self.first_meet = true;
+                if battle {
+                    // veio desafiar: briga assim que os dois pousarem
+                    self.fight_wait = Some((from.id, now + 15_000));
+                } else {
+                    // chegou visita: dá um oi logo que ela pousar
+                    self.next_meet = now + 3000;
+                    self.first_meet = true;
+                }
                 self.sync_own();
             }
             Event::Returned { from, flight, pets, whips, won } => {
