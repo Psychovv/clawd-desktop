@@ -10,6 +10,8 @@ mod agents;
 mod battle;
 mod behavior;
 mod canvas;
+#[cfg(test)]
+mod demo;
 mod duel;
 mod geom;
 mod inbox;

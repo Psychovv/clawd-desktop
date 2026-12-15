@@ -7,6 +7,27 @@ agentes de IA estão fazendo (Claude Code, Cursor e Codex), inclusive dentro do 
 Feito para ser leve: um `.exe` de ~500 KB, em Rust, sem Electron e sem navegador embutido.
 Só redesenha quando o quadro muda e some sozinho quando um jogo ou vídeo está em tela cheia.
 
+**Batalha automática**: a briga anda pelos monitores. Quem está perdendo foge (até para cima das
+janelas) e o outro vai atrás.
+
+![Dois Clawds brigando pelos dois monitores: investida, especial, fuga e nocaute](docs/batalha.gif)
+
+**Pega-pega** pelas telas:
+
+![Pega-pega: um foge para o outro monitor e para cima das janelas, o outro corre atrás](docs/pega-pega.gif)
+
+<table>
+<tr>
+<td><b>Física entre eles</b>: carona na cabeça, arremesso, cair tonto e ir tirar satisfação<br><br>
+<img src="docs/fisica.gif" alt="Um Clawd cai na cabeça do outro e pega carona; depois é arremessado contra ele, que cai tonto e vai reclamar"></td>
+<td><b>Brincadeiras</b>: pedra-papel-tesoura e pula-sela<br><br>
+<img src="docs/brincadeiras.gif" alt="Dois Clawds jogam pedra-papel-tesoura e depois brincam de pula-sela"></td>
+</tr>
+</table>
+
+<sub>As animações saem da própria simulação do app, num desktop de mentira
+(`src/demo.rs` + `tools/demo_gif.py`).</sub>
+
 ## Como usar
 
 1. Na página **Releases**, abra a versão mais nova e baixe o `clawd.exe` em **Assets**
@@ -236,6 +257,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
+| `src/demo.rs`, `tools/demo_gif.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: golpes, defesa, vida, especial e o computador do treino |
 | `src/ring.rs` | O ringue e o placar do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
