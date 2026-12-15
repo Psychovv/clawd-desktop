@@ -27,6 +27,7 @@ use super::ring_win::RingWin;
 use super::text::GdiText;
 use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::battle::{Battle, End};
+use crate::play::{Game, Play};
 use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Stage, View};
 use crate::ring;
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
@@ -122,6 +123,14 @@ struct Fight {
     guest: u64,
     /// O visitante veio só para brigar: volta para casa logo depois.
     challenge: bool,
+}
+
+/// Brincadeira entre o seu Clawd (0) e um visitante (1): pega-pega, pedra-papel-tesoura…
+struct Playing {
+    play: Play,
+    guest: u64,
+    /// Quem chamou foi o seu Clawd (a brincadeira recebe os dois sempre na mesma ordem).
+    home_first: bool,
 }
 
 /// Seu Clawd está na tela de um colega.
@@ -383,6 +392,7 @@ struct App {
     next_meet: u64,
     first_meet: bool,
     fight: Option<Fight>,
+    playing: Option<Playing>,
     ghost_check_at: u64,
     /// Batalha pedida, esperando os dois ficarem no chão: (visitante, prazo).
     fight_wait: Option<(u64, u64)>,
@@ -543,6 +553,7 @@ pub fn run() {
             next_meet: 0,
             first_meet: false,
             fight: None,
+            playing: None,
             ghost_check_at: 0,
             fight_wait: None,
             duel: None,
@@ -709,6 +720,7 @@ impl App {
 
         self.try_pending_fight(now);
         self.run_fight(now);
+        self.run_play(now);
         self.run_duel(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
@@ -939,7 +951,7 @@ impl App {
 
     /// Seu Clawd e um visitante no mesmo chão: de vez em quando brincam juntos.
     fn meet(&mut self, now: u64) {
-        if self.guests.is_empty() || now < self.next_meet {
+        if self.guests.is_empty() || now < self.next_meet || self.playing.is_some() {
             return;
         }
         let home = &self.home.sim;
@@ -962,6 +974,13 @@ impl App {
             self.next_meet = now + 40_000 + (self.rng.next() * 30_000.0) as u64;
             return;
         }
+        // às vezes uma brincadeira de verdade: pega-pega, pedra-papel-tesoura, pula-sela
+        if !self.first_meet && self.rng.chance(0.45) {
+            let game = Game::ALL[((self.rng.next() * Game::ALL.len() as f32) as usize).min(Game::ALL.len() - 1)];
+            self.start_play(i, game, now);
+            self.next_meet = now + 40_000 + (self.rng.next() * 30_000.0) as u64;
+            return;
+        }
         let kind = if self.first_meet {
             Meet::Hello
         } else {
@@ -979,8 +998,52 @@ impl App {
         self.next_meet = now + 25_000 + (self.rng.next() * 25_000.0) as u64;
     }
 
+    /// Começa uma brincadeira entre o seu Clawd e o visitante `i` (às vezes é o visitante que chama).
+    fn start_play(&mut self, i: usize, game: Game, now: u64) {
+        let guest = &mut self.guests[i];
+        let Some(from) = guest.guest.as_ref().map(|g| g.from) else { return };
+        let name = guest.sim.tag.clone().unwrap_or_default();
+        let seed = from ^ now.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let home_first = self.rng.chance(0.5);
+        let play = if home_first {
+            Play::start(game, &mut self.home.sim, &mut guest.sim, &self.desk, (&self.cfg.name, &name), seed, now)
+        } else {
+            Play::start(game, &mut guest.sim, &mut self.home.sim, &self.desk, (&name, &self.cfg.name), seed, now)
+        };
+        self.playing = Some(Playing { play, guest: from, home_first });
+    }
+
+    /// Um quadro da brincadeira (se tiver).
+    fn run_play(&mut self, now: u64) {
+        let Some(p) = self.playing.as_mut() else { return };
+        let Some(guest) = self.guests.iter_mut().find(|g| g.guest.as_ref().is_some_and(|x| x.from == p.guest)) else {
+            // o visitante foi embora no meio
+            self.home.sim.set_script(false, Action::Idle, now);
+            self.playing = None;
+            return;
+        };
+        let done = if p.home_first {
+            p.play.tick(&mut self.home.sim, &mut guest.sim, &self.desk, now)
+        } else {
+            p.play.tick(&mut guest.sim, &mut self.home.sim, &self.desk, now)
+        };
+        if done {
+            self.playing = None;
+        }
+    }
+
+    /// Para a brincadeira (vai começar uma batalha ou um duelo).
+    fn end_play(&mut self, now: u64) {
+        let Some(p) = self.playing.take() else { return };
+        self.home.sim.set_script(false, Action::Idle, now);
+        if let Some(g) = self.guests.iter_mut().find(|g| g.guest.as_ref().is_some_and(|x| x.from == p.guest)) {
+            g.sim.set_script(false, Action::Idle, now);
+        }
+    }
+
     /// Começa a batalha entre o seu Clawd e o visitante `i`.
     fn start_fight(&mut self, i: usize, now: u64) {
+        self.end_play(now);
         let guest = &mut self.guests[i];
         let Some((from, challenge)) = guest.guest.as_mut().map(|g| (g.from, std::mem::take(&mut g.challenge))) else {
             return;
@@ -1010,6 +1073,8 @@ impl App {
             self.fight_wait = None;
             return;
         };
+        // brincando: para a brincadeira e vai brigar
+        self.end_play(now);
         self.home.sim.come_down(now);
         self.guests[i].sim.come_down(now);
         let ready = {
@@ -1169,6 +1234,7 @@ impl App {
             return;
         }
         self.fight_wait = None;
+        self.end_play(now);
         unsafe {
             if GetCapture() == self.home.hwnd {
                 ReleaseCapture();

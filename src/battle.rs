@@ -6,7 +6,6 @@
 //! Cada um tem 100 de vida; os golpes acertam no meio da animação.
 
 use crate::behavior::{self, Action};
-use crate::geom::Rect;
 use crate::rng::Rng;
 use crate::sim::{self, Desktop, Sim};
 
@@ -176,16 +175,9 @@ fn gap(a: &Sim, b: &Sim, d: &impl Desktop) -> f32 {
     (a.center() - b.center()).abs() / width(a, b)
 }
 
-/// `m` vai até ficar do lado de `o`: correndo, se estão no mesmo chão; pulando, se não.
+/// `m` vai até ficar do lado de `o`. Devolve se pulou.
 fn close_in(m: &mut Sim, o: &Sim, d: &impl Desktop, now: u64) -> bool {
-    let w = width(m, o);
-    let left = m.center() <= o.center();
-    let x = if left { o.x - w * 0.9 } else { o.x + w * 0.9 };
-    if sim::same_floor(m, o, d) {
-        m.run_to(d, x, if left { 1 } else { -1 }, Action::Guard, None, now);
-        return false;
-    }
-    m.hop_to(d, x, o.feet, now) || m.hop_to(d, o.x, o.feet, now)
+    m.chase(o, d, now)
 }
 
 /// Parados no mesmo chão: ficam de frente um para o outro.
@@ -497,7 +489,7 @@ impl Battle {
     /// `i` foge: para o outro monitor, para cima de uma janela, ou para o outro lado da tela.
     fn start_flee(&mut self, i: usize, a: &mut Sim, b: &mut Sim, d: &impl Desktop, now: u64) {
         let (f, p) = fighter(a, b, i);
-        let hopped = self.flee_hop(f, p, d, now);
+        let hopped = f.escape(p, d, now);
         f.chat(if self.rng.chance(0.5) { "socorro!" } else { "fui!" }, now);
         self.flee = Some(Flee { who: i, until: now + FLEE_MS, next: now + 500, hops: 0 });
         self.flee_ok_at = now + 25_000;
@@ -505,41 +497,6 @@ impl Battle {
         if hopped {
             self.beats.push(Beat::Hop);
         }
-    }
-
-    /// Escolhe para onde fugir e vai. Devolve se pulou (outro monitor ou janela).
-    fn flee_hop(&mut self, f: &mut Sim, p: &Sim, d: &impl Desktop, now: u64) -> bool {
-        let (w, h) = f.size();
-        let here = d.work_area(f.center(), f.feet - h / 2.0);
-        let others: Vec<Rect> = if f.multi_monitor { d.monitors().into_iter().filter(|m| *m != here).collect() } else { Vec::new() };
-        let roll = self.rng.next();
-        if !others.is_empty() && roll < 0.55 {
-            let m = others[((self.rng.next() * others.len() as f32) as usize).min(others.len() - 1)];
-            let x = m.left + 8.0 + self.rng.next() * (m.width() - w - 16.0).max(0.0);
-            if f.hop_to(d, x, m.bottom, now) {
-                return true;
-            }
-        }
-        if roll < 0.85 {
-            // uma janela alta o bastante neste monitor, longe do perseguidor
-            let spots: Vec<(f32, f32)> = d
-                .windows()
-                .iter()
-                .filter(|win| win.rect.width() > w * 1.6 && win.rect.top > here.top + h + 20.0 && win.rect.top < here.bottom - h)
-                .filter(|win| win.rect.left < here.right && win.rect.right > here.left)
-                .map(|win| (win.rect.left + 4.0 + self.rng.next() * (win.rect.width() - w - 8.0), win.rect.top))
-                .filter(|&(x, top)| (x - p.x).abs() > w * 2.0 || (top - p.feet).abs() > h)
-                .collect();
-            if let Some(&(x, top)) = spots.get(((self.rng.next() * spots.len() as f32) as usize).min(spots.len().saturating_sub(1))) {
-                if f.hop_to(d, x, top, now) {
-                    return true;
-                }
-            }
-        }
-        // corre para o lado mais longe do perseguidor
-        let target = if p.center() > f.center() { f.x - 2000.0 } else { f.x + 2000.0 };
-        f.flee_to(d, target, now);
-        false
     }
 
     /// Fuga em andamento: o perseguidor vai atrás; alcançou, a briga volta. Devolve se ainda
@@ -561,7 +518,7 @@ impl Battle {
         if caught && f.settled() && p.settled() {
             // escapa de novo
             fl.hops += 1;
-            if self.flee_hop(f, p, d, now) {
+            if f.escape(p, d, now) {
                 self.beats.push(Beat::Hop);
             }
             f.chat("não me pega!", now);
@@ -587,6 +544,7 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::Rect;
     use crate::sim::Win;
 
     /// Dois monitores lado a lado e duas janelas no da esquerda.

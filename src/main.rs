@@ -14,6 +14,7 @@ mod duel;
 mod geom;
 mod inbox;
 mod net;
+mod play;
 mod render;
 mod ring;
 mod rng;

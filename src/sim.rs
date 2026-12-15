@@ -1124,6 +1124,65 @@ impl Sim {
         matches!(self.place, Place::Perch { .. })
     }
 
+    /// Vai até ficar do lado de `o`: correndo, se estão no mesmo chão; pulando, se não.
+    /// Devolve se pulou.
+    pub fn chase(&mut self, o: &Sim, d: &impl Desktop, now: u64) -> bool {
+        let w = (self.size().0 + o.size().0) / 2.0;
+        let left = self.center() <= o.center();
+        let x = if left { o.x - w * 0.9 } else { o.x + w * 0.9 };
+        if same_floor(self, o, d) {
+            self.run_to(d, x, if left { 1 } else { -1 }, self.rest, None, now);
+            return false;
+        }
+        self.hop_to(d, x, o.feet, now) || self.hop_to(d, o.x, o.feet, now)
+    }
+
+    /// Foge de `o`: para outro monitor, para cima de uma janela longe dele, ou correndo para o
+    /// lado mais longe. Devolve se pulou.
+    pub fn escape(&mut self, o: &Sim, d: &impl Desktop, now: u64) -> bool {
+        let (w, h) = self.size();
+        let here = self.work(d);
+        let others: Vec<Rect> = if self.multi_monitor { d.monitors().into_iter().filter(|m| *m != here).collect() } else { Vec::new() };
+        let roll = self.rng.next();
+        let pick = |rng: &mut Rng, n: usize| ((rng.next() * n as f32) as usize).min(n.saturating_sub(1));
+        if !others.is_empty() && roll < 0.55 {
+            let m = others[pick(&mut self.rng, others.len())];
+            let x = m.left + 8.0 + self.rng.next() * (m.width() - w - 16.0).max(0.0);
+            if self.hop_to(d, x, m.bottom, now) {
+                return true;
+            }
+        }
+        if roll < 0.85 {
+            // uma janela neste monitor, com espaço em cima e longe de quem persegue
+            let wins: Vec<Rect> = d
+                .windows()
+                .iter()
+                .map(|win| win.rect)
+                .filter(|r| r.width() > w * 1.6 && r.top > here.top + h + 20.0 && r.top < here.bottom - h && r.left < here.right && r.right > here.left)
+                .collect();
+            let spots: Vec<(f32, f32)> = wins
+                .iter()
+                .map(|r| (r.left + 4.0 + self.rng.next() * (r.width() - w - 8.0), r.top))
+                .filter(|&(x, top)| (x - o.x).abs() > w * 2.0 || (top - o.feet).abs() > h)
+                .collect();
+            if !spots.is_empty() {
+                let (x, top) = spots[pick(&mut self.rng, spots.len())];
+                if self.hop_to(d, x, top, now) {
+                    return true;
+                }
+            }
+        }
+        // corre para o lado mais longe de quem persegue
+        let target = if o.center() > self.center() { self.x - 4000.0 } else { self.x + 4000.0 };
+        self.flee_to(d, target, now);
+        false
+    }
+
+    /// Pula-sela por cima de `o` (que está do lado).
+    pub fn leapfrog(&mut self, o: &Sim, now: u64) {
+        self.vault_over(o, now);
+    }
+
     /// Duelo: quem manda é o jogador (o `duel`). Saindo, cai até o chão e volta à vida normal.
     pub fn set_puppet(&mut self, on: bool, now: u64) {
         self.puppet = on;
