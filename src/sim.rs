@@ -708,7 +708,8 @@ impl Sim {
             && self.place == Place::Ground
             && !behavior::airborne(self.action)
             && !matches!(self.action, Action::Land | Action::Pet | Action::Ouch | Action::Sleep)
-            && self.leave_at.is_none()
+            // visitante sempre tem hora para ir embora: só atrapalha se for logo
+            && self.leave_at.map_or(true, |t| t > now + 10_000)
             && self.then.is_none()
             && self.exit.is_none()
             && now >= self.no_exit_until
@@ -720,6 +721,29 @@ impl Sim {
 
     pub fn fighting(&self) -> bool {
         self.fight
+    }
+
+    /// Pode começar uma batalha pedida (menu ou desafio): basta estar aqui, no chão, sem voar.
+    /// Agente trabalhando ou balão aberto não impedem (a batalha foi pedida).
+    pub fn can_fight(&self) -> bool {
+        !self.fight
+            && !self.away
+            && self.drag.is_none()
+            && self.place == Place::Ground
+            // pousando no chão já serve (senão ele pode pular para uma janela logo depois)
+            && !behavior::airborne(self.action)
+            && self.exit.is_none()
+    }
+
+    /// Está em cima de uma janela: desce para o chão (para poder brigar).
+    pub fn come_down(&mut self, now: u64) {
+        if let Place::Perch { rect, .. } = self.place {
+            if !behavior::airborne(self.action) && self.drag.is_none() {
+                self.fall(now);
+                // começa já abaixo do topo da janela, para não pousar nela de novo
+                self.feet = rect.top + 1.0;
+            }
+        }
     }
 
     /// Entra ou sai do modo luta. Saindo, volta à vida normal no próximo quadro.
@@ -1703,6 +1727,40 @@ mod tests {
         let (bl, _, br, _) = hitbox(&b);
         assert!(ar.min(br) - al.max(bl) <= 0.0, "ainda sobrepostos");
         assert!(a.x < b.x);
+    }
+
+    #[test]
+    fn a_visitor_with_time_left_is_free_to_play_and_fight() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut a, mut b, t) = pair_on_floor(&d);
+        b.online = true;
+        b.visit(t);
+        assert!(b.can_meet(t), "visitante recém-chegado tem que poder brincar");
+        // indo embora já já: não começa brincadeira
+        b.leave(t + 5000);
+        assert!(!b.can_meet(t));
+        // batalha pedida: agente trabalhando e balão aberto não impedem
+        a.say("compilando…", t);
+        assert!(!a.can_meet(t) && a.can_fight());
+    }
+
+    #[test]
+    fn coming_down_from_a_window_to_fight() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        sim.place = Place::Perch { id: 7, rect: Rect::new(400.0, 300.0, 1300.0, 900.0) };
+        sim.feet = 300.0;
+        sim.start(Action::Idle, 0);
+        assert!(!sim.can_fight());
+        sim.come_down(0);
+        let mut t = 0;
+        while !sim.can_fight() && t < 4000 {
+            t += 16;
+            sim.tick(&d, t);
+        }
+        assert!(sim.can_fight(), "não desceu ({:?})", sim.action());
+        assert_eq!(sim.feet, 1040.0, "desceu até o chão, não para a mesma janela");
     }
 
     #[test]
