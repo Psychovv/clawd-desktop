@@ -61,8 +61,10 @@ pub enum Msg {
     Hi { id: u64, name: String },
     /// `note`: recado que o Clawd leva junto.
     /// `look`: cor e tamanho (versões antigas não mandam).
-    Throw { id: u64, seq: u64, name: String, flight: Flight, note: Option<String>, look: Option<Look> },
-    Back { id: u64, seq: u64, flight: Flight, pets: u32, whips: u32 },
+    /// `battle`: veio desafiar para uma batalha.
+    Throw { id: u64, seq: u64, name: String, flight: Flight, note: Option<String>, look: Option<Look>, battle: bool },
+    /// `won`: resultado da batalha lá (se teve).
+    Back { id: u64, seq: u64, flight: Flight, pets: u32, whips: u32, won: Option<bool> },
     Say { id: u64, text: String },
     /// Recado direto (o seu Clawd não pôde levar), com confirmação.
     Note { id: u64, seq: u64, text: String },
@@ -98,8 +100,11 @@ pub fn encode(m: &Msg) -> String {
     let id_str = |id: &u64| id.to_string();
     let v = match m {
         Msg::Hi { id, name } => json!({ "t": "hi", "v": 1, "id": id_str(id), "name": name }),
-        Msg::Throw { id, seq, name, flight, note, look } => {
+        Msg::Throw { id, seq, name, flight, note, look, battle } => {
             let mut v = json!({ "t": "throw", "id": id_str(id), "seq": seq, "name": name, "f": flight_json(flight) });
+            if *battle {
+                v["battle"] = json!(true);
+            }
             if let Some(l) = look {
                 v["color"] = json!(l.color & 0xff_ffff);
                 v["size"] = json!(l.size);
@@ -109,8 +114,12 @@ pub fn encode(m: &Msg) -> String {
             }
             v
         }
-        Msg::Back { id, seq, flight, pets, whips } => {
-            json!({ "t": "back", "id": id_str(id), "seq": seq, "f": flight_json(flight), "pets": pets, "whips": whips })
+        Msg::Back { id, seq, flight, pets, whips, won } => {
+            let mut v = json!({ "t": "back", "id": id_str(id), "seq": seq, "f": flight_json(flight), "pets": pets, "whips": whips });
+            if let Some(w) = won {
+                v["won"] = json!(w);
+            }
+            v
         }
         Msg::Say { id, text } => json!({ "t": "say", "id": id_str(id), "text": text }),
         Msg::Note { id, seq, text } => json!({ "t": "note", "id": id_str(id), "seq": seq, "text": text }),
@@ -142,8 +151,16 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
                 color: 0xff00_0000 | (c as u32 & 0xff_ffff),
                 size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
             }),
+            battle: v.get("battle").and_then(Value::as_bool).unwrap_or(false),
         },
-        "back" => Msg::Back { id, seq: seq()?, flight: flight_from(v.get("f")?)?, pets: count("pets"), whips: count("whips") },
+        "back" => Msg::Back {
+            id,
+            seq: seq()?,
+            flight: flight_from(v.get("f")?)?,
+            pets: count("pets"),
+            whips: count("whips"),
+            won: v.get("won").and_then(Value::as_bool),
+        },
         "say" => Msg::Say { id, text: text("text", MAX_TEXT).filter(|t| !t.is_empty())? },
         "note" => Msg::Note { id, seq: seq()?, text: text("text", MAX_NOTE).filter(|t| !t.is_empty())? },
         "recall" => Msg::Recall { id },
@@ -185,9 +202,9 @@ pub enum Event {
     PeerUp(Peer),
     PeerDown(Peer),
     /// O Clawd de um colega chegou na sua tela.
-    Arrive { from: Peer, name: String, flight: Flight, note: Option<String>, look: Option<Look> },
+    Arrive { from: Peer, name: String, flight: Flight, note: Option<String>, look: Option<Look>, battle: bool },
     /// O seu Clawd voltou da tela de um colega.
-    Returned { from: Peer, flight: Flight, pets: u32, whips: u32 },
+    Returned { from: Peer, flight: Flight, pets: u32, whips: u32, won: Option<bool> },
     Say { from: Peer, text: String },
     /// Recado de um colega.
     Note { from: Peer, text: String },
@@ -282,11 +299,11 @@ impl Lan {
     }
 
     /// Manda o seu Clawd para a tela do colega.
-    pub fn send_throw(&mut self, to: u64, flight: Flight, note: Option<&str>, now: u64) -> bool {
+    pub fn send_throw(&mut self, to: u64, flight: Flight, note: Option<&str>, battle: bool, now: u64) -> bool {
         let (id, name) = (self.id, self.name.clone());
         let note = note.map(|n| clean(n, MAX_NOTE)).filter(|n| !n.is_empty());
         let look = Some(self.look);
-        self.send_reliable(to, Kind::Throw, |seq| Msg::Throw { id, seq, name, flight, note, look }, now)
+        self.send_reliable(to, Kind::Throw, |seq| Msg::Throw { id, seq, name, flight, note, look, battle }, now)
     }
 
     /// Recado direto, sem o Clawd levar.
@@ -305,9 +322,9 @@ impl Lan {
     }
 
     /// Devolve o Clawd do colega para ele.
-    pub fn send_back(&mut self, to: u64, flight: Flight, pets: u32, whips: u32, now: u64) -> bool {
+    pub fn send_back(&mut self, to: u64, flight: Flight, pets: u32, whips: u32, won: Option<bool>, now: u64) -> bool {
         let id = self.id;
-        self.send_reliable(to, Kind::Back, |seq| Msg::Back { id, seq, flight, pets, whips }, now)
+        self.send_reliable(to, Kind::Back, |seq| Msg::Back { id, seq, flight, pets, whips, won }, now)
     }
 
     pub fn say(&self, to: u64, text: &str) {
@@ -429,9 +446,9 @@ impl Lan {
             true
         };
         match msg {
-            Msg::Throw { seq, name, flight, note, look, .. } => {
+            Msg::Throw { seq, name, flight, note, look, battle, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::Arrive { from: peer, name, flight, note, look });
+                    events.push(Event::Arrive { from: peer, name, flight, note, look, battle });
                 }
             }
             Msg::Note { seq, text, .. } => {
@@ -439,9 +456,9 @@ impl Lan {
                     events.push(Event::Note { from: peer, text });
                 }
             }
-            Msg::Back { seq, flight, pets, whips, .. } => {
+            Msg::Back { seq, flight, pets, whips, won, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::Returned { from: peer, flight, pets, whips });
+                    events.push(Event::Returned { from: peer, flight, pets, whips, won });
                 }
             }
             Msg::Say { text, .. } => events.push(Event::Say { from: peer, text }),
@@ -462,10 +479,12 @@ mod tests {
     fn messages_round_trip() {
         let all = [
             Msg::Hi { id: 1, name: "Vini".into() },
-            Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None },
-            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5 }) },
+            Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
+            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5 }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
-            Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5 },
+            Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, won: None },
+            Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, won: Some(true) },
+            Msg::Throw { id: 7, seq: 7, name: "Vini".into(), flight: F, note: None, look: None, battle: true },
             Msg::Say { id: 2, text: "o Claude do Vini terminou!".into() },
             Msg::Recall { id: 9 },
             Msg::Ack { id: 9, seq: 4 },
@@ -523,16 +542,16 @@ mod tests {
         assert!(eb.iter().any(|e| matches!(e, Event::PeerUp(p) if p.name == "Ana")), "{eb:?}");
         assert!(ea.iter().any(|e| matches!(e, Event::PeerUp(p) if p.name == "Beto")), "{ea:?}");
 
-        assert!(a.send_throw(2, F, None, now));
+        assert!(a.send_throw(2, F, None, false, now));
         let (ea, eb) = settle(&mut a, &mut b, &mut now);
         let arrivals: Vec<_> = eb.iter().filter(|e| matches!(e, Event::Arrive { .. })).collect();
         assert_eq!(arrivals.len(), 1, "{eb:?}");
         assert!(!ea.iter().any(|e| matches!(e, Event::Undelivered { .. })));
         assert!(a.pending.is_empty(), "a confirmação chegou");
 
-        assert!(b.send_back(1, F, 1, 3, now));
+        assert!(b.send_back(1, F, 1, 3, Some(false), now));
         let (ea, _) = settle(&mut a, &mut b, &mut now);
-        assert!(ea.iter().any(|e| matches!(e, Event::Returned { pets: 1, whips: 3, .. })), "{ea:?}");
+        assert!(ea.iter().any(|e| matches!(e, Event::Returned { pets: 1, whips: 3, won: Some(false), .. })), "{ea:?}");
 
         b.bye();
         let (ea, _) = settle(&mut a, &mut b, &mut now);
@@ -545,7 +564,7 @@ mod tests {
         let mut now = 0;
         settle(&mut a, &mut b, &mut now);
         drop(b);
-        assert!(a.send_throw(2, F, None, now));
+        assert!(a.send_throw(2, F, None, false, now));
         let mut events = Vec::new();
         for _ in 0..RETRIES + 2 {
             now += RETRY_MS;
@@ -559,7 +578,7 @@ mod tests {
         let (mut a, mut b) = pair(47841);
         let mut now = 0;
         settle(&mut a, &mut b, &mut now);
-        assert!(a.send_throw(2, F, Some("bora almoçar?"), now));
+        assert!(a.send_throw(2, F, Some("bora almoçar?"), false, now));
         assert!(a.send_note(2, "café?", now));
         let (_, eb) = settle(&mut a, &mut b, &mut now);
         assert!(eb.iter().any(|e| matches!(e, Event::Arrive { note: Some(n), .. } if n == "bora almoçar?")), "{eb:?}");
