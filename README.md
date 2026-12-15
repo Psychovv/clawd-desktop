@@ -65,6 +65,11 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
   chicote, reagir aos agentes, modo online, conectar e desconectar, sair.
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
+- **Lembrar do ponto e do card** (ligado por padrão): em dia de semana, por volta das 8h05 ele avisa
+  para bater o ponto e dar play no card; perto das 11h55, ponto e pause (almoço); umas 13h05, ponto e
+  play de novo; e lá pelas 17h, ponto e pause para ir embora. O horário varia uns minutinhos a cada
+  dia. Se o PC estava desligado na hora, ele avisa quando você voltar (até uma hora depois). Insiste
+  mais duas vezes até você clicar nele ou no balão.
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
   12 segundos, com risquinhos de velocidade.
@@ -267,6 +272,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 
 | Arquivo | O que faz |
 | --- | --- |
+| `src/ponto.rs` | Lembrete de bater o ponto e dar play/pause no card |
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |

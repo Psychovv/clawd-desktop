@@ -771,6 +771,14 @@ impl Sim {
         self.bubble = Some((text.to_string(), now + NOTE_MS));
     }
 
+    /// Lembrete (ponto, card): fala mesmo no silencioso, fica mais tempo e acena.
+    pub fn remind(&mut self, text: &str, now: u64) {
+        self.note(text, now);
+        if !self.busy() {
+            self.start(Action::Wave, now);
+        }
+    }
+
     /// Fala por conta própria (o silencioso cala isto).
     pub fn chat(&mut self, text: &str, now: u64) {
         if !self.silent {

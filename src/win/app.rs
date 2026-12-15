@@ -14,7 +14,7 @@ use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
@@ -58,6 +58,7 @@ mod cmd {
     pub const MONITORS: usize = 4;
     pub const SILENT: usize = 5;
     pub const WHIP: usize = 6;
+    pub const PONTO: usize = 7;
     pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -375,6 +376,7 @@ struct App {
     inbox: PathBuf,
     last_inbox: u64,
     last_slow: u64,
+    ponto: crate::ponto::Ponto,
     last_windows: u64,
     last_topmost: u64,
     last_adapters: u64,
@@ -413,6 +415,17 @@ struct App {
 enum UpdateMsg {
     Checked(Result<Option<Release>, String>),
     Installed(Result<(), String>),
+}
+
+/// Hora local do Windows, para o lembrete do ponto.
+fn local_now() -> crate::ponto::Local {
+    let mut st: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut st) };
+    crate::ponto::Local {
+        day: st.wYear as u32 * 10_000 + st.wMonth as u32 * 100 + st.wDay as u32,
+        weekday: st.wDayOfWeek as u8,
+        minute: st.wHour * 60 + st.wMinute,
+    }
 }
 
 fn unix_now() -> u64 {
@@ -538,6 +551,7 @@ pub fn run() {
             inbox,
             last_inbox: 0,
             last_slow: 0,
+            ponto: Default::default(),
             last_windows: 0,
             last_topmost: 0,
             last_adapters: 0,
@@ -653,6 +667,12 @@ impl App {
                 self.start_update_check(false);
             }
             self.fullscreen = system::fullscreen_app();
+            // só confere com ele na tela: escondido, o aviso espera ele voltar (até uma hora)
+            if self.cfg.ponto && !self.cfg.paused && !self.fullscreen && self.duel.is_none() {
+                if let Some(text) = self.ponto.tick(local_now(), now) {
+                    self.home.sim.remind(text, now);
+                }
+            }
             let size = self.cfg.size;
             for b in self.bodies_mut() {
                 let (w, h) = b.sim.size();
@@ -791,6 +811,9 @@ impl App {
         if let Some((x0, y0, x1, y1)) = b.placed.as_ref().and_then(|p| p.bubble) {
             if x >= x0 && x < x1 && y >= y0 && y < y1 {
                 b.sim.hush();
+                if hwnd == self.home.hwnd {
+                    self.ponto.ack();
+                }
                 return;
             }
         }
@@ -806,6 +829,10 @@ impl App {
         let Some(i) = std::iter::once(&self.home).chain(self.guests.iter()).position(|b| b.hwnd == hwnd) else { return };
         let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
         let released = b.sim.release(&self.desk, now);
+        if i == 0 && released == Released::Pet && self.ponto.ack() {
+            self.home.sim.say("boa! 👍", now);
+        }
+        let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
         if let Some(g) = b.guest.as_mut() {
             match released {
                 Released::Pet => g.pets += 1,
@@ -1950,6 +1977,14 @@ impl App {
                 }
                 self.cfg.save();
             }
+            cmd::PONTO => {
+                self.cfg.ponto = !self.cfg.ponto;
+                self.cfg.save();
+                if !self.cfg.ponto {
+                    self.ponto.ack();
+                }
+                self.home.sim.say(if self.cfg.ponto { "deixa comigo: te aviso do ponto e do card!" } else { "beleza, sem lembrete do ponto" }, now);
+            }
             cmd::WHIP => {
                 self.cfg.whip = !self.cfg.whip;
                 let whip = self.cfg.whip;
@@ -2199,6 +2234,7 @@ fn show_menu() {
         monitors: bool,
         silent: bool,
         whip: bool,
+        ponto: bool,
         size: u8,
         color: u8,
         kind: sprite::Kind,
@@ -2223,6 +2259,7 @@ fn show_menu() {
         monitors: a.cfg.monitors,
         silent: a.cfg.silent,
         whip: a.cfg.whip,
+        ponto: a.cfg.ponto,
         size: a.cfg.size,
         color: a.cfg.color,
         kind: a.cfg.kind,
@@ -2272,6 +2309,7 @@ fn show_menu() {
         item(menu, MF_STRING | check(st.monitors), cmd::MONITORS, "Pular entre monitores");
         item(menu, MF_STRING | check(st.silent), cmd::SILENT, "Silencioso");
         item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
+        item(menu, MF_STRING | check(st.ponto), cmd::PONTO, "Lembrar do ponto e do card (8h, almoço, 13h, 17h)");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         if st.dueling {
