@@ -733,7 +733,7 @@ mod tests {
             Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2 }) },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None },
             Msg::DuelQuit { id: 4, seq: 11 },
-            Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, block: true, taps: [1, 255, 0, 3, 9] } },
+            Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, block: true, taps: [1, 255, 0, 3, 9, 2] } },
         ];
         for m in all {
             assert_eq!(decode(encode(&m).as_bytes()), Some(m));

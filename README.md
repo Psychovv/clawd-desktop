@@ -70,12 +70,30 @@ Menu **Colegas**: todo mundo que está online (e os IPs adicionados à mão, mes
 
 Quando o seu Clawd e um visitante estão no mesmo chão do mesmo monitor, eles brincam juntos: andam
 um até o outro e acenam, dançam, pulam ("toca aqui!"), comemoram ou um faz malabarismo para o outro.
-Logo que a visita chega rola um "oi"; depois, a cada meio minuto mais ou menos.
+Logo que a visita chega rola um "oi"; depois, a cada meio minuto mais ou menos. Às vezes a brincadeira
+é das grandes:
 
-Eles também têm física entre si: arremesse um Clawd no outro e ele derruba o outro, que sai voando
-("ei!"); caia em cima da cabeça de um e ele quica como num trampolim; no chão eles se esbarram em vez
-de ficar um dentro do outro. Jogue o visitante com força contra a borda da tela e ele volta voando
-para casa.
+- **Pega-pega**: um conta "3… 2… 1… já!" e corre atrás; o outro foge correndo, pula para o **outro
+  monitor** ou para **cima de uma janela**. Pegou, "tá com você!", e trocam. Dura uns 30 segundos.
+- **Pedra, papel e tesoura**: as mãos balançam e aparecem juntas; melhor de três.
+- **Pula-sela**: um agacha e o outro pula por cima, revezando, andando pelo chão (e voltam quando
+  chega na borda da tela).
+
+Eles também têm física entre si, e reagem um ao outro:
+
+- Arremesse um Clawd no outro e ele derruba o outro, que sai voando, **cai tonto** (estrelinhas) e
+  depois **vai tirar satisfação** ("ei! isso doeu!"). Quem foi derrubado às vezes pede desculpa, às
+  vezes foge.
+- Se o outro **vê** ele chegando devagar, pode **pegar no colo** (e depois põe no chão ou **arremessa**
+  longe) ou **desviar** (agacha ou pula).
+- Caia em cima da cabeça de um e ele quica como num trampolim, ou às vezes **fica de carona** na
+  cabeça e anda junto por um tempo.
+- Andando um contra o outro, às vezes um **pula por cima** (pula-sela) em vez de esbarrar; senão se
+  esbarram em vez de ficar um dentro do outro.
+- Perto um do outro, **olham um para o outro**, às vezes passeiam juntos, e se um cai tonto o outro
+  **vai ver se está tudo bem**.
+
+Jogue o visitante com força contra a borda da tela e ele volta voando para casa.
 
 ### Modo batalha ⚔
 
@@ -85,10 +103,19 @@ para casa.
 - **Modo batalha** (menu): quando eles se encontram, às vezes brigam em vez de brincar.
 
 Na luta os dois ficam em guarda (sobrancelha brava, punhos erguidos) com uma barra de vida em cima da
-cabeça e trocam golpes: **soco**, **voadora**, **laser dos olhos** e o **especial** (um tornado). Às vezes
-o outro **defende** com um escudo. Quem apanha pisca de branco e recua. No nocaute, o perdedor sai voando,
-cai achatado com olhos de X e estrelinhas girando, e o vencedor comemora. **Clique num lutador para
-torcer**: o próximo golpe dele fica mais forte (até 3 cliques acumulam).
+cabeça e trocam golpes: **soco**, **voadora**, **laser dos olhos**, o **especial** (um tornado que joga o
+outro para o alto) e o **agarrão**, que arremessa o outro longe (às vezes até o outro monitor). Às vezes
+o outro **defende** com um escudo. Quem apanha pisca de branco e recua. Às vezes um provoca ("é só
+isso?").
+
+A briga **anda pelas telas do PC onde começou**: de longe, um vem de **investida** (encontrão) ou de
+laser; quem está perdendo às vezes **foge** ("socorro!") para o outro monitor, para cima de uma janela
+ou para o outro lado da tela, e o outro **vai atrás** ("volta aqui!"), correndo ou pulando. Encurralado,
+a luta continua ali mesmo. Ninguém sai da tela para outro PC no meio da luta.
+
+No nocaute, o perdedor sai voando, cai achatado com olhos de X e estrelinhas girando, e o vencedor
+comemora. **Clique num lutador para torcer**: o próximo golpe dele fica mais forte (até 3 cliques
+acumulam).
 
 ### Duelo 🎮 (vocês controlam)
 
@@ -111,6 +138,7 @@ barras de vida, barra do especial e o tempo, e os dois Clawds lutam dentro dele.
 | **K** (ou X) | voadora: mais forte, alcança um pouco mais |
 | **L** (ou C) | laser dos olhos: alcance maior, recarrega em 1,5 s |
 | **I** (ou V) | especial (tornado): precisa da barra amarela cheia, que enche batendo e apanhando |
+| **U** (ou B) | agarrar e arremessar: passa pela defesa, mas tem que estar colado e o outro no chão (pular escapa) |
 | **Esc** | sair do duelo |
 
 Cada um tem 100 de vida e a luta dura até 90 segundos. Acabando o tempo, ganha quem tem mais vida.
@@ -205,11 +233,13 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | Arquivo | O que faz |
 | --- | --- |
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
-| `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes |
+| `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
+| `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
+| `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
 | `src/duel.rs` | Duelo controlado pelo teclado: golpes, defesa, vida, especial e o computador do treino |
 | `src/ring.rs` | O ringue e o placar do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
-| `src/sprite.rs` | A pixel art e as 26 animações |
+| `src/sprite.rs` | A pixel art e as 49 animações |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |

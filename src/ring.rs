@@ -19,7 +19,7 @@ const WHITE: u32 = 0xffffffff;
 const HINT: u32 = 0xffc9c3e6;
 const CALL: u32 = 0xfffacc15;
 
-pub const KEYS_HINT: &str = "A/D andar · W pular · S defender · J soco · K voadora · L laser · I especial · Esc sair";
+pub const KEYS_HINT: &str = "A/D andar · W pular · S defender · J soco · K voadora · L laser · I especial · U agarrar · Esc sair";
 
 pub struct Info<'a> {
     pub names: [&'a str; 2],

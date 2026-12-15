@@ -40,7 +40,9 @@ pub const PUNCH: usize = 1;
 pub const KICK: usize = 2;
 pub const LASER: usize = 3;
 pub const SPECIAL: usize = 4;
-pub const BUTTONS: usize = 5;
+/// Agarra e arremessa (passa pela defesa, mas tem que estar colado).
+pub const GRAB: usize = 5;
+pub const BUTTONS: usize = 6;
 
 /// O que o jogador está apertando. `taps` conta os toques de cada botão (dá a volta no 255),
 /// assim um toque rápido não se perde nem se repete, mesmo se um pacote da rede sumir.
@@ -58,7 +60,13 @@ enum Move {
     Kick,
     Laser,
     Spin,
+    /// Agarra; pegou, arremessa por cima da cabeça.
+    Throw,
 }
+
+/// Agarrão: quanto dura a pegada e o arremesso depois dela.
+const GRAB_MS: u64 = 380;
+const THROW_MS: u64 = 500;
 
 impl Move {
     fn action(self) -> Action {
@@ -67,6 +75,7 @@ impl Move {
             Move::Kick => Action::Kick,
             Move::Laser => Action::Laser,
             Move::Spin => Action::Spin,
+            Move::Throw => Action::Grab,
         }
     }
 
@@ -76,6 +85,7 @@ impl Move {
             Move::Kick => behavior::KICK_MS,
             Move::Laser => behavior::LASER_MS,
             Move::Spin => behavior::SPIN_MS,
+            Move::Throw => GRAB_MS + THROW_MS,
         }
     }
 
@@ -86,6 +96,7 @@ impl Move {
             Move::Kick => behavior::KICK_MS * 3 / 5,
             Move::Laser => behavior::LASER_MS / 2,
             Move::Spin => behavior::SPIN_MS * 3 / 5,
+            Move::Throw => GRAB_MS,
         }
     }
 
@@ -95,6 +106,7 @@ impl Move {
             Move::Kick => 11.0,
             Move::Laser => 9.0,
             Move::Spin => 22.0,
+            Move::Throw => 12.0,
         }
     }
 
@@ -105,6 +117,7 @@ impl Move {
             Move::Kick => 18.0,
             Move::Laser => 26.0,
             Move::Spin => 17.0,
+            Move::Throw => 11.0,
         }
     }
 
@@ -112,6 +125,8 @@ impl Move {
     fn height(self) -> f32 {
         match self {
             Move::Laser => 6.0,
+            // só pega quem está no chão (pular escapa)
+            Move::Throw => 3.0,
             _ => 12.0,
         }
     }
@@ -122,6 +137,7 @@ impl Move {
             Move::Kick => "voadora!",
             Move::Laser => "laser!",
             Move::Spin => "especial!!",
+            Move::Throw => "vem cá!",
         }
     }
 }
@@ -395,6 +411,11 @@ impl Duel {
                 KICK => Some(Move::Kick),
                 LASER if now >= f.laser_at => Some(Move::Laser),
                 SPECIAL if f.meter >= 1.0 => Some(Move::Spin),
+                GRAB if grounded => Some(Move::Throw),
+                GRAB => {
+                    f.queued = None;
+                    None
+                }
                 JUMP if grounded => {
                     f.vy = -JUMP_V;
                     f.y = 0.01;
@@ -531,12 +552,20 @@ impl Duel {
                 continue;
             }
             let toward_attacker = if att.center() >= def.center() { 1 } else { -1 };
-            let blocked = def.action == Action::Block && def.facing == toward_attacker;
+            // agarrão passa pela defesa
+            let blocked = s.mv != Move::Throw && def.action == Action::Block && def.facing == toward_attacker;
             let mut damage = s.mv.damage();
             if blocked {
                 damage /= if s.mv == Move::Spin { 2.0 } else { 4.0 };
             }
             let away = -(toward_attacker as f32);
+            if s.mv == Move::Throw {
+                // pegou: arremessa por cima da cabeça
+                let att = &mut self.fighters[a];
+                att.action = Action::Throw;
+                att.since = now;
+                att.shout("lá vai!");
+            }
             let def = &mut self.fighters[d];
             def.hp = (def.hp - damage.round()).max(0.0);
             def.meter = (def.meter + damage / 35.0).min(1.0);
@@ -563,7 +592,13 @@ impl Duel {
                 def.stun_until = now + STUN_MS;
                 def.since = now;
                 def.action = Action::Hurt;
-                if !def.grounded() {
+                if s.mv == Move::Throw {
+                    // sai voando para longe
+                    def.vx = away * 0.18;
+                    def.vy = -0.28;
+                    def.y = def.y.max(0.01);
+                    def.stun_until = now + STUN_MS + 250;
+                } else if !def.grounded() {
                     def.vy = def.vy.min(-0.1);
                 }
             }
@@ -618,7 +653,7 @@ impl Duel {
 /* ---------- Ações pela rede ---------- */
 
 /// Ações que aparecem num duelo, na ordem do código que vai pela rede.
-pub const ACTIONS: [Action; 12] = [
+pub const ACTIONS: [Action; 14] = [
     Action::Guard,
     Action::Walk,
     Action::Fall,
@@ -631,6 +666,9 @@ pub const ACTIONS: [Action; 12] = [
     Action::Hurt,
     Action::Ko,
     Action::Celebrate,
+    // novas no fim: quem tem a versão antiga só vê a guarda
+    Action::Grab,
+    Action::Throw,
 ];
 
 pub fn action_code(a: Action) -> u8 {
@@ -685,10 +723,15 @@ impl Bot {
         }
         if f.meter >= 1.0 && dist < 22.0 {
             self.tap(SPECIAL);
+        } else if dist < 20.0 && foe.action == Action::Block && self.rng.chance(0.5) {
+            // defendendo? agarra
+            self.tap(GRAB);
         } else if dist < 21.0 {
             let r = self.rng.next();
-            if r < 0.45 {
+            if r < 0.4 {
                 self.tap(PUNCH);
+            } else if r < 0.47 {
+                self.tap(GRAB);
             } else if r < 0.75 {
                 self.tap(KICK);
             } else if r < 0.85 {
@@ -858,6 +901,33 @@ mod tests {
     }
 
     #[test]
+    fn a_grab_goes_through_the_guard_and_throws_far() {
+        let (mut d, t) = ready(16.0);
+        let block = Input { block: true, ..Input::default() };
+        let t = run(&mut d, [Input::default(), block], t, 50);
+        let x0 = d.fighters[1].x;
+        let mut a = Input::default();
+        tap(&mut a, GRAB);
+        let t = run(&mut d, [a, block], t, GRAB_MS + 40);
+        assert_eq!(d.fighters[1].hp, MAX_HP - 12.0, "defender não adianta");
+        assert_eq!(d.fighters[0].action, Action::Throw);
+        assert!(d.fighters[1].y > 0.0, "saiu do chão");
+        run(&mut d, [Input::default(); 2], t, 1500);
+        assert!(d.fighters[1].x > x0 + 15.0, "voou longe: {} -> {}", x0, d.fighters[1].x);
+        assert_eq!(d.fighters[0].action, Action::Guard);
+        // de longe ou pulando, não pega
+        let (mut d, t) = ready(30.0);
+        run(&mut d, [a, Input::default()], t, 900);
+        assert_eq!(d.fighters[1].hp, MAX_HP);
+        let (mut d, t) = ready(16.0);
+        let t = run(&mut d, [a, Input::default()], t, 150);
+        let mut b = Input::default();
+        tap(&mut b, JUMP);
+        run(&mut d, [a, b], t, 900);
+        assert_eq!(d.fighters[1].hp, MAX_HP, "pulou e escapou");
+    }
+
+    #[test]
     fn a_knockout_ends_with_a_winner() {
         let (mut d, mut t) = ready(18.0);
         d.fighters[1].hp = 5.0;
@@ -941,7 +1011,7 @@ pub enum Key {
     Quit,
 }
 
-/// Teclas do duelo (códigos de tecla do Windows): WASD + JKLI, ou setas + espaço + ZXCV.
+/// Teclas do duelo (códigos de tecla do Windows): WASD + JKLIU, ou setas + espaço + ZXCVB.
 pub fn key_for(vk: u16) -> Option<Key> {
     Some(match vk {
         0x41 | 0x25 => Key::Left,                 // A, ←
@@ -952,6 +1022,7 @@ pub fn key_for(vk: u16) -> Option<Key> {
         0x4B | 0x58 => Key::Tap(KICK),            // K, X
         0x4C | 0x43 => Key::Tap(LASER),           // L, C
         0x49 | 0x56 => Key::Tap(SPECIAL),         // I, V
+        0x55 | 0x42 => Key::Tap(GRAB),            // U, B
         0x1B => Key::Quit,                        // Esc
         _ => return None,
     })
@@ -1015,6 +1086,7 @@ mod pad_tests {
         p.release_all();
         assert!(!p.input().left);
         assert_eq!(p.key(0x1B, true), Some(Key::Quit));
+        assert_eq!(p.key(0x55, true), Some(Key::Tap(GRAB)));
         assert_eq!(p.key(0x51, true), None);
     }
 }
