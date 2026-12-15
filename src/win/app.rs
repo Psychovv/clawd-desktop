@@ -1035,7 +1035,7 @@ impl App {
             self.fight = None;
             return;
         };
-        let Some(end) = fight.battle.tick(&mut self.home.sim, &mut guest.sim, now) else { return };
+        let Some(end) = fight.battle.tick(&mut self.home.sim, &mut guest.sim, &self.desk, now) else { return };
         if let (End::Winner(w), Some(g)) = (end, guest.guest.as_mut()) {
             g.won = Some(w == 1);
         }

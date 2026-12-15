@@ -98,6 +98,7 @@ fn hitbox(s: &Sim) -> (f32, f32, f32, f32) {
 
 /// Dois Clawds na mesma tela se esbarrando, só a física (sem reações espertas).
 /// Devolve o que aconteceu (para testes e sons futuros).
+#[cfg(test)]
 pub fn collide(a: &mut Sim, b: &mut Sim, now: u64) -> Bump {
     bump_into(a, b, now, false)
 }
@@ -598,6 +599,8 @@ pub struct Sim {
     fight: bool,
     /// Duelo: posição e ação vêm prontas de fora (`pose`); a simulação dele fica parada.
     puppet: bool,
+    /// Em batalha ou brincadeira comandada de fora: o que fazer quando acaba uma ação.
+    rest: Action,
     /// Identidade, para lembrar de outro Clawd (quem está de carona, quem derrubou quem).
     pub uid: u64,
     /// De carona ou no colo de outro Clawd.
@@ -683,6 +686,7 @@ impl Sim {
             bump_until: 0,
             fight: false,
             puppet: false,
+            rest: Action::Guard,
             uid: seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1,
             mount: None,
             carrying: None,
@@ -1057,6 +1061,67 @@ impl Sim {
             // pousando no chão já serve (senão ele pode pular para uma janela logo depois)
             && !behavior::airborne(self.action)
             && self.exit.is_none()
+    }
+
+    /// Brincadeira comandada de fora (pega-pega, pedra-papel-tesoura…): parecido com a batalha, mas
+    /// entre uma ação e outra ele fica `rest` (parado normal), sem barra de vida.
+    pub fn set_script(&mut self, on: bool, rest: Action, now: u64) {
+        self.set_fight(on, now);
+        self.rest = if on { rest } else { Action::Guard };
+    }
+
+    /// Corre até `x` (borda esquerda) no chão onde está e, chegando, vira para `facing` e faz `action`.
+    pub fn run_to(&mut self, d: &impl Desktop, x: f32, facing: i8, action: Action, line: Option<String>, now: u64) {
+        self.approach(d, x, facing, action, line, now);
+        if self.action == Action::Walk {
+            self.action = Action::Run;
+        }
+    }
+
+    /// Foge correndo até `x`, apavorado.
+    pub fn flee_to(&mut self, d: &impl Desktop, x: f32, now: u64) {
+        let (min_x, max_x, _) = self.bounds(d);
+        self.then = None;
+        self.walk_to = clamp(x, min_x, max_x);
+        self.facing = if self.walk_to > self.x { 1 } else { -1 };
+        self.start(Action::Flee, now);
+    }
+
+    /// Investida até `x`: corre bem rápido (encontrão).
+    pub fn dash_to(&mut self, d: &impl Desktop, x: f32, now: u64) {
+        let (min_x, max_x, _) = self.bounds(d);
+        self.then = None;
+        self.walk_to = clamp(x, min_x, max_x);
+        self.facing = if self.walk_to > self.x { 1 } else { -1 };
+        self.start(Action::Dash, now);
+    }
+
+    /// Pula até o ponto `(x, pés)`: em cima da janela que está ali, ou no chão de algum monitor.
+    /// Devolve falso se lá não dá para ficar.
+    pub fn hop_to(&mut self, d: &impl Desktop, x: f32, feet: f32, now: u64) -> bool {
+        let (w, _) = self.size();
+        let c = x + w / 2.0;
+        let work = d.work_area(c, feet - 1.0);
+        let x = clamp(x, work.left, work.right - w);
+        let c = x + w / 2.0;
+        let perch = d.windows().iter().find(|win| (win.rect.top - feet).abs() < 2.0 && c >= win.rect.left && c <= win.rect.right && d.is_spot_clear(win.id, c, win.rect.top + 2.0));
+        let target = match perch {
+            Some(win) => Some((win.id, win.rect)),
+            None if (work.bottom - feet).abs() < 2.0 => None,
+            None => return false,
+        };
+        self.leap_arc(d, (x, target.map_or(work.bottom, |(_, r)| r.top)), target, now);
+        true
+    }
+
+    /// Parado (não está andando, pulando nem voando): pronto para o próximo passo da batalha.
+    pub fn settled(&self) -> bool {
+        self.drag.is_none() && self.mount.is_none() && !behavior::airborne(self.action) && behavior::stride(self.action).is_none() && self.action != Action::Land && self.then.is_none()
+    }
+
+    /// Em cima de uma janela.
+    pub fn perched(&self) -> bool {
+        matches!(self.place, Place::Perch { .. })
     }
 
     /// Duelo: quem manda é o jogador (o `duel`). Saindo, cai até o chão e volta à vida normal.
@@ -1446,7 +1511,7 @@ impl Sim {
             return;
         }
         if self.fight {
-            self.start(Action::Guard, now);
+            self.start(self.rest, now);
             return;
         }
         let (w, h) = self.size();
@@ -1573,7 +1638,22 @@ impl Sim {
             found
         };
         let Some((perch, to)) = target else { return false };
+        self.leap_arc(d, to, perch, now);
+        let mut r = || self.rng.next();
+        if only.is_none() {
+            if let Some(line) = behavior::phrase(Action::Leap, &mut r) {
+                self.chat(line, now);
+            }
+        }
+        true
+    }
+
+    /// O arco do pulo até `to` (em cima da janela `perch`, ou no chão).
+    fn leap_arc(&mut self, d: &impl Desktop, to: (f32, f32), perch: Option<(u64, Rect)>, now: u64) {
+        let (w, h) = self.size();
+        let work = self.work(d);
         let from = (self.x, self.feet);
+        self.then = None;
         self.facing = if to.0 >= from.0 { 1 } else { -1 };
         let dx = (to.0 - from.0).abs();
         // o arco não passa do topo da tela (nem no monitor de saída, nem no de chegada)
@@ -1584,13 +1664,6 @@ impl Sim {
         self.leap = Some(Leap { from, to, start: now, dur, lift, target: perch });
         self.place = Place::Ground;
         self.start(Action::Leap, now);
-        let mut r = || self.rng.next();
-        if only.is_none() {
-            if let Some(line) = behavior::phrase(Action::Leap, &mut r) {
-                self.chat(line, now);
-            }
-        }
-        true
     }
 
     /// Enquanto um agente trabalha, ele vai para cima do terminal ou editor (se ainda não está lá).
