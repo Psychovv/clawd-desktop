@@ -123,7 +123,16 @@ struct Away {
     since: u64,
     /// Levou um recado.
     note: bool,
+    /// Desde quando o colega diz que não está com ele (sumiu lá).
+    missing_since: Option<u64>,
+    /// Chamado de volta pelo menu (se não voltar logo, volta sozinho).
+    recalled_at: Option<u64>,
 }
+
+/// O colega não confirmou que está com ele por esse tempo: volta sozinho.
+const LOST_AFTER_MS: u64 = 4000;
+/// Chamado de volta e o colega não devolveu nesse tempo: volta sozinho.
+const RECALL_WAIT_MS: u64 = 6000;
 
 /// Seu Clawd está saindo para uma visita escolhida (talvez levando um recado).
 struct Trip {
@@ -299,6 +308,7 @@ struct App {
     next_meet: u64,
     first_meet: bool,
     fight: Option<Fight>,
+    ghost_check_at: u64,
     /// Batalha pedida, esperando os dois ficarem no chão: (visitante, prazo).
     fight_wait: Option<(u64, u64)>,
     update: Arc<Mutex<Option<UpdateMsg>>>,
@@ -453,6 +463,7 @@ pub fn run() {
             next_meet: 0,
             first_meet: false,
             fight: None,
+            ghost_check_at: 0,
             fight_wait: None,
             update: Arc::new(Mutex::new(None)),
             update_busy: false,
@@ -559,6 +570,13 @@ impl App {
 
         let visible = !self.cfg.paused && !self.fullscreen;
         if !visible {
+            // escondido (pausa, tela cheia): visitantes não ficam presos aqui, voltam para casa
+            if !self.guests.is_empty() {
+                for guest in std::mem::take(&mut self.guests) {
+                    self.send_guest_home(&guest, PLAIN_EXIT, now);
+                }
+                self.sync_own();
+            }
             for b in self.bodies_mut() {
                 b.hide();
             }
@@ -743,21 +761,71 @@ impl App {
 
     fn poll_lan(&mut self, now: u64) {
         self.refresh_broadcasts(now);
+        let hosting: Vec<u64> = self.guests.iter().filter_map(|g| g.guest.as_ref().map(|x| x.from)).collect();
         let Some(lan) = self.lan.as_mut() else { return };
+        lan.hosting = hosting;
         let events = lan.poll(now);
         for ev in events {
             self.on_net(ev, now);
         }
-        if let Some(away) = &self.away {
-            if now.saturating_sub(away.since) > AWAY_GIVE_UP_MS {
-                let side = away.side;
-                if let Some(lan) = &self.lan {
-                    lan.recall(away.to);
-                }
-                self.away = None;
-                self.home.sim.come_back(&self.desk, side, now);
-                self.home.sim.chat("cansei de esperar… voltei!", now);
+        self.check_away(now);
+        self.check_ghosts(now);
+    }
+
+    /// Seu Clawd está fora: confere se ele ainda está mesmo lá. Se sumiu, volta sozinho.
+    fn check_away(&mut self, now: u64) {
+        let Some(lan) = &self.lan else { return };
+        let my_id = lan.id;
+        let Some(away) = self.away.as_mut() else { return };
+        // o "oi" do colega diz quem está visitando ele (versões novas)
+        let there = match lan.peer(away.to) {
+            Some(p) if p.hosting_at > away.since + 2500 => p.hosting.as_ref().map(|list| list.contains(&my_id)),
+            _ => None,
+        };
+        match there {
+            Some(false) => {
+                away.missing_since.get_or_insert(now);
             }
+            Some(true) => away.missing_since = None,
+            None => {}
+        }
+        let lost = away.missing_since.is_some_and(|t| now.saturating_sub(t) >= LOST_AFTER_MS);
+        let recall_ignored = away.recalled_at.is_some_and(|t| now.saturating_sub(t) >= RECALL_WAIT_MS);
+        let gave_up = now.saturating_sub(away.since) > AWAY_GIVE_UP_MS;
+        if !(lost || recall_ignored || gave_up) {
+            return;
+        }
+        let (to, side) = (away.to, away.side);
+        lan.recall(to);
+        self.away = None;
+        self.home.sim.come_back(&self.desk, side, now);
+        let line = if lost {
+            "me perdi no caminho… voltei!"
+        } else if recall_ignored {
+            "voltei!"
+        } else {
+            "cansei de esperar… voltei!"
+        };
+        self.home.sim.say(line, now);
+    }
+
+    /// O colega diz que está com o seu Clawd, mas ele já está aqui: pede para soltar o fantasma.
+    fn check_ghosts(&mut self, now: u64) {
+        if now < self.ghost_check_at {
+            return;
+        }
+        self.ghost_check_at = now + 5000;
+        let Some(lan) = &self.lan else { return };
+        let away_to = self.away.as_ref().map(|a| a.to);
+        let ghosts: Vec<u64> = lan
+            .peers()
+            .iter()
+            .filter(|p| Some(p.id) != away_to && now.saturating_sub(p.hosting_at) < 6000)
+            .filter(|p| p.hosting.as_ref().is_some_and(|list| list.contains(&lan.id)))
+            .map(|p| p.id)
+            .collect();
+        for id in ghosts {
+            lan.recall(id);
         }
     }
 
@@ -1021,7 +1089,7 @@ impl App {
             }
         }
         match sent {
-            Some(to) => self.away = Some(Away { to, side: flight.side, since: now, note: note.is_some() }),
+            Some(to) => self.away = Some(Away { to, side: flight.side, since: now, note: note.is_some(), missing_since: None, recalled_at: None }),
             None => {
                 self.home.sim.come_back(&self.desk, flight.side, now);
                 if note.is_some() {
@@ -1047,10 +1115,9 @@ impl App {
                 self.home.sim.chat(&line, now);
             }
             Event::PeerDown(p) => {
-                let before = self.guests.len();
-                self.guests.retain(|g| g.guest.as_ref().map(|x| x.from) != Some(p.id));
-                if self.guests.len() != before {
-                    self.sync_own();
+                // o dono sumiu da rede (às vezes é só o Wi-Fi): o Clawd dele tenta voltar para casa
+                for g in self.guests.iter_mut().filter(|g| g.guest.as_ref().map(|x| x.from) == Some(p.id)) {
+                    g.sim.leave(now);
                 }
                 if let Some(away) = self.away.take_if(|a| a.to == p.id) {
                     self.home.sim.come_back(&self.desk, away.side, now);
@@ -1062,7 +1129,7 @@ impl App {
                 if let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from.id)) {
                     self.guests.remove(i);
                 }
-                if self.guests.len() >= MAX_GUESTS || self.cfg.paused {
+                if self.guests.len() >= MAX_GUESTS || self.cfg.paused || self.fullscreen {
                     // tela cheia de visitantes (ou pausado): devolve na hora
                     if let Some(lan) = self.lan.as_mut() {
                         lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, None, now);
@@ -1133,11 +1200,15 @@ impl App {
                     None => self.home.sim.note(&line, now),
                 }
             }
-            Event::Recall { from } => {
-                if let Some(g) = self.guest_mut(from.id) {
-                    g.sim.leave(now);
+            Event::Recall { from } => match self.guest_mut(from.id) {
+                Some(g) => g.sim.leave(now),
+                // não está aqui (sumiu, ou nunca chegou): avisa para ele voltar lá
+                None => {
+                    if let Some(lan) = self.lan.as_mut() {
+                        lan.send_back(from.id, PLAIN_EXIT, 0, 0, None, now);
+                    }
                 }
-            }
+            },
             Event::Undelivered { kind: Kind::Throw, to } => {
                 if let Some(away) = self.away.take_if(|a| a.to == to) {
                     self.home.sim.come_back(&self.desk, away.side, now);
@@ -1350,8 +1421,9 @@ impl App {
                 self.cfg.save();
             }
             cmd::RECALL => {
-                if let (Some(away), Some(lan)) = (&self.away, &self.lan) {
+                if let (Some(away), Some(lan)) = (self.away.as_mut(), &self.lan) {
                     lan.recall(away.to);
+                    away.recalled_at.get_or_insert(now);
                 }
             }
             cmd::UPDATE_CHECK => self.start_update_check(true),
