@@ -25,6 +25,7 @@ use super::desktop::WinDesktop;
 use super::system::{self, Config};
 use super::text::GdiText;
 use super::{lan_win, prompt, setup_win, updater, wide};
+use crate::battle::{Battle, End};
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
@@ -60,15 +61,19 @@ mod cmd {
     pub const ADD_IP: usize = 42;
     pub const RECALL: usize = 43;
     pub const AUTO_VISIT: usize = 44;
+    pub const BATTLE_MODE: usize = 45;
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const UPDATE_CHECK: usize = 60;
     pub const UPDATE_INSTALL: usize = 61;
-    /// Ações por colega: PEER + 4 * posição na lista + ação.
+    /// Ações por colega: PEER + SLOTS * posição na lista + ação.
     pub const PEER: usize = 1000;
+    pub const SLOTS: usize = 8;
     pub const NOTE: usize = 0;
     pub const VISIT: usize = 1;
     pub const SEND_BACK: usize = 2;
     pub const FORGET: usize = 3;
+    pub const CHALLENGE: usize = 4;
+    pub const FIGHT: usize = 5;
     pub const QUIT: usize = 99;
 }
 
@@ -97,6 +102,18 @@ struct Guest {
     from: u64,
     pets: u32,
     whips: u32,
+    /// Veio desafiar para uma batalha.
+    challenge: bool,
+    /// Resultado da batalha aqui (ganhou?), para contar ao dono.
+    won: Option<bool>,
+}
+
+/// Batalha entre o seu Clawd (lutador 0) e um visitante (lutador 1).
+struct Fight {
+    battle: Battle,
+    guest: u64,
+    /// O visitante veio só para brigar: volta para casa logo depois.
+    challenge: bool,
 }
 
 /// Seu Clawd está na tela de um colega.
@@ -112,6 +129,8 @@ struct Away {
 struct Trip {
     to: u64,
     note: Option<String>,
+    /// Vai desafiar para uma batalha.
+    battle: bool,
 }
 
 /// Uma janela com um Clawd dentro (o seu ou o de um colega).
@@ -217,7 +236,7 @@ impl Body {
         let action = self.sim.action();
         if self.sim.is_away() {
             250
-        } else if self.sim.dragging() || behavior::airborne(action) || action == Action::Walk {
+        } else if self.sim.dragging() || self.sim.fighting() || behavior::airborne(action) || action == Action::Walk {
             16
         } else if action == Action::Sleep {
             100
@@ -279,6 +298,7 @@ struct App {
     /// Próxima brincadeira entre o seu Clawd e um visitante.
     next_meet: u64,
     first_meet: bool,
+    fight: Option<Fight>,
     update: Arc<Mutex<Option<UpdateMsg>>>,
     update_busy: bool,
     /// Procura pedida no menu (mostra o resultado mesmo se não tiver nada novo).
@@ -430,6 +450,7 @@ pub fn run() {
             rng: Rng::new(seed ^ 0x5eed),
             next_meet: 0,
             first_meet: false,
+            fight: None,
             update: Arc::new(Mutex::new(None)),
             update_busy: false,
             update_manual: false,
@@ -577,6 +598,8 @@ impl App {
             i += 1;
         }
 
+        self.run_fight(now);
+
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
         for g in self.guests.iter_mut() {
             sim::collide(&mut self.home.sim, &mut g.sim, now);
@@ -609,6 +632,22 @@ impl App {
     fn mouse_down(&mut self, hwnd: HWND, x: i32, y: i32) {
         let now = self.now();
         let c = self.desk.cursor();
+        // lutando: o clique é torcida (o próximo golpe dele fica mais forte)
+        if let Some(fight) = self.fight.as_mut() {
+            let side = if self.home.hwnd == hwnd {
+                Some(0)
+            } else {
+                self.guests.iter().find(|g| g.hwnd == hwnd && g.guest.as_ref().is_some_and(|x| x.from == fight.guest)).map(|_| 1)
+            };
+            if let Some(i) = side {
+                fight.battle.cheer(i);
+                let b = if i == 0 { Some(&mut self.home) } else { self.guests.iter_mut().find(|g| g.hwnd == hwnd) };
+                if let Some(b) = b {
+                    b.sim.chat(if i == 0 { "valeu!" } else { "uhuu, torcida!" }, now);
+                }
+                return;
+            }
+        }
         let Some(b) = self.body_mut(hwnd) else { return };
         if let Some((x0, y0, x1, y1)) = b.placed.as_ref().and_then(|p| p.bubble) {
             if x >= x0 && x < x1 && y >= y0 && y < y1 {
@@ -681,6 +720,9 @@ impl App {
         }
         self.trip = None;
         self.home.sim.stay();
+        if self.fight.take().is_some() {
+            self.home.sim.set_fight(false, now);
+        }
     }
 
     fn refresh_broadcasts(&mut self, now: u64) {
@@ -731,6 +773,14 @@ impl App {
             return;
         }
         let i = ready[((self.rng.next() * ready.len() as f32) as usize).min(ready.len() - 1)];
+        // veio desafiar, ou modo batalha ligado (às vezes): briga em vez de brincar
+        let challenge = self.guests[i].guest.as_ref().is_some_and(|g| g.challenge);
+        if self.fight.is_none() && (challenge || (self.cfg.battle && !self.first_meet && self.rng.chance(0.5))) {
+            self.first_meet = false;
+            self.start_fight(i, now);
+            self.next_meet = now + 40_000 + (self.rng.next() * 30_000.0) as u64;
+            return;
+        }
         let kind = if self.first_meet {
             Meet::Hello
         } else {
@@ -746,6 +796,53 @@ impl App {
             sim::meet_up(&mut guest.sim, &mut self.home.sim, &self.desk, kind, (&guest_name, &self.cfg.name), now);
         }
         self.next_meet = now + 25_000 + (self.rng.next() * 25_000.0) as u64;
+    }
+
+    /// Começa a batalha entre o seu Clawd e o visitante `i`.
+    fn start_fight(&mut self, i: usize, now: u64) {
+        let guest = &mut self.guests[i];
+        let Some((from, challenge)) = guest.guest.as_mut().map(|g| (g.from, std::mem::take(&mut g.challenge))) else {
+            return;
+        };
+        let name = guest.sim.tag.clone().unwrap_or_default();
+        let seed = from ^ now.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let battle = Battle::start(&mut self.home.sim, &mut guest.sim, &self.desk, (&self.cfg.name, &name), seed, now);
+        self.fight = Some(Fight { battle, guest: from, challenge });
+    }
+
+    /// Menu: "Batalhar com o Clawd de…" (ele está aqui).
+    fn fight_now(&mut self, from: u64) {
+        let now = self.now();
+        let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from)) else { return };
+        let ready = {
+            let (h, g) = (&self.home.sim, &self.guests[i].sim);
+            h.can_meet(now) && g.can_meet(now) && sim::same_floor(h, g, &self.desk)
+        };
+        if self.fight.is_none() && ready {
+            self.start_fight(i, now);
+        } else {
+            self.home.sim.say("agora não dá… (os dois no chão, de boa)", now);
+        }
+    }
+
+    /// Um quadro da batalha (se tiver).
+    fn run_fight(&mut self, now: u64) {
+        let Some(fight) = self.fight.as_mut() else { return };
+        let Some(guest) = self.guests.iter_mut().find(|g| g.guest.as_ref().is_some_and(|x| x.from == fight.guest)) else {
+            // o visitante foi embora no meio
+            self.home.sim.set_fight(false, now);
+            self.fight = None;
+            return;
+        };
+        let Some(end) = fight.battle.tick(&mut self.home.sim, &mut guest.sim, now) else { return };
+        if let (End::Winner(w), Some(g)) = (end, guest.guest.as_mut()) {
+            g.won = Some(w == 1);
+        }
+        if fight.challenge {
+            // veio só para brigar: volta para casa contar
+            guest.sim.leave(now + 1500);
+        }
+        self.fight = None;
     }
 
     fn roll_auto(&mut self, now: u64) {
@@ -775,16 +872,28 @@ impl App {
             return;
         }
         let to = ids[((self.rng.next() * ids.len() as f32) as usize).min(ids.len() - 1)];
-        self.start_trip(to, None, now);
+        self.start_trip(to, None, false, now);
     }
 
-    /// Manda o seu Clawd até `to` agora (com um recado, se tiver).
-    fn start_trip(&mut self, to: u64, note: Option<String>, now: u64) {
+    /// Manda o seu Clawd até `to` agora (com um recado, ou para desafiar).
+    fn start_trip(&mut self, to: u64, note: Option<String>, battle: bool, now: u64) {
         let name = self.peer_name(to);
-        let line = if note.is_some() { format!("levando o recado para {name}!") } else { format!("vou visitar {name}!") };
+        let line = match (&note, battle) {
+            (Some(_), _) => format!("levando o recado para {name}!"),
+            (None, true) => format!("vou desafiar {name}!"),
+            (None, false) => format!("vou visitar {name}!"),
+        };
         self.home.sim.say(&line, now);
         self.home.sim.leave(now);
-        self.trip = Some(Trip { to, note });
+        self.trip = Some(Trip { to, note, battle });
+    }
+
+    /// Menu: "Desafiar para batalha" — vai até lá brigar e volta contando.
+    fn challenge(&mut self, to: u64) {
+        let now = self.now();
+        if self.away.is_none() && self.trip.is_none() && self.fight.is_none() && self.home.sim.online {
+            self.start_trip(to, None, true, now);
+        }
     }
 
     /// Recado do menu: o Clawd leva se estiver em casa; senão vai direto.
@@ -796,7 +905,7 @@ impl App {
         }
         let home_free = self.away.is_none() && self.trip.is_none() && !self.cfg.paused && !self.fullscreen && self.home.sim.online;
         if home_free {
-            self.start_trip(to, Some(text), now);
+            self.start_trip(to, Some(text), false, now);
         } else if let Some(lan) = self.lan.as_mut() {
             if lan.send_note(to, &text, now) {
                 self.home.sim.say("recado enviado!", now);
@@ -806,8 +915,8 @@ impl App {
 
     fn visit_now(&mut self, to: u64) {
         let now = self.now();
-        if self.away.is_none() && self.trip.is_none() && self.home.sim.online {
-            self.start_trip(to, None, now);
+        if self.away.is_none() && self.trip.is_none() && self.fight.is_none() && self.home.sim.online {
+            self.start_trip(to, None, false, now);
         }
     }
 
@@ -865,8 +974,9 @@ impl App {
         let mut sent = None;
         let trip = self.trip.take();
         let note = trip.as_ref().and_then(|t| t.note.clone());
+        let battle = trip.as_ref().is_some_and(|t| t.battle);
         if let (Some(t), Some(lan)) = (&trip, self.lan.as_mut()) {
-            if lan.peer(t.to).is_some() && lan.send_throw(t.to, flight, note.as_deref(), now) {
+            if lan.peer(t.to).is_some() && lan.send_throw(t.to, flight, note.as_deref(), battle, now) {
                 sent = Some(t.to);
             }
         }
@@ -880,7 +990,7 @@ impl App {
                     Side::Left => self.next_peer + n - 1,
                 } % n;
                 let to = ids[self.next_peer];
-                if lan.send_throw(to, flight, note.as_deref(), now) {
+                if lan.send_throw(to, flight, note.as_deref(), battle, now) {
                     sent = Some(to);
                 }
             }
@@ -898,7 +1008,7 @@ impl App {
 
     fn send_guest_home(&mut self, body: &Body, flight: Flight, now: u64) {
         let (Some(g), Some(lan)) = (&body.guest, self.lan.as_mut()) else { return };
-        lan.send_back(g.from, flight, g.pets, g.whips, now);
+        lan.send_back(g.from, flight, g.pets, g.whips, g.won, now);
     }
 
     fn guest_mut(&mut self, from: u64) -> Option<&mut Body> {
@@ -923,14 +1033,14 @@ impl App {
                     self.home.sim.chat(&line, now);
                 }
             }
-            Event::Arrive { from, name, flight, note, look } => {
+            Event::Arrive { from, name, flight, note, look, battle } => {
                 if let Some(i) = self.guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == from.id)) {
                     self.guests.remove(i);
                 }
                 if self.guests.len() >= MAX_GUESTS || self.cfg.paused {
                     // tela cheia de visitantes (ou pausado): devolve na hora
                     if let Some(lan) = self.lan.as_mut() {
-                        lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, now);
+                        lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, None, now);
                     }
                     return;
                 }
@@ -956,7 +1066,7 @@ impl App {
                     sim.note(&format!("{name} diz: {text}"), now);
                 }
                 sim.tag = Some(name);
-                let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0 }));
+                let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0, challenge: battle, won: None }));
                 body.size = Some(size);
                 self.guests.push(body);
                 // chegou visita: dá um oi logo que ela pousar
@@ -964,12 +1074,15 @@ impl App {
                 self.first_meet = true;
                 self.sync_own();
             }
-            Event::Returned { from, flight, pets, whips } => {
+            Event::Returned { from, flight, pets, whips, won } => {
                 let away = self.away.take();
                 if away.is_some() || self.home.sim.is_away() {
                     self.home.sim.enter(&self.desk, flight, now);
                     let line = net::trip_line(&from.name, pets, whips);
-                    if away.is_some_and(|a| a.note) {
+                    if let Some(won) = won {
+                        let line = if won { format!("venci a batalha contra {}!", from.name) } else { format!("perdi a batalha pra {}… revanche!", from.name) };
+                        self.home.sim.say(&line, now);
+                    } else if away.is_some_and(|a| a.note) {
                         let line = if pets + whips == 0 { "entreguei o recado!".to_string() } else { format!("entreguei o recado! {line}") };
                         self.home.sim.say(&line, now);
                     } else {
@@ -1194,6 +1307,13 @@ impl App {
                     unsafe { DestroyIcon(old) };
                 }
             }
+            cmd::BATTLE_MODE => {
+                self.cfg.battle = !self.cfg.battle;
+                self.cfg.save();
+                if self.cfg.battle {
+                    self.home.sim.say("bora pro pau!", now);
+                }
+            }
             cmd::AUTO_VISIT => {
                 self.cfg.auto_visit = !self.cfg.auto_visit;
                 self.next_auto = 0;
@@ -1371,6 +1491,8 @@ fn show_menu() {
         name: String,
         away: bool,
         auto_visit: bool,
+        battle: bool,
+        fighting: bool,
         people: Vec<Person>,
     }
     let Some(st) = with_app(|a| State {
@@ -1392,6 +1514,8 @@ fn show_menu() {
         name: a.cfg.name.clone(),
         away: a.away.is_some(),
         auto_visit: a.cfg.auto_visit,
+        battle: a.cfg.battle,
+        fighting: a.fight.is_some(),
         people: a.people(),
     }) else {
         return;
@@ -1431,11 +1555,16 @@ fn show_menu() {
                 item(colleagues, MF_STRING | MF_GRAYED, 0, "Ninguém online ainda");
             }
             for (i, person) in st.people.iter().enumerate() {
-                let base = cmd::PEER + 4 * i;
+                let base = cmd::PEER + cmd::SLOTS * i;
                 let sub = CreatePopupMenu();
                 if person.id.is_some() {
                     item(sub, MF_STRING, base + cmd::NOTE, "Mandar mensagem…");
-                    item(sub, MF_STRING | if st.away { MF_GRAYED } else { 0 }, base + cmd::VISIT, "Mandar meu Clawd visitar");
+                    let busy = if st.away || st.fighting { MF_GRAYED } else { 0 };
+                    item(sub, MF_STRING | busy, base + cmd::VISIT, "Mandar meu Clawd visitar");
+                    item(sub, MF_STRING | busy, base + cmd::CHALLENGE, "Desafiar para batalha ⚔");
+                    if person.guest_here {
+                        item(sub, MF_STRING | busy, base + cmd::FIGHT, &format!("Batalhar com o Clawd de {} agora", person.name));
+                    }
                     if person.guest_here {
                         item(sub, MF_STRING, base + cmd::SEND_BACK, &format!("Devolver o Clawd de {}", person.name));
                     }
@@ -1449,6 +1578,7 @@ fn show_menu() {
             item(colleagues, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
             item(menu, MF_POPUP, colleagues as usize, "Colegas");
             item(menu, MF_STRING | check(st.auto_visit), cmd::AUTO_VISIT, "Visitar colegas sozinho");
+            item(menu, MF_STRING | check(st.battle), cmd::BATTLE_MODE, "Modo batalha (às vezes brigam quando se encontram)");
             item(menu, MF_STRING, cmd::NAME, &format!("Meu nome: {}…", st.name));
             item(menu, MF_STRING | if st.away { 0 } else { MF_GRAYED }, cmd::RECALL, "Chamar meu Clawd de volta");
         }
@@ -1495,9 +1625,9 @@ fn show_menu() {
                 }
             }
         }
-        n if n >= cmd::PEER && (n - cmd::PEER) / 4 < st.people.len() => {
-            let person = &st.people[(n - cmd::PEER) / 4];
-            match ((n - cmd::PEER) % 4, person.id, person.ip) {
+        n if n >= cmd::PEER && (n - cmd::PEER) / cmd::SLOTS < st.people.len() => {
+            let person = &st.people[(n - cmd::PEER) / cmd::SLOTS];
+            match ((n - cmd::PEER) % cmd::SLOTS, person.id, person.ip) {
                 (cmd::NOTE, Some(id), _) => {
                     let title = format!("Mensagem para {}", person.name);
                     let label = format!("Seu Clawd leva o recado (até {} letras):", net::MAX_NOTE);
@@ -1510,6 +1640,12 @@ fn show_menu() {
                 }
                 (cmd::SEND_BACK, Some(id), _) => {
                     with_app(|a| a.send_back_guest(id));
+                }
+                (cmd::CHALLENGE, Some(id), _) => {
+                    with_app(|a| a.challenge(id));
+                }
+                (cmd::FIGHT, Some(id), _) => {
+                    with_app(|a| a.fight_now(id));
                 }
                 (cmd::FORGET, _, Some(ip)) => {
                     with_app(|a| a.forget_ip(ip));

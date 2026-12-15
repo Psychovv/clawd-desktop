@@ -34,6 +34,8 @@ pub struct Config {
     pub color: u8,
     /// Última vez (segundos Unix) que procurou atualização sozinho.
     pub update_checked: u64,
+    /// Modo batalha: quando se encontram, às vezes brigam em vez de brincar.
+    pub battle: bool,
 }
 
 impl Config {
@@ -62,6 +64,7 @@ impl Config {
             online: v["online"].as_bool().unwrap_or(false),
             name: v["name"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_name),
             color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
+            battle: v["battle"].as_bool().unwrap_or(false),
             update_checked: v["update_checked"].as_u64().unwrap_or(0),
             auto_visit: v["auto_visit"].as_bool().unwrap_or(false),
             manual: v["manual"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
@@ -70,7 +73,7 @@ impl Config {
 
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(crate::app_dir());
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "update_checked": self.update_checked });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "update_checked": self.update_checked, "battle": self.battle });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }
