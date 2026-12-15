@@ -26,6 +26,7 @@ mod saude;
 mod setup;
 mod sim;
 mod sprite;
+mod teams;
 mod update;
 #[cfg(windows)]
 mod win;

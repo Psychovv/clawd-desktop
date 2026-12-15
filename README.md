@@ -73,13 +73,11 @@ Para ele abrir junto com o Windows, marque **Iniciar com o Windows** no mesmo me
 - **Lembrar de beber água e alongar** (ligado por padrão): em dia de semana, mais ou menos de hora em
   hora (9h, 10h, 11h, 14h, 15h e 16h, variando uns minutos), ele toma um gole e lembra da água, ou se
   espreguiça e chama para alongar. Se você está longe do PC, espera você voltar; não insiste.
-- **Avisar reuniões do Teams**: ele lê o calendário da conta do Teams (o da sua empresa, pelo link
-  de calendário publicado) e avisa 5 minutos antes e na hora da reunião. Se a reunião tiver link do
-  Teams, clique no balão para entrar. Entende reuniões que se repetem, fuso horário, reunião
-  remarcada e cancelada. O menu mostra as próximas.
-  Para pegar o link: no Outlook na web da conta da empresa (outlook.office.com), Configurações →
-  Calendário → Calendários compartilhados → Publicar um calendário ("Pode ver todos os detalhes") →
-  copie o link ICS e cole no menu **Avisar reuniões do Teams**.
+- **Reuniões do Teams** (ligado por padrão): ele lê as reuniões direto do app do Teams (o novo)
+  instalado no PC, sem login e sem configurar nada, e avisa 5 minutos antes e na hora. Se a
+  reunião tiver link, clique no balão para entrar. Pula as canceladas e as que você recusou. O
+  menu **Reuniões do Teams** mostra as próximas. Ele só enxerga o que o Teams já baixou: se
+  faltar alguma, abra o calendário no Teams uma vez.
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
   12 segundos, com risquinhos de velocidade.
@@ -284,7 +282,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | --- | --- |
 | `src/ponto.rs` | Lembrete de bater o ponto e dar play/pause no card |
 | `src/saude.rs` | Lembrete de beber água e alongar |
-| `src/agenda.rs` | Reuniões do Teams pelo calendário publicado (.ics): repetições, fusos e avisos |
+| `src/agenda.rs` | Avisos das reuniões (5 min antes e na hora) |
+| `src/teams.rs` | Lê as reuniões do app do Teams: LevelDB, snappy, IndexedDB e valores do V8 |
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |

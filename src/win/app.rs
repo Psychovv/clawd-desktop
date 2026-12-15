@@ -60,9 +60,7 @@ mod cmd {
     pub const WHIP: usize = 6;
     pub const PONTO: usize = 7;
     pub const SAUDE: usize = 8;
-    pub const CAL_SET: usize = 90;
-    pub const CAL_HELP: usize = 91;
-    pub const CAL_OFF: usize = 92;
+    pub const MEETINGS: usize = 90;
     pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -384,7 +382,7 @@ struct App {
     saude: crate::saude::Saude,
     /// Reuniões do Teams (calendário publicado).
     agenda: crate::agenda::Agenda,
-    cal_slot: Arc<Mutex<Option<Result<String, String>>>>,
+    cal_slot: Arc<Mutex<Option<Result<Vec<crate::agenda::Meeting>, String>>>>,
     cal_busy: bool,
     /// Quando buscar o calendário de novo.
     cal_at: u64,
@@ -432,16 +430,6 @@ enum UpdateMsg {
     Checked(Result<Option<Release>, String>),
     Installed(Result<(), String>),
 }
-
-const CAL_HELP_TEXT: &str = "Para o Clawd avisar das reuniões do Teams:\n\n\
-1. No navegador, abra o Outlook na web da conta do Teams (a da sua empresa): outlook.office.com\n\
-2. Engrenagem (Configurações) → Calendário → Calendários compartilhados\n\
-3. Em \"Publicar um calendário\": escolha \"Calendário\" e \"Pode ver todos os detalhes\" → Publicar\n\
-4. Copie o link ICS (o que termina em .ics)\n\
-5. Aqui no menu do Clawd: Avisar reuniões do Teams → Colar o link do calendário\n\n\
-Ele confere o calendário a cada 15 minutos, avisa 5 minutos antes e na hora, e se a reunião tiver \
-link do Teams é só clicar no balão para entrar.\n\n\
-Se a opção de publicar não aparecer, a empresa bloqueou: aí dá para fazer pelo login da conta Microsoft.";
 
 /// Hora local do Windows, para o lembrete do ponto.
 fn local_now() -> crate::ponto::Local {
@@ -1985,9 +1973,9 @@ impl App {
 
     /* ---------- Reuniões do Teams ---------- */
 
-    /// A cada segundo: busca o calendário de 15 em 15 minutos e avisa das reuniões.
+    /// A cada segundo: lê as reuniões do app do Teams de tempos em tempos e avisa.
     fn calendar(&mut self, now: u64) {
-        if self.cfg.ics.is_empty() {
+        if !self.cfg.meetings {
             return;
         }
         let got = self.cal_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1995,22 +1983,22 @@ impl App {
             self.cal_busy = false;
             let loud = std::mem::take(&mut self.cal_loud);
             match result {
-                Ok(ics) => {
+                Ok(list) => {
                     self.cal_error = None;
-                    self.agenda.list = crate::agenda::meetings(&ics, unix_now() as i64, local_offset());
+                    self.agenda.list = list;
                     if loud {
-                        let today = self.agenda.upcoming(unix_now() as i64, 50).filter(|m| (m.start as u64) < unix_now() + 86_400).count();
-                        let text = match today {
-                            0 => "calendário conectado! nenhuma reunião nas próximas 24h".to_string(),
-                            1 => "calendário conectado! 1 reunião nas próximas 24h, te aviso antes".to_string(),
-                            n => format!("calendário conectado! {n} reuniões nas próximas 24h, te aviso antes"),
+                        let soon = self.agenda.upcoming(unix_now() as i64, 50).filter(|m| (m.start as u64) < unix_now() + 86_400).count();
+                        let text = match soon {
+                            0 => "li seu Teams: nenhuma reunião nas próximas 24h".to_string(),
+                            1 => "li seu Teams: 1 reunião nas próximas 24h, te aviso antes!".to_string(),
+                            n => format!("li seu Teams: {n} reuniões nas próximas 24h, te aviso antes!"),
                         };
                         self.home.sim.say(&text, now);
                     }
                 }
                 Err(e) => {
                     if loud {
-                        self.home.sim.note(&format!("não consegui ler o calendário: {e}"), now);
+                        self.home.sim.note(&format!("não consegui ler as reuniões: {e}"), now);
                     }
                     self.cal_error = Some(e);
                 }
@@ -2018,10 +2006,13 @@ impl App {
         }
         if !self.cal_busy && now >= self.cal_at {
             self.cal_busy = true;
-            self.cal_at = now + 15 * 60_000;
-            let (slot, url) = (self.cal_slot.clone(), self.cfg.ics.clone());
+            self.cal_at = now + 5 * 60_000;
+            let slot = self.cal_slot.clone();
             std::thread::spawn(move || {
-                let result = updater::fetch_calendar(&url);
+                let result = match std::env::var_os("LOCALAPPDATA") {
+                    Some(dir) => crate::teams::read_meetings(std::path::Path::new(&dir), unix_now() as i64),
+                    None => Err("não achei a pasta do usuário (LOCALAPPDATA)".into()),
+                };
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
             });
         }
@@ -2034,36 +2025,25 @@ impl App {
         }
     }
 
-    fn set_calendar(&mut self, url: &str) {
+    fn toggle_meetings(&mut self) {
         let now = self.now();
-        let url = url.trim();
-        if url.is_empty() {
-            return;
-        }
-        if !(url.starts_with("https://") || url.starts_with("webcal://")) {
-            self.home.sim.say("esse link tem que começar com https:// (é o link ICS)", now);
-            return;
-        }
-        self.cfg.ics = url.to_string();
-        self.cfg.save();
-        self.agenda = Default::default();
-        self.cal_at = 0;
-        self.cal_loud = true;
-        self.home.sim.say("vou dar uma olhada no seu calendário…", now);
-    }
-
-    fn calendar_off(&mut self) {
-        self.cfg.ics.clear();
+        self.cfg.meetings = !self.cfg.meetings;
         self.cfg.save();
         self.agenda = Default::default();
         self.cal_error = None;
         self.join = None;
-        self.home.sim.say("beleza, não aviso mais das reuniões", self.now());
+        if self.cfg.meetings {
+            self.cal_at = 0;
+            self.cal_loud = true;
+            self.home.sim.say("vou dar uma olhada no seu Teams…", now);
+        } else {
+            self.home.sim.say("beleza, não aviso mais das reuniões", now);
+        }
     }
 
     /// Linhas do menu: próximas reuniões ou o problema.
     fn calendar_lines(&self) -> Vec<String> {
-        if self.cfg.ics.is_empty() {
+        if !self.cfg.meetings {
             return Vec::new();
         }
         if let Some(e) = &self.cal_error {
@@ -2086,7 +2066,7 @@ impl App {
             })
             .collect();
         if lines.is_empty() {
-            vec![if self.cal_busy { "buscando…".into() } else { "Nenhuma reunião nos próximos dias".into() }]
+            vec![if self.cal_busy && self.agenda.list.is_empty() { "lendo o Teams…".into() } else { "Nenhuma reunião nos próximos dias".into() }]
         } else {
             lines
         }
@@ -2452,7 +2432,7 @@ fn show_menu() {
         whip: a.cfg.whip,
         ponto: a.cfg.ponto,
         saude: a.cfg.saude,
-        cal_on: !a.cfg.ics.is_empty(),
+        cal_on: a.cfg.meetings,
         cal_lines: a.calendar_lines(),
         size: a.cfg.size,
         color: a.cfg.color,
@@ -2512,12 +2492,8 @@ fn show_menu() {
         if !st.cal_lines.is_empty() {
             AppendMenuW(cal, MF_SEPARATOR, 0, null());
         }
-        item(cal, MF_STRING, cmd::CAL_SET, if st.cal_on { "Trocar o link do calendário…" } else { "Colar o link do calendário (.ics)…" });
-        item(cal, MF_STRING, cmd::CAL_HELP, "Como pegar o link");
-        if st.cal_on {
-            item(cal, MF_STRING, cmd::CAL_OFF, "Parar de avisar reuniões");
-        }
-        item(menu, MF_POPUP | check(st.cal_on), cal as usize, "Avisar reuniões do Teams");
+        item(cal, MF_STRING | check(st.cal_on), cmd::MEETINGS, "Avisar 5 min antes e na hora (lê o app do Teams)");
+        item(menu, MF_POPUP, cal as usize, "Reuniões do Teams");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         if st.dueling {
@@ -2591,14 +2567,8 @@ fn show_menu() {
                 message(&err);
             }
         }
-        cmd::CAL_SET => {
-            if let Some(url) = prompt::ask("Clawd — reuniões do Teams", "Cole o link ICS do calendário (veja \"Como pegar o link\"):", "") {
-                with_app(|a| a.set_calendar(&url));
-            }
-        }
-        cmd::CAL_HELP => message(CAL_HELP_TEXT),
-        cmd::CAL_OFF => {
-            with_app(|a| a.calendar_off());
+        cmd::MEETINGS => {
+            with_app(|a| a.toggle_meetings());
         }
         cmd::NAME => {
             if let Some(name) = prompt::ask("Clawd — modo online", "Seu nome (os colegas veem em cima do seu Clawd):", &st.name) {
