@@ -14,7 +14,7 @@ use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime, GetTickCount64};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
@@ -60,6 +60,9 @@ mod cmd {
     pub const WHIP: usize = 6;
     pub const PONTO: usize = 7;
     pub const SAUDE: usize = 8;
+    pub const CAL_SET: usize = 90;
+    pub const CAL_HELP: usize = 91;
+    pub const CAL_OFF: usize = 92;
     pub const SIZE: usize = 10; // 10 + tamanho (2 a 5, e 8 = Troll)
     pub const CONNECT: usize = 20;
     pub const DISCONNECT: usize = 21;
@@ -379,6 +382,17 @@ struct App {
     last_slow: u64,
     ponto: crate::ponto::Ponto,
     saude: crate::saude::Saude,
+    /// Reuniões do Teams (calendário publicado).
+    agenda: crate::agenda::Agenda,
+    cal_slot: Arc<Mutex<Option<Result<String, String>>>>,
+    cal_busy: bool,
+    /// Quando buscar o calendário de novo.
+    cal_at: u64,
+    /// Acabou de colar o link: fala o resultado da busca.
+    cal_loud: bool,
+    cal_error: Option<String>,
+    /// Link da reunião avisada: clicar no balão entra (até um tempinho depois).
+    join: Option<(String, u64)>,
     last_windows: u64,
     last_topmost: u64,
     last_adapters: u64,
@@ -419,6 +433,16 @@ enum UpdateMsg {
     Installed(Result<(), String>),
 }
 
+const CAL_HELP_TEXT: &str = "Para o Clawd avisar das reuniões do Teams:\n\n\
+1. No navegador, abra o Outlook na web da conta do Teams (a da sua empresa): outlook.office.com\n\
+2. Engrenagem (Configurações) → Calendário → Calendários compartilhados\n\
+3. Em \"Publicar um calendário\": escolha \"Calendário\" e \"Pode ver todos os detalhes\" → Publicar\n\
+4. Copie o link ICS (o que termina em .ics)\n\
+5. Aqui no menu do Clawd: Avisar reuniões do Teams → Colar o link do calendário\n\n\
+Ele confere o calendário a cada 15 minutos, avisa 5 minutos antes e na hora, e se a reunião tiver \
+link do Teams é só clicar no balão para entrar.\n\n\
+Se a opção de publicar não aparecer, a empresa bloqueou: aí dá para fazer pelo login da conta Microsoft.";
+
 /// Hora local do Windows, para o lembrete do ponto.
 fn local_now() -> crate::ponto::Local {
     let mut st: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
@@ -427,6 +451,34 @@ fn local_now() -> crate::ponto::Local {
         day: st.wYear as u32 * 10_000 + st.wMonth as u32 * 100 + st.wDay as u32,
         weekday: st.wDayOfWeek as u8,
         minute: st.wHour * 60 + st.wMinute,
+    }
+}
+
+/// Quanto o relógio daqui está à frente do UTC (segundos; Brasília: -3 h).
+fn local_offset() -> i64 {
+    let secs = |st: &windows_sys::Win32::Foundation::SYSTEMTIME| {
+        crate::agenda::days_from_civil(st.wYear as i64, st.wMonth as i64, st.wDay as i64) * 86_400
+            + st.wHour as i64 * 3600
+            + st.wMinute as i64 * 60
+            + st.wSecond as i64
+    };
+    let mut local: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    let mut utc: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe {
+        GetLocalTime(&mut local);
+        GetSystemTime(&mut utc);
+    }
+    // arredonda para 15 min (os dois relógios são lidos em instantes um pouquinho diferentes)
+    ((secs(&local) - secs(&utc)) as f64 / 900.0).round() as i64 * 900
+}
+
+/// Abre um link (o do Teams abre o app do Teams).
+fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
 }
 
@@ -555,6 +607,13 @@ pub fn run() {
             last_slow: 0,
             ponto: Default::default(),
             saude: Default::default(),
+            agenda: Default::default(),
+            cal_slot: Arc::new(Mutex::new(None)),
+            cal_busy: false,
+            cal_at: 0,
+            cal_loud: false,
+            cal_error: None,
+            join: None,
             last_windows: 0,
             last_topmost: 0,
             last_adapters: 0,
@@ -676,6 +735,7 @@ impl App {
                     self.home.sim.remind(text, now);
                 }
             }
+            self.calendar(now);
             if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
                 let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
                 if let Some((text, action)) = self.saude.tick(local_now(), away) {
@@ -822,6 +882,11 @@ impl App {
                 b.sim.hush();
                 if hwnd == self.home.hwnd {
                     self.ponto.ack();
+                    if let Some((url, until)) = self.join.take() {
+                        if now < until {
+                            open_url(&url);
+                        }
+                    }
                 }
                 return;
             }
@@ -1918,6 +1983,115 @@ impl App {
         });
     }
 
+    /* ---------- Reuniões do Teams ---------- */
+
+    /// A cada segundo: busca o calendário de 15 em 15 minutos e avisa das reuniões.
+    fn calendar(&mut self, now: u64) {
+        if self.cfg.ics.is_empty() {
+            return;
+        }
+        let got = self.cal_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(result) = got {
+            self.cal_busy = false;
+            let loud = std::mem::take(&mut self.cal_loud);
+            match result {
+                Ok(ics) => {
+                    self.cal_error = None;
+                    self.agenda.list = crate::agenda::meetings(&ics, unix_now() as i64, local_offset());
+                    if loud {
+                        let today = self.agenda.upcoming(unix_now() as i64, 50).filter(|m| (m.start as u64) < unix_now() + 86_400).count();
+                        let text = match today {
+                            0 => "calendário conectado! nenhuma reunião nas próximas 24h".to_string(),
+                            1 => "calendário conectado! 1 reunião nas próximas 24h, te aviso antes".to_string(),
+                            n => format!("calendário conectado! {n} reuniões nas próximas 24h, te aviso antes"),
+                        };
+                        self.home.sim.say(&text, now);
+                    }
+                }
+                Err(e) => {
+                    if loud {
+                        self.home.sim.note(&format!("não consegui ler o calendário: {e}"), now);
+                    }
+                    self.cal_error = Some(e);
+                }
+            }
+        }
+        if !self.cal_busy && now >= self.cal_at {
+            self.cal_busy = true;
+            self.cal_at = now + 15 * 60_000;
+            let (slot, url) = (self.cal_slot.clone(), self.cfg.ics.clone());
+            std::thread::spawn(move || {
+                let result = updater::fetch_calendar(&url);
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            });
+        }
+        if self.cfg.paused || self.fullscreen || self.duel.is_some() {
+            return;
+        }
+        if let Some(say) = self.agenda.tick(unix_now() as i64) {
+            self.home.sim.remind(&say.text, now);
+            self.join = say.join.map(|url| (url, now + 8 * 60_000));
+        }
+    }
+
+    fn set_calendar(&mut self, url: &str) {
+        let now = self.now();
+        let url = url.trim();
+        if url.is_empty() {
+            return;
+        }
+        if !(url.starts_with("https://") || url.starts_with("webcal://")) {
+            self.home.sim.say("esse link tem que começar com https:// (é o link ICS)", now);
+            return;
+        }
+        self.cfg.ics = url.to_string();
+        self.cfg.save();
+        self.agenda = Default::default();
+        self.cal_at = 0;
+        self.cal_loud = true;
+        self.home.sim.say("vou dar uma olhada no seu calendário…", now);
+    }
+
+    fn calendar_off(&mut self) {
+        self.cfg.ics.clear();
+        self.cfg.save();
+        self.agenda = Default::default();
+        self.cal_error = None;
+        self.join = None;
+        self.home.sim.say("beleza, não aviso mais das reuniões", self.now());
+    }
+
+    /// Linhas do menu: próximas reuniões ou o problema.
+    fn calendar_lines(&self) -> Vec<String> {
+        if self.cfg.ics.is_empty() {
+            return Vec::new();
+        }
+        if let Some(e) = &self.cal_error {
+            return vec![format!("Erro: {e}")];
+        }
+        let now = unix_now() as i64;
+        let off = local_offset();
+        let today = (now + off).div_euclid(86_400);
+        let lines: Vec<String> = self
+            .agenda
+            .upcoming(now, 6)
+            .map(|m| {
+                let day = (m.start + off).div_euclid(86_400);
+                let when = match day - today {
+                    0 => String::new(),
+                    1 => "amanhã ".into(),
+                    _ => "depois ".into(),
+                };
+                format!("{when}{}  {}", crate::agenda::clock(m.start, off), m.title)
+            })
+            .collect();
+        if lines.is_empty() {
+            vec![if self.cal_busy { "buscando…".into() } else { "Nenhuma reunião nos próximos dias".into() }]
+        } else {
+            lines
+        }
+    }
+
     /// Ícone da bandeja com a cor e o bichinho de agora.
     fn refresh_icon(&mut self) {
         let icon = make_icon(self.cfg.body(), self.cfg.kind);
@@ -2250,6 +2424,8 @@ fn show_menu() {
         whip: bool,
         ponto: bool,
         saude: bool,
+        cal_on: bool,
+        cal_lines: Vec<String>,
         size: u8,
         color: u8,
         kind: sprite::Kind,
@@ -2276,6 +2452,8 @@ fn show_menu() {
         whip: a.cfg.whip,
         ponto: a.cfg.ponto,
         saude: a.cfg.saude,
+        cal_on: !a.cfg.ics.is_empty(),
+        cal_lines: a.calendar_lines(),
         size: a.cfg.size,
         color: a.cfg.color,
         kind: a.cfg.kind,
@@ -2327,6 +2505,19 @@ fn show_menu() {
         item(menu, MF_STRING | check(st.whip), cmd::WHIP, "Chicote (clique nele para ele ir mais rápido)");
         item(menu, MF_STRING | check(st.ponto), cmd::PONTO, "Lembrar do ponto e do card (8h, almoço, 13h, 17h)");
         item(menu, MF_STRING | check(st.saude), cmd::SAUDE, "Lembrar de beber água e alongar");
+        let cal = CreatePopupMenu();
+        for line in &st.cal_lines {
+            item(cal, MF_STRING | MF_GRAYED, 0, line);
+        }
+        if !st.cal_lines.is_empty() {
+            AppendMenuW(cal, MF_SEPARATOR, 0, null());
+        }
+        item(cal, MF_STRING, cmd::CAL_SET, if st.cal_on { "Trocar o link do calendário…" } else { "Colar o link do calendário (.ics)…" });
+        item(cal, MF_STRING, cmd::CAL_HELP, "Como pegar o link");
+        if st.cal_on {
+            item(cal, MF_STRING, cmd::CAL_OFF, "Parar de avisar reuniões");
+        }
+        item(menu, MF_POPUP | check(st.cal_on), cal as usize, "Avisar reuniões do Teams");
         item(menu, MF_STRING | check(st.react), cmd::REACT, "Reagir aos agentes de IA");
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         if st.dueling {
@@ -2399,6 +2590,15 @@ fn show_menu() {
             if let Some(Some(err)) = with_app(|a| a.toggle_online()) {
                 message(&err);
             }
+        }
+        cmd::CAL_SET => {
+            if let Some(url) = prompt::ask("Clawd — reuniões do Teams", "Cole o link ICS do calendário (veja \"Como pegar o link\"):", "") {
+                with_app(|a| a.set_calendar(&url));
+            }
+        }
+        cmd::CAL_HELP => message(CAL_HELP_TEXT),
+        cmd::CAL_OFF => {
+            with_app(|a| a.calendar_off());
         }
         cmd::NAME => {
             if let Some(name) = prompt::ask("Clawd — modo online", "Seu nome (os colegas veem em cima do seu Clawd):", &st.name) {

@@ -106,7 +106,7 @@ pub fn ask(title: &str, label: &str, initial: &str) -> Option<String> {
             }
         }
         let ok = RESULT.with(|r| r.get()) == 1;
-        let mut buf = [0u16; 256];
+        let mut buf = vec![0u16; 2048];
         let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
         DestroyWindow(dlg);
         ok.then(|| String::from_utf16_lossy(&buf[..n]).trim().to_string())
