@@ -8,6 +8,7 @@
 
 mod agents;
 mod battle;
+mod agenda;
 mod behavior;
 mod canvas;
 #[cfg(test)]
