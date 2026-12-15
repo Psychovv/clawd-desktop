@@ -356,6 +356,8 @@ pub struct Sim {
     bump_until: u64,
     /// Em batalha: quem manda nas ações é o `battle`.
     fight: bool,
+    /// Duelo: posição e ação vêm prontas de fora (`pose`); a simulação dele fica parada.
+    puppet: bool,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -420,6 +422,7 @@ impl Sim {
             resume: None,
             bump_until: 0,
             fight: false,
+            puppet: false,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -737,6 +740,40 @@ impl Sim {
             && self.exit.is_none()
     }
 
+    /// Duelo: quem manda é o jogador (o `duel`). Saindo, cai até o chão e volta à vida normal.
+    pub fn set_puppet(&mut self, on: bool, now: u64) {
+        self.puppet = on;
+        self.fight = on;
+        self.drag = None;
+        self.then = None;
+        self.leap = None;
+        if on {
+            self.place = Place::Ground;
+        } else {
+            self.hp = None;
+            self.fall(now);
+        }
+    }
+
+    pub fn puppet(&self) -> bool {
+        self.puppet
+    }
+
+    /// Duelo: põe o Clawd onde o jogo diz, fazendo `action` há `t` ms.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pose(&mut self, x: f32, feet: f32, facing: i8, action: Action, t: u64, hp: Option<f32>, now: u64) {
+        self.now = self.now.max(now);
+        self.x = x;
+        self.feet = feet;
+        self.facing = facing;
+        if self.action != action {
+            self.prev = Some(self.action);
+            self.action = action;
+        }
+        self.clock_started = self.clock - t as f64;
+        self.hp = hp;
+    }
+
     /// Está em cima de uma janela: desce para o chão (para poder brigar).
     pub fn come_down(&mut self, now: u64) {
         if let Place::Perch { rect, .. } = self.place {
@@ -855,7 +892,7 @@ impl Sim {
     pub fn tick(&mut self, d: &impl Desktop, now: u64) {
         let dt = (now.saturating_sub(self.now) as f32).min(100.0);
         self.now = now;
-        if self.away {
+        if self.away || self.puppet {
             self.board.expire(now);
             return;
         }
@@ -1285,6 +1322,25 @@ mod tests {
             sim.tick(d, t);
         }
         t
+    }
+
+    #[test]
+    fn a_puppet_goes_where_the_duel_says_and_comes_back_to_life() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 42, 0);
+        let t = run(&mut sim, &d, 0, 2000);
+        sim.set_puppet(true, t);
+        assert!(sim.fighting() && sim.puppet());
+        sim.pose(300.0, 950.0, -1, Action::Kick, 250, Some(0.5), t);
+        // a simulação dele fica parada: não cai nem anda sozinho
+        let t = run(&mut sim, &d, t, 500);
+        let f = sim.frame(&d);
+        assert_eq!((f.x, f.feet, f.flip, f.action, f.t, f.hp), (300.0, 950.0, true, Action::Kick, 250, Some(0.5)));
+        sim.set_puppet(false, t);
+        assert!(!sim.fighting() && sim.frame(&d).hp.is_none());
+        let t = run(&mut sim, &d, t, 1500);
+        assert_eq!(sim.feet, 1040.0, "caiu até o chão");
+        let _ = t;
     }
 
     #[test]

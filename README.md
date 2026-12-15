@@ -90,6 +90,37 @@ o outro **defende** com um escudo. Quem apanha pisca de branco e recua. No nocau
 cai achatado com olhos de X e estrelinhas girando, e o vencedor comemora. **Clique num lutador para
 torcer**: o próximo golpe dele fica mais forte (até 3 cliques acumulam).
 
+### Duelo 🎮 (vocês controlam)
+
+Aqui quem luta é você, pelo teclado. Aparece um **ringue em cima da barra de tarefas**, com cordas,
+barras de vida, barra do especial e o tempo, e os dois Clawds lutam dentro dele.
+
+- **Treinar luta contra o computador** (menu, funciona até sem rede): você contra um Clawd do
+  computador. Bom para pegar o jeito das teclas.
+- **Chamar para um duelo** (menu Colegas → pessoa): o colega recebe uma pergunta e, se aceitar, o
+  ringue abre **nas duas telas ao mesmo tempo**. Cada um vê o seu Clawd e o do outro e controla só o
+  seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o jogo e manda para o outro
+  umas 60 vezes por segundo (na rede local o atraso é de poucos milissegundos).
+
+| Tecla | O quê |
+| --- | --- |
+| **A / D** (ou ← →) | andar |
+| **W** (ou ↑, espaço) | pular (dá para pular o laser) |
+| **S** (ou ↓), segurando | defender: leva só ¼ do dano de frente |
+| **J** (ou Z) | soco: rápido, curto |
+| **K** (ou X) | voadora: mais forte, alcança um pouco mais |
+| **L** (ou C) | laser dos olhos: alcance maior, recarrega em 1,5 s |
+| **I** (ou V) | especial (tornado): precisa da barra amarela cheia, que enche batendo e apanhando |
+| **Esc** | sair do duelo |
+
+Cada um tem 100 de vida e a luta dura até 90 segundos. Acabando o tempo, ganha quem tem mais vida.
+Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo contra a Ana!").
+
+As teclas só vão para o jogo enquanto o ringue está em primeiro plano. Se você clicar em outra janela,
+o placar pede **"clique aqui para controlar o seu Clawd"**: clique no placar ou no seu Clawd e pronto.
+Os dois PCs precisam estar com a versão nova do Clawd. Na versão antiga o convite não chega, e o seu
+Clawd avisa.
+
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
 trabalhando e você não estiver mexendo nele, ele pula para a tela de um colega online sorteado.
 
@@ -175,6 +206,9 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | --- | --- |
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes |
+| `src/duel.rs` | Duelo controlado pelo teclado: golpes, defesa, vida, especial e o computador do treino |
+| `src/ring.rs` | O ringue e o placar do duelo |
+| `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
 | `src/sprite.rs` | A pixel art e as 26 animações |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |

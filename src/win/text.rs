@@ -11,20 +11,28 @@ use crate::render::TextRaster;
 
 use super::wide;
 
+/// Guarda os últimos textos desenhados (balões, plaquinhas com nome, placar do duelo): com vários
+/// Clawds na tela, cada quadro pede os mesmos textos de novo.
 #[derive(Default)]
 pub struct GdiText {
-    cache: Option<(String, i32, i32, Mask)>,
+    cache: Vec<(String, i32, i32, Mask)>,
 }
+
+const CACHED: usize = 12;
 
 impl TextRaster for GdiText {
     fn mask(&mut self, text: &str, px: i32, max_w: i32) -> Mask {
-        if let Some((t, p, w, m)) = &self.cache {
-            if t == text && *p == px && *w == max_w {
-                return m.clone();
-            }
+        if let Some(i) = self.cache.iter().position(|(t, p, w, _)| t == text && *p == px && *w == max_w) {
+            let hit = self.cache.remove(i);
+            let m = hit.3.clone();
+            self.cache.push(hit);
+            return m;
         }
         let m = unsafe { draw(text, px, max_w) };
-        self.cache = Some((text.to_string(), px, max_w, m.clone()));
+        if self.cache.len() >= CACHED {
+            self.cache.remove(0);
+        }
+        self.cache.push((text.to_string(), px, max_w, m.clone()));
         m
     }
 }

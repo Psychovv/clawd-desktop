@@ -4,6 +4,7 @@ mod app;
 mod desktop;
 mod lan_win;
 mod prompt;
+mod ring_win;
 mod setup_win;
 mod system;
 mod text;

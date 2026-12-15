@@ -9,6 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 use serde_json::{json, Value};
 
+use crate::duel::{self, FighterView, Input, Outcome, Stage, View};
+
 /// Porta de todos os Clawds (precisa ser a mesma em todo mundo para se acharem).
 pub const PORT: u16 = 47474;
 const HELLO_EVERY_MS: u64 = 2500;
@@ -73,11 +75,110 @@ pub enum Msg {
     Recall { id: u64 },
     Ack { id: u64, seq: u64 },
     Bye { id: u64 },
+    /// Convite para um duelo (os dois controlam o seu Clawd pelo teclado).
+    DuelAsk { id: u64, seq: u64, name: String, look: Option<Look> },
+    DuelReply { id: u64, seq: u64, accept: bool, look: Option<Look> },
+    /// Saiu do duelo (desistiu, fechou, pausou).
+    DuelQuit { id: u64, seq: u64 },
+    /// Teclas de quem foi convidado, várias vezes por segundo (sem confirmação; `n` só cresce).
+    DuelInput { id: u64, n: u32, input: Input },
+    /// A luta como está agora, de quem convidou para o outro (sem confirmação).
+    DuelState { id: u64, n: u32, view: View },
 }
 
 /// Nome que dá para mostrar: sem caracteres de controle, curto.
 pub fn clean(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+}
+
+fn look_into(v: &mut Value, look: &Option<Look>) {
+    if let Some(l) = look {
+        v["color"] = json!(l.color & 0xff_ffff);
+        v["size"] = json!(l.size);
+    }
+}
+
+fn look_from(v: &Value) -> Option<Look> {
+    v.get("color").and_then(Value::as_u64).map(|c| Look {
+        color: 0xff00_0000 | (c as u32 & 0xff_ffff),
+        size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
+    })
+}
+
+/// Número curto para a rede (duas casas bastam).
+fn short(x: f32) -> Value {
+    json!(((x * 100.0).round() / 100.0) as f64)
+}
+
+fn stage_code(s: Stage) -> u8 {
+    match s {
+        Stage::Countdown => 0,
+        Stage::Fight => 1,
+        Stage::End => 2,
+        Stage::Over => 3,
+    }
+}
+
+fn view_json(view: &View) -> Value {
+    let f = |f: &FighterView| {
+        json!([short(f.x), short(f.y), f.facing, duel::action_code(f.action), f.t.min(60_000), short(f.hp), short(f.meter), f.say_n, f.say])
+    };
+    let outcome = match view.outcome {
+        None => -1,
+        Some(Outcome::Winner(w)) => w as i64,
+        Some(Outcome::Draw) => 2,
+    };
+    json!({ "st": stage_code(view.stage), "s": view.secs, "o": outcome, "f": [f(&view.fighters[0]), f(&view.fighters[1])] })
+}
+
+fn view_from(v: &Value) -> Option<View> {
+    let fighter = |a: &Value| -> Option<FighterView> {
+        let a = a.as_array()?;
+        let num = |i: usize| a.get(i).and_then(Value::as_f64).filter(|n| n.is_finite());
+        Some(FighterView {
+            x: (num(0)? as f32).clamp(0.0, duel::ARENA_W),
+            y: (num(1)? as f32).clamp(0.0, 400.0),
+            facing: if num(2)? < 0.0 { -1 } else { 1 },
+            action: duel::action_from(a.get(3)?.as_u64()?),
+            t: num(4)?.clamp(0.0, 60_000.0) as u64,
+            hp: (num(5)? as f32).clamp(0.0, 1.0),
+            meter: (num(6)? as f32).clamp(0.0, 1.0),
+            say_n: a.get(7)?.as_u64()? as u32,
+            say: clean(a.get(8)?.as_str()?, MAX_TEXT),
+        })
+    };
+    let f = v.get("f")?.as_array()?;
+    Some(View {
+        stage: match v.get("st")?.as_u64()? {
+            0 => Stage::Countdown,
+            1 => Stage::Fight,
+            2 => Stage::End,
+            _ => Stage::Over,
+        },
+        secs: v.get("s")?.as_u64()?.min(999) as u32,
+        outcome: match v.get("o")?.as_i64()? {
+            0 => Some(Outcome::Winner(0)),
+            1 => Some(Outcome::Winner(1)),
+            2 => Some(Outcome::Draw),
+            _ => None,
+        },
+        fighters: [fighter(f.first()?)?, fighter(f.get(1)?)?],
+    })
+}
+
+fn input_json(i: &Input) -> Value {
+    let keys = i.left as u8 | (i.right as u8) << 1 | (i.block as u8) << 2;
+    json!({ "k": keys, "tp": i.taps })
+}
+
+fn input_from(v: &Value) -> Option<Input> {
+    let keys = v.get("k")?.as_u64()?;
+    let tp = v.get("tp")?.as_array()?;
+    let mut taps = [0u8; duel::BUTTONS];
+    for (slot, x) in taps.iter_mut().zip(tp.iter()) {
+        *slot = (x.as_u64()? & 0xff) as u8;
+    }
+    Some(Input { left: keys & 1 != 0, right: keys & 2 != 0, block: keys & 4 != 0, taps })
 }
 
 fn flight_json(f: &Flight) -> Value {
@@ -113,10 +214,7 @@ pub fn encode(m: &Msg) -> String {
             if *battle {
                 v["battle"] = json!(true);
             }
-            if let Some(l) = look {
-                v["color"] = json!(l.color & 0xff_ffff);
-                v["size"] = json!(l.size);
-            }
+            look_into(&mut v, look);
             if let Some(n) = note {
                 v["note"] = json!(n);
             }
@@ -134,6 +232,31 @@ pub fn encode(m: &Msg) -> String {
         Msg::Recall { id } => json!({ "t": "recall", "id": id_str(id) }),
         Msg::Ack { id, seq } => json!({ "t": "ack", "id": id_str(id), "seq": seq }),
         Msg::Bye { id } => json!({ "t": "bye", "id": id_str(id) }),
+        Msg::DuelAsk { id, seq, name, look } => {
+            let mut v = json!({ "t": "duel", "id": id_str(id), "seq": seq, "name": name });
+            look_into(&mut v, look);
+            v
+        }
+        Msg::DuelReply { id, seq, accept, look } => {
+            let mut v = json!({ "t": "duel-reply", "id": id_str(id), "seq": seq, "ok": accept });
+            look_into(&mut v, look);
+            v
+        }
+        Msg::DuelQuit { id, seq } => json!({ "t": "duel-quit", "id": id_str(id), "seq": seq }),
+        Msg::DuelInput { id, n, input } => {
+            let mut v = input_json(input);
+            v["t"] = json!("di");
+            v["id"] = json!(id_str(id));
+            v["n"] = json!(n);
+            v
+        }
+        Msg::DuelState { id, n, view } => {
+            let mut v = view_json(view);
+            v["t"] = json!("ds");
+            v["id"] = json!(id_str(id));
+            v["n"] = json!(n);
+            v
+        }
     };
     v.to_string()
 }
@@ -159,10 +282,7 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             name: text("name", MAX_NAME)?,
             flight: flight_from(v.get("f")?)?,
             note: text("note", MAX_NOTE).filter(|t| !t.is_empty()),
-            look: v.get("color").and_then(Value::as_u64).map(|c| Look {
-                color: 0xff00_0000 | (c as u32 & 0xff_ffff),
-                size: v.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(2, 8) as u8,
-            }),
+            look: look_from(&v),
             battle: v.get("battle").and_then(Value::as_bool).unwrap_or(false),
         },
         "back" => Msg::Back {
@@ -178,6 +298,11 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
         "recall" => Msg::Recall { id },
         "ack" => Msg::Ack { id, seq: seq()? },
         "bye" => Msg::Bye { id },
+        "duel" => Msg::DuelAsk { id, seq: seq()?, name: text("name", MAX_NAME)?, look: look_from(&v) },
+        "duel-reply" => Msg::DuelReply { id, seq: seq()?, accept: v.get("ok")?.as_bool()?, look: look_from(&v) },
+        "duel-quit" => Msg::DuelQuit { id, seq: seq()? },
+        "di" => Msg::DuelInput { id, n: v.get("n")?.as_u64()? as u32, input: input_from(&v)? },
+        "ds" => Msg::DuelState { id, n: v.get("n")?.as_u64()? as u32, view: view_from(&v)? },
         _ => return None,
     })
 }
@@ -210,6 +335,7 @@ pub enum Kind {
     Throw,
     Back,
     Note,
+    Duel,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,6 +353,11 @@ pub enum Event {
     Recall { from: Peer },
     /// Ninguém confirmou o recebimento.
     Undelivered { kind: Kind, to: u64 },
+    DuelAsk { from: Peer, look: Option<Look> },
+    DuelReply { from: Peer, accept: bool, look: Option<Look> },
+    DuelQuit { from: Peer },
+    DuelInput { from: Peer, n: u32, input: Input },
+    DuelState { from: Peer, n: u32, view: View },
 }
 
 struct Pending {
@@ -369,6 +500,35 @@ impl Lan {
         self.send_reliable(to, Kind::Back, |seq| Msg::Back { id, seq, flight, pets, whips, won }, now)
     }
 
+    /// Chama o colega para um duelo.
+    pub fn send_duel_ask(&mut self, to: u64, now: u64) -> bool {
+        let (id, name, look) = (self.id, self.name.clone(), Some(self.look));
+        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelAsk { id, seq, name, look }, now)
+    }
+
+    pub fn send_duel_reply(&mut self, to: u64, accept: bool, now: u64) -> bool {
+        let (id, look) = (self.id, Some(self.look));
+        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelReply { id, seq, accept, look }, now)
+    }
+
+    pub fn send_duel_quit(&mut self, to: u64, now: u64) -> bool {
+        let id = self.id;
+        self.send_reliable(to, Kind::Duel, |seq| Msg::DuelQuit { id, seq }, now)
+    }
+
+    /// Teclas e quadros do duelo: vão direto, sem confirmação (o próximo já corrige).
+    pub fn send_duel_input(&self, to: u64, n: u32, input: &Input) {
+        if let Some(p) = self.peer(to) {
+            self.send_to(p.addr, &Msg::DuelInput { id: self.id, n, input: *input });
+        }
+    }
+
+    pub fn send_duel_state(&self, to: u64, n: u32, view: &View) {
+        if let Some(p) = self.peer(to) {
+            self.send_to(p.addr, &Msg::DuelState { id: self.id, n, view: view.clone() });
+        }
+    }
+
     pub fn say(&self, to: u64, text: &str) {
         if let Some(p) = self.peer(to) {
             self.send_to(p.addr, &Msg::Say { id: self.id, text: clean(text, MAX_TEXT) });
@@ -443,7 +603,12 @@ impl Lan {
             | Msg::Note { id, .. }
             | Msg::Recall { id }
             | Msg::Ack { id, .. }
-            | Msg::Bye { id } => *id,
+            | Msg::Bye { id }
+            | Msg::DuelAsk { id, .. }
+            | Msg::DuelReply { id, .. }
+            | Msg::DuelQuit { id, .. }
+            | Msg::DuelInput { id, .. }
+            | Msg::DuelState { id, .. } => *id,
         };
         if id == self.id {
             return;
@@ -472,7 +637,7 @@ impl Lan {
             }
             None => {
                 let name = match &msg {
-                    Msg::Hi { name, .. } | Msg::Throw { name, .. } => name.clone(),
+                    Msg::Hi { name, .. } | Msg::Throw { name, .. } | Msg::DuelAsk { name, .. } => name.clone(),
                     _ => "colega".to_string(),
                 };
                 let hosting = match &msg {
@@ -516,6 +681,23 @@ impl Lan {
                     events.push(Event::Returned { from: peer, flight, pets, whips, won });
                 }
             }
+            Msg::DuelAsk { seq, look, .. } => {
+                if fresh(seq, self) {
+                    events.push(Event::DuelAsk { from: peer, look });
+                }
+            }
+            Msg::DuelReply { seq, accept, look, .. } => {
+                if fresh(seq, self) {
+                    events.push(Event::DuelReply { from: peer, accept, look });
+                }
+            }
+            Msg::DuelQuit { seq, .. } => {
+                if fresh(seq, self) {
+                    events.push(Event::DuelQuit { from: peer });
+                }
+            }
+            Msg::DuelInput { n, input, .. } => events.push(Event::DuelInput { from: peer, n, input }),
+            Msg::DuelState { n, view, .. } => events.push(Event::DuelState { from: peer, n, view }),
             Msg::Say { text, .. } => events.push(Event::Say { from: peer, text }),
             Msg::Recall { .. } => events.push(Event::Recall { from: peer }),
             Msg::Ack { seq, .. } => self.pending.retain(|p| !(p.to == id && p.seq == seq)),
@@ -546,10 +728,103 @@ mod tests {
             Msg::Recall { id: 9 },
             Msg::Ack { id: 9, seq: 4 },
             Msg::Bye { id: 9 },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8 }) },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: None },
+            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2 }) },
+            Msg::DuelReply { id: 4, seq: 10, accept: false, look: None },
+            Msg::DuelQuit { id: 4, seq: 11 },
+            Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, block: true, taps: [1, 255, 0, 3, 9] } },
         ];
         for m in all {
             assert_eq!(decode(encode(&m).as_bytes()), Some(m));
         }
+    }
+
+    #[test]
+    fn duel_frames_round_trip_small_enough() {
+        let mut d = crate::duel::Duel::new(0);
+        d.forfeit(1, 0);
+        let view = d.view();
+        let m = Msg::DuelState { id: 5, n: 12, view: view.clone() };
+        let bytes = encode(&m);
+        assert!(bytes.len() < 400, "{} bytes: {bytes}", bytes.len());
+        let Some(Msg::DuelState { id: 5, n: 12, view: back }) = decode(bytes.as_bytes()) else { panic!("{bytes}") };
+        assert_eq!(back.stage, view.stage);
+        assert_eq!(back.outcome, view.outcome);
+        for (a, b) in back.fighters.iter().zip(view.fighters.iter()) {
+            assert!((a.x - b.x).abs() < 0.01 && a.action == b.action && a.facing == b.facing && a.say == b.say && a.say_n == b.say_n);
+        }
+        // números absurdos viram valores válidos
+        let wild = br#"{"t":"ds","id":"1","n":1,"st":9,"s":5,"o":7,"f":[[-50,9999,0,999,1e12,5,-1,1,"x"],[1e9,0,-1,2,10,0.5,0.5,2,""]]}"#;
+        let Some(Msg::DuelState { view, .. }) = decode(wild) else { panic!() };
+        assert_eq!(view.fighters[0].x, 0.0);
+        assert_eq!(view.fighters[0].y, 400.0);
+        assert_eq!(view.fighters[0].hp, 1.0);
+        assert_eq!(view.fighters[1].x, crate::duel::ARENA_W);
+        assert_eq!(view.outcome, None);
+    }
+
+    #[test]
+    fn duel_invites_are_confirmed() {
+        let (mut a, mut b) = pair(47871);
+        let mut now = 0;
+        settle(&mut a, &mut b, &mut now);
+        assert!(a.send_duel_ask(2, now));
+        let (ea, eb) = settle(&mut a, &mut b, &mut now);
+        assert_eq!(eb.iter().filter(|e| matches!(e, Event::DuelAsk { from, look: Some(_) } if from.name == "Ana")).count(), 1, "{eb:?}");
+        assert!(!ea.iter().any(|e| matches!(e, Event::Undelivered { .. })));
+        assert!(b.send_duel_reply(1, true, now));
+        b.send_duel_input(1, 1, &Input::default());
+        let (ea, _) = settle(&mut a, &mut b, &mut now);
+        assert!(ea.iter().any(|e| matches!(e, Event::DuelReply { accept: true, .. })), "{ea:?}");
+        assert!(ea.iter().any(|e| matches!(e, Event::DuelInput { n: 1, .. })), "{ea:?}");
+    }
+
+    /// Os dois PCs no duelo: quem convidou roda o jogo e manda os quadros; as teclas de quem
+    /// aceitou chegam lá e mexem no Clawd dele; os dois veem a mesma luta.
+    #[test]
+    fn a_networked_duel_shows_the_same_fight_on_both_screens() {
+        use crate::duel::{Duel, Pad, Stage};
+        let (mut host, mut guest) = pair(47881);
+        let mut now = 0;
+        settle(&mut host, &mut guest, &mut now);
+        let mut game = Duel::new(now);
+        let mut pad = Pad::default();
+        let (mut remote, mut seen, mut sent) = (Input::default(), None::<View>, 0u32);
+        let mut punched_at = None;
+        for step in 0..400 {
+            now += 16;
+            // quem aceitou aperta J (soco) depois da contagem, perto do outro
+            if step == 220 {
+                game.fighters[0].x = 60.0;
+                game.fighters[1].x = 78.0;
+                pad.key(0x4A, true);
+            }
+            sent += 1;
+            guest.send_duel_input(1, sent, &pad.input());
+            for e in host.poll(now) {
+                if let Event::DuelInput { input, .. } = e {
+                    remote = input;
+                }
+            }
+            game.tick([Input::default(), remote], now);
+            host.send_duel_state(2, sent, &game.view());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            for e in guest.poll(now) {
+                if let Event::DuelState { view, .. } = e {
+                    seen = Some(view);
+                }
+            }
+            if punched_at.is_none() && game.fighters[0].hp < duel::MAX_HP {
+                punched_at = Some(step);
+            }
+        }
+        assert!(punched_at.is_some(), "o soco de quem aceitou acertou");
+        let seen = seen.expect("quem aceitou recebeu os quadros");
+        let real = game.view();
+        assert_eq!(seen.stage, Stage::Fight);
+        assert!((seen.fighters[0].hp - real.fighters[0].hp).abs() < 0.01, "{} vs {}", seen.fighters[0].hp, real.fighters[0].hp);
+        assert!(seen.fighters[0].hp < 1.0);
     }
 
     #[test]
