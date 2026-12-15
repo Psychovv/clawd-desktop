@@ -7,6 +7,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod agents;
+mod battle;
 mod behavior;
 mod canvas;
 mod geom;
