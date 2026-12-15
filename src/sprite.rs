@@ -1,7 +1,7 @@
 //! O Clawd em pixel art e todas as animações (as mesmas do Orbit, portadas do CSS para código).
 //! Coordenadas em "pixels do sprite": o corpo ocupa 20 × 16; objetos passam desse quadro para o lado.
 
-use crate::behavior::Action::{self, *};
+use crate::behavior::{self, Action::{self, *}};
 use crate::canvas::Canvas;
 
 pub const W: f32 = 20.0;
@@ -148,6 +148,15 @@ struct Pose {
     eyes: (f32, f32),
     eye_sy: f32,
     mouth: Option<f32>,
+    /// Sobrancelha brava (batalha).
+    brows: bool,
+    /// Braço direito esticado (soco), em pixels a mais.
+    reach: f32,
+    /// Perna esticada para a frente (voadora), em pixels.
+    kick: f32,
+    eye_color: u32,
+    /// Olhos de X (nocaute).
+    ko: bool,
 }
 
 fn hop(p: f32) -> (f32, f32, f32, f32) {
@@ -173,6 +182,11 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
         eyes: if crate::behavior::tracks_cursor(action) { track } else { (0.0, 0.0) },
         eye_sy: blink,
         mouth: None,
+        brows: false,
+        reach: 0.0,
+        kick: 0.0,
+        eye_color: EYE,
+        ko: false,
     };
     let step = |period: u64, offset: i64| st(ph(t, period, offset), &[(0.0, 0.0), (0.5, -1.0)]);
     let sink = |period: u64, depth: f32| st(ph(t, period, 0), &[(0.0, 0.0), (0.5, depth)]);
@@ -341,6 +355,82 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.tool = (0.0, -2.0);
             p.eyes = (1.0, 1.0);
         }
+        Guard => {
+            // pulinho no lugar, punhos erguidos, olhando para o outro
+            p.whole.1 = st(ph(t, 500, 0), &[(0.0, 0.0), (0.5, -1.0)]);
+            p.leg_a = st(ph(t, 500, 0), &[(0.0, -1.0), (0.5, 0.0)]);
+            // os dois punhos na frente: um alto, um baixo
+            p.arm_l = (16.0, -3.0);
+            p.arm_r = (0.0, -1.0);
+            p.eyes = (1.0, 0.0);
+            p.brows = true;
+        }
+        Punch => {
+            let q = (t as f32 / behavior::PUNCH_MS as f32).min(1.0);
+            p.whole.0 = lin(q, &[(0.0, 0.0), (0.25, -1.0), (0.4, 3.0), (0.65, 3.0), (1.0, 0.0)]);
+            p.reach = lin(q, &[(0.0, 0.0), (0.3, 0.0), (0.4, 4.0), (0.65, 4.0), (0.8, 0.0)]);
+            p.arm_r.1 = -1.0;
+            p.arm_l = (16.0, -3.0);
+            p.eyes = (1.0, 0.0);
+            p.brows = true;
+        }
+        Kick => {
+            let q = (t as f32 / behavior::KICK_MS as f32).min(1.0);
+            let crouch = lin(q, &[(0.0, 1.0), (0.15, 0.8), (0.25, 1.05), (0.8, 1.0), (0.9, 0.85), (1.0, 1.0)]);
+            p.whole = (
+                lin(q, &[(0.0, 0.0), (0.2, 0.0), (0.55, 6.0), (0.85, 0.0)]),
+                lin(q, &[(0.0, 0.0), (0.2, 0.0), (0.45, -6.0), (0.85, 0.0)]),
+                2.0 - crouch,
+                crouch,
+            );
+            p.kick = if (0.3..0.75).contains(&q) { 5.0 } else { 0.0 };
+            p.arm_l.1 = -3.0;
+            p.arm_r.1 = -2.0;
+            p.brows = true;
+            p.eyes = (1.0, 0.0);
+        }
+        Laser => {
+            let q = (t as f32 / behavior::LASER_MS as f32).min(1.0);
+            p.eye_color = if q < 0.3 { st(ph(t, 120, 0), &[(0.0, 0xffef4444), (0.5, 0xfffde68a)]) } else { 0xffef4444 };
+            p.eyes = (1.0, 0.0);
+            p.brows = true;
+            p.whole.0 = if (0.3..0.8).contains(&q) { -1.0 } else { 0.0 };
+            p.arm_l.1 = -1.0;
+            p.arm_r.1 = -1.0;
+        }
+        Spin => {
+            let q = (t as f32 / behavior::SPIN_MS as f32).min(1.0);
+            // girar = espelhar de um lado para o outro, rápido
+            let c = (t as f32 / 90.0 * std::f32::consts::PI).cos();
+            let turn = c.signum() * c.abs().max(0.3);
+            p.whole = (lin(q, &[(0.0, 0.0), (0.5, 5.0), (1.0, 0.0)]), lin(q, &[(0.0, 0.0), (0.2, -3.0), (0.8, -3.0), (1.0, 0.0)]), turn, 1.0);
+            p.arm_l = (-1.0, -1.0);
+            p.arm_r = (1.0, -1.0);
+            p.brows = true;
+        }
+        Block => {
+            p.arm_l = (15.0, -2.0);
+            p.arm_r = (-1.0, -3.0);
+            p.eye_sy = 0.5;
+            p.brows = true;
+            p.whole.0 = -0.5;
+        }
+        Hurt => {
+            let q = (t as f32 / 450.0).min(1.0);
+            p.whole.0 = lin(q, &[(0.0, 0.0), (0.15, -3.0), (0.6, -2.0), (1.0, 0.0)]);
+            p.eye_sy = 0.5;
+            p.mouth = Some(1.0);
+            p.arm_l.1 = -2.0;
+            p.arm_r.1 = -2.0;
+        }
+        Ko => {
+            // achatado no chão
+            p.whole = (0.0, 0.0, 1.2, 0.55);
+            p.ko = true;
+            p.mouth = Some(1.0);
+            p.arm_l = (-1.0, 2.0);
+            p.arm_r = (1.0, 2.0);
+        }
     }
     p
 }
@@ -350,7 +440,8 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
 /// Desenha o Clawd fazendo `action`, `t` ms depois de começar. `track`: olhos seguindo o cursor.
 pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     let p = pose(action, t, track);
-    let body = pt.body;
+    // levou golpe: pisca de branco
+    let body = if action == Hurt && t < 120 { 0xffffffff } else { pt.body };
     let (dx, dy, sx, sy) = p.whole;
     pt.push_scale(dx, dy, sx, sy, 10.0, 16.0);
 
@@ -367,7 +458,12 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     pt.pop();
     pt.push(0.0, p.leg_b);
     pt.rect(7.0, 13.0, 1.0, 3.0, body);
-    pt.rect(14.0, 13.0, 1.0, 3.0, body);
+    if p.kick > 0.0 {
+        // perna da frente esticada (voadora)
+        pt.rect(14.0, 12.0, 2.0 + p.kick, 2.0, body);
+    } else {
+        pt.rect(14.0, 13.0, 1.0, 3.0, body);
+    }
     pt.pop();
 
     pt.push(p.torso.0, p.torso.1);
@@ -378,8 +474,21 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     // olhos (fechar = metade de baixo)
     let (ex, ey) = p.eyes;
     let eh = 2.0 * p.eye_sy;
-    pt.rect(6.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, EYE);
-    pt.rect(13.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, EYE);
+    if p.ko {
+        // olhos de X
+        for x in [6.0, 13.0] {
+            for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 2.0), (1.0, 2.0)] {
+                pt.rect(x + dx, 7.5 + dy, 1.0, 1.0, EYE);
+            }
+        }
+    } else {
+        pt.rect(6.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, p.eye_color);
+        pt.rect(13.0 + ex, 8.0 + ey + (2.0 - eh), 1.0, eh, p.eye_color);
+    }
+    if p.brows {
+        pt.rect(5.0 + ex, 7.0, 2.0, 0.6, EYE);
+        pt.rect(12.0 + ex, 7.0, 2.0, 0.6, EYE);
+    }
     if let Some(m) = p.mouth {
         pt.rect(8.0, 11.0, 4.0, m, EYE);
     }
@@ -399,7 +508,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     }
     pt.pop();
     pt.push(p.arm_r.0, p.arm_r.1);
-    pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 }, 2.0, body);
+    pt.rect(16.0, 9.0, if p.long_arm { 3.0 } else { 2.0 } + p.reach, 2.0, body);
     pt.pop();
     if action == Checklist {
         clipboard(pt, t);
@@ -420,7 +529,95 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         Dance => notes(pt, t),
         Sleep => zzz(pt, t),
         Ouch => whip_crack(pt, t),
+        Punch => {
+            let q = t as f32 / behavior::PUNCH_MS as f32;
+            if (0.4..0.65).contains(&q) {
+                impact(pt, 25.0, 9.0, t);
+            }
+        }
+        Kick => {
+            let q = t as f32 / behavior::KICK_MS as f32;
+            if (0.5..0.7).contains(&q) {
+                impact(pt, 28.0, 6.0, t);
+            }
+        }
+        Laser => laser(pt, t),
+        Spin => whirl(pt, t),
+        Block => shield(pt, t),
+        Hurt => {
+            if t < 250 {
+                impact(pt, 19.0, 8.0, t);
+            }
+        }
+        Ko => dizzy(pt, t),
         _ => {}
+    }
+}
+
+/// Estrelinha de pancada (amarela e branca), piscando.
+fn impact(pt: &mut Painter, x: f32, y: f32, t: u64) {
+    let big = st(ph(t, 120, 0), &[(0.0, true), (0.5, false)]);
+    let r = if big { 2.0 } else { 1.0 };
+    pt.rect(x - r, y, 2.0 * r + 1.0, 1.0, 0xfffde68a);
+    pt.rect(x, y - r, 1.0, 2.0 * r + 1.0, 0xfffde68a);
+    pt.rect(x, y, 1.0, 1.0, 0xffffffff);
+    if big {
+        for (dx, dy) in [(-2.0, -2.0), (2.0, -2.0), (-2.0, 2.0), (2.0, 2.0)] {
+            pt.rect(x + dx, y + dy, 1.0, 1.0, 0xfff59e0b);
+        }
+    }
+}
+
+/// Laser dos olhos: carrega, dispara um raio comprido, apaga.
+fn laser(pt: &mut Painter, t: u64) {
+    let q = t as f32 / behavior::LASER_MS as f32;
+    if q < 0.3 {
+        // brilho carregando nos olhos
+        let a = q / 0.3;
+        pt.rect_alpha(12.0, 7.0, 3.0, 4.0, 0xffef4444, a * 0.5);
+        return;
+    }
+    if q >= 0.8 {
+        return;
+    }
+    let len = lin(q, &[(0.3, 2.0), (0.45, 22.0), (0.8, 22.0)]);
+    let flick = st(ph(t, 80, 0), &[(0.0, 0.0), (0.5, 0.5)]);
+    pt.rect(14.0, 8.0 - flick, len, 2.0 + flick * 2.0, 0xffef4444);
+    pt.rect(14.0, 8.5, len, 1.0, 0xfffde68a);
+    if len > 20.0 {
+        impact(pt, 14.0 + len, 9.0, t);
+    }
+}
+
+/// Riscos de vento em volta do tornado.
+fn whirl(pt: &mut Painter, t: u64) {
+    for (i, y) in [2.0, 6.0, 10.0, 14.0].iter().enumerate() {
+        let q = ph(t, 300, -(i as i64) * 75);
+        let x = lin(q, &[(0.0, 0.0), (0.5, 20.0), (1.0, 0.0)]);
+        pt.rect_alpha(x - 2.0, *y, 4.0, 1.0, 0xffd4d0e0, 0.8);
+    }
+    let q = t as f32 / behavior::SPIN_MS as f32;
+    if (0.55..0.75).contains(&q) {
+        impact(pt, 27.0, 8.0, t);
+    }
+}
+
+/// Escudo azul na frente.
+fn shield(pt: &mut Painter, t: u64) {
+    let a = lin((t as f32 / 700.0).min(1.0), &[(0.0, 0.0), (0.1, 0.85), (0.8, 0.85), (1.0, 0.0)]);
+    pt.rect_alpha(19.0, 4.0, 2.0, 11.0, 0xff60a5fa, a);
+    pt.rect_alpha(18.0, 6.0, 1.0, 7.0, 0xff60a5fa, a);
+    pt.rect_alpha(19.0, 5.0, 1.0, 3.0, 0xffe0f2fe, a);
+}
+
+/// Nocaute: estrelinhas girando em cima da cabeça.
+fn dizzy(pt: &mut Painter, t: u64) {
+    for i in 0..3 {
+        let a = (ph(t, 1200, -(i * 400)) * std::f32::consts::TAU).sin();
+        let b = (ph(t, 1200, -(i * 400)) * std::f32::consts::TAU).cos();
+        let (x, y) = (10.0 + 5.0 * a, 7.0 + 1.5 * b);
+        let color = if b > 0.0 { 0xfffde68a } else { 0xfff59e0b };
+        pt.rect(x, y, 1.0, 1.0, color);
     }
 }
 
@@ -721,14 +918,27 @@ mod tests {
 fn preview() {
     use crate::behavior::BRAIN;
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
-    let actions: Vec<Action> = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).collect();
+    // CLAWD_PREVIEW_SET=batalha: só as poses da batalha, quadros espalhados pela duração de cada golpe
+    let battle = std::env::var("CLAWD_PREVIEW_SET").is_ok_and(|v| v == "batalha");
+    let actions: Vec<Action> = if battle {
+        vec![Guard, Punch, Kick, Laser, Spin, Block, Hurt, Ko]
+    } else {
+        BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).collect()
+    };
     let (cw, ch, frames) = (150usize, 110usize, 6usize);
+    let time = |action: Action, f: usize| -> u64 {
+        let mut one = || 0.0;
+        match behavior::duration(action, &mut one) {
+            Some(d) if battle && d < 2000 => (d * (2 * f as u64 + 1)) / 12,
+            _ => 150 + f as u64 * 410,
+        }
+    };
     let mut sheet = Canvas::new(cw * frames, ch * actions.len());
     for (row, action) in actions.iter().enumerate() {
         for f in 0..frames {
             let mut c = Canvas::new(cw, ch);
             let mut p = Painter::new(&mut c, 45.0, 55.0, 3.0, false);
-            draw(&mut p, *action, 150 + f as u64 * 410, (0.0, 0.0));
+            draw(&mut p, *action, time(*action, f), (0.0, 0.0));
             for y in 0..ch {
                 for x in 0..cw {
                     sheet.px[(row * ch + y) * sheet.w + f * cw + x] = c.px[y * cw + x];

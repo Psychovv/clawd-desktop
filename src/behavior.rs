@@ -36,6 +36,22 @@ pub enum Action {
     Land,
     /// Levou uma chicotada (de brincadeira) do menu Chicote.
     Ouch,
+    // Batalha (modo online)
+    /// Posição de luta, esperando a vez.
+    Guard,
+    Punch,
+    /// Voadora.
+    Kick,
+    /// Laser dos olhos.
+    Laser,
+    /// Escudo.
+    Block,
+    /// Especial: tornado girando.
+    Spin,
+    /// Levou um golpe.
+    Hurt,
+    /// Nocaute: achatado no chão, olhos de X e estrelinhas.
+    Ko,
 }
 
 use Action::*;
@@ -90,6 +106,12 @@ pub fn tracks_cursor(action: Action) -> bool {
     matches!(action, Idle | Walk | Dance | Jump | Dangle | Fall)
 }
 
+/// Golpes da batalha: duração da animação (o acerto é no meio, ver `battle`).
+pub const PUNCH_MS: u64 = 500;
+pub const KICK_MS: u64 = 700;
+pub const LASER_MS: u64 = 800;
+pub const SPIN_MS: u64 = 900;
+
 /// Duração de um pulinho (a animação usa o mesmo valor).
 pub const HOP_MS: u64 = 600;
 /// Agachada antes de pular para uma janela.
@@ -141,7 +163,7 @@ pub fn pick_next(previous: Option<Action>, rand: &mut impl FnMut() -> f32, opts:
 /// Quanto tempo a ação dura, em ms. Andar, pular, cair e ser arrastado acabam por conta própria: `None`.
 pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
     let (min, max): (u64, u64) = match action {
-        Walk | Leap | Fall | Dangle => return None,
+        Walk | Leap | Fall | Dangle | Guard => return None,
         Idle => (2500, 5000),
         Look => (3000, 4500),
         Inspect => (4000, 6500),
@@ -168,6 +190,13 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Pet => (HOP_MS + 400, HOP_MS + 400),
         Land => (350, 350),
         Ouch => (900, 900),
+        Punch => (PUNCH_MS, PUNCH_MS),
+        Kick => (KICK_MS, KICK_MS),
+        Laser => (LASER_MS, LASER_MS),
+        Spin => (SPIN_MS, SPIN_MS),
+        Block => (700, 700),
+        Hurt => (450, 450),
+        Ko => (4000, 4000),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }
