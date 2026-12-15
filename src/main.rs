@@ -21,6 +21,7 @@ mod ponto;
 mod render;
 mod ring;
 mod rng;
+mod saude;
 mod setup;
 mod sim;
 mod sprite;
