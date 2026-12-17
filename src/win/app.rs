@@ -600,6 +600,7 @@ pub fn run() {
             cfg.skin = sprite::Skin::None;
         }
         sim.skin = cfg.skin;
+        sim.juggle_best = cfg.juggle_best;
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
@@ -732,6 +733,10 @@ impl App {
 
     fn tick(&mut self) {
         let now = self.now();
+        if let Some(best) = self.home.sim.take_juggle_best() {
+            self.cfg.juggle_best = best;
+            self.cfg.save();
+        }
         if now - self.last_inbox >= 250 || self.last_inbox == 0 {
             self.last_inbox = now;
             for line in crate::inbox::drain(&self.inbox) {
@@ -2409,6 +2414,7 @@ impl App {
             autostart: self.panel.as_ref().is_some_and(|p| p.autostart),
             update_busy: self.update_busy,
             newer: self.newer.as_ref().map(|r| r.tag.clone()),
+            juggle_best: self.cfg.juggle_best,
         }
     }
 

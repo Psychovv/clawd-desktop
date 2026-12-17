@@ -496,6 +496,8 @@ pub struct Frame<'a> {
     pub tag: Option<&'a str>,
     /// Vida na batalha (0..1): barrinha em cima da cabeça.
     pub hp: Option<f32>,
+    /// Voando depois de um arremesso: área de pegar maior em volta dele (invisível).
+    pub catch_pad: bool,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -627,6 +629,15 @@ pub struct Sim {
     mount_at: u64,
     /// Foi derrubado: cai tonto.
     dizzy_on_land: bool,
+    /// Embaixadinhas: pegou no ar quantas vezes seguidas desde o último arremesso, e se a
+    /// sequência ainda vale (ele não tocou no chão nem numa janela).
+    juggles: u32,
+    juggle_live: bool,
+    /// Ao pousar depois de uma sequência boa: comemora (ou dança) em vez de só amortecer.
+    land_cheer: Option<Action>,
+    /// Melhor sequência de embaixadinhas (o app guarda no config) e se acabou de mudar.
+    pub juggle_best: u32,
+    juggle_new_best: bool,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -705,6 +716,11 @@ impl Sim {
             vault_at: 0,
             mount_at: 0,
             dizzy_on_land: false,
+            juggles: 0,
+            juggle_live: false,
+            land_cheer: None,
+            juggle_best: 0,
+            juggle_new_best: false,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -764,6 +780,7 @@ impl Sim {
             skin: self.skin,
             tag: self.tag.as_deref(),
             hp: self.hp,
+            catch_pad: self.action == Action::Fall && self.drag.is_none() && !self.fight,
         }
     }
 
@@ -926,8 +943,14 @@ impl Sim {
     /* ---------- Mouse ---------- */
 
     /// Botão apertado em cima dele (o Windows só manda o clique nos pixels visíveis).
-    pub fn grab(&mut self, cursor: (f32, f32), _now: u64) {
+    pub fn grab(&mut self, cursor: (f32, f32), now: u64) {
         self.then = None;
+        if self.action == Action::Fall && self.juggle_live && !self.fight {
+            self.juggle(now);
+        } else if !behavior::airborne(self.action) {
+            self.juggles = 0;
+            self.juggle_live = false;
+        }
         self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.feet), down_at: cursor, moved: false, trail: Vec::new() });
     }
 
@@ -951,6 +974,9 @@ impl Sim {
                         self.facing = if self.vx > 0.0 { 1 } else { -1 };
                     }
                 }
+            }
+            if !self.fight {
+                self.juggle_live = true;
             }
             Released::Thrown
         } else if self.whip_mode {
@@ -1294,11 +1320,78 @@ impl Sim {
 
     /// Pousou: amortece (ou fica tonto, se foi derrubado).
     fn touch_down(&mut self, now: u64) {
+        self.juggle_over(now);
+        let cheer = self.land_cheer.take();
         if std::mem::take(&mut self.dizzy_on_land) && !self.fight {
             self.start(Action::Dizzy, now);
+        } else if let Some(action) = cheer.filter(|_| !self.fight) {
+            self.start(action, now);
         } else {
             self.start(Action::Land, now);
         }
+    }
+
+    /// Pegou ele no ar sem ele tocar no chão: mais uma embaixadinha.
+    fn juggle(&mut self, now: u64) {
+        self.juggles += 1;
+        let n = self.juggles;
+        let record = self.juggle_best >= 3 && n == self.juggle_best + 1;
+        let line = match n {
+            _ if record => format!("{n}! recorde!"),
+            3 => "3! embaixadinha!".into(),
+            5 => "5! olha o controle!".into(),
+            10 => "10!! craque!".into(),
+            15 => "15! tá de brincadeira".into(),
+            20 => "20!!! lenda!".into(),
+            30 => "30?! para tudo!".into(),
+            50 => "50!!! inacreditável".into(),
+            100 => "100!!! chama a seleção".into(),
+            _ => format!("{n}!"),
+        };
+        self.say(&line, now);
+        // a partir de 5, risquinhos de velocidade
+        if n >= 5 {
+            self.turbo_until = self.turbo_until.max(now + 2500);
+        }
+    }
+
+    /// Tocou no chão (ou numa janela): a sequência acabou. Fala como foi.
+    fn juggle_over(&mut self, now: u64) {
+        let n = std::mem::take(&mut self.juggles);
+        self.juggle_live = false;
+        if n == 0 || self.fight {
+            return;
+        }
+        let record = n >= 3 && n > self.juggle_best;
+        if n > self.juggle_best {
+            self.juggle_best = n;
+            self.juggle_new_best = true;
+        }
+        let line = if record {
+            format!("recorde: {n} embaixadinhas!")
+        } else if n >= 3 {
+            format!("{n} embaixadinhas! (recorde: {})", self.juggle_best)
+        } else {
+            format!("{n}… caí!")
+        };
+        self.say(&line, now);
+        self.land_cheer = match n {
+            _ if record => Some(Action::Celebrate),
+            10.. => Some(Action::Dance),
+            5.. => Some(Action::Celebrate),
+            _ => None,
+        };
+    }
+
+    /// O recorde de embaixadinhas mudou desde a última vez (para salvar).
+    pub fn take_juggle_best(&mut self) -> Option<u32> {
+        std::mem::take(&mut self.juggle_new_best).then_some(self.juggle_best)
+    }
+
+    /// Embaixadinhas seguidas agora (0 fora de uma sequência).
+    #[cfg(test)]
+    pub fn juggles(&self) -> u32 {
+        self.juggles
     }
 
     fn fall(&mut self, now: u64) {
@@ -1506,6 +1599,8 @@ impl Sim {
                         self.exit = Some(Flight { side, y, vx: self.vx / self.scale, vy: self.vy / self.scale });
                         self.away = true;
                         self.bubble = None;
+                        self.juggles = 0;
+                        self.juggle_live = false;
                         return;
                     }
                     self.x = clamp(self.x, screen.left, screen.right - w);
@@ -1539,9 +1634,10 @@ impl Sim {
                     self.touch_down(now);
                 } else if landed {
                     if impact > BOUNCE_MIN * self.scale * 2.0 {
-                        // quica e continua indo para o lado
+                        // quica e continua indo para o lado (tocou no chão: acabou a sequência)
                         self.vy = -impact * BOUNCE_FLOOR;
                         self.vx *= 0.7;
+                        self.juggle_over(now);
                     } else {
                         self.vx = 0.0;
                         self.place = Place::Ground;
@@ -1936,6 +2032,80 @@ mod tests {
         }
         sim.release(d, t);
         t
+    }
+
+    /// Pega ele onde está e joga para cima (de `t` em diante). Devolve a hora em que soltou.
+    fn toss(sim: &mut Sim, d: &Fake, t: u64) -> u64 {
+        let at = (sim.x + 30.0, sim.feet - 20.0);
+        d.cursor.set(at);
+        sim.grab(at, t);
+        let mut t = t;
+        for i in 1..=8 {
+            t += 16;
+            d.cursor.set((at.0, at.1 - 30.0 * i as f32));
+            sim.tick(d, t);
+        }
+        sim.release(d, t);
+        t
+    }
+
+    #[test]
+    fn catching_him_in_the_air_counts_keepy_ups_until_he_touches_the_ground() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.x = 120.0;
+        sim.start(Action::Idle, 0);
+        // o primeiro arremesso, do chão, ainda não conta
+        let mut t = toss(&mut sim, &d, 10);
+        assert_eq!((sim.action(), sim.juggles()), (Action::Fall, 0));
+        assert!(sim.frame(&d).catch_pad, "voando: área de pegar maior");
+        for n in 1..=5 {
+            t += 120;
+            sim.tick(&d, t);
+            assert_eq!(sim.action(), Action::Fall, "ainda no ar ({n})");
+            t = toss(&mut sim, &d, t);
+            assert_eq!(sim.juggles(), n);
+        }
+        assert!(sim.turbo(), "5 seguidas: risquinhos de velocidade");
+        assert_eq!(sim.take_juggle_best(), None, "o recorde só conta quando acaba");
+        // agora deixa cair: acabou, e foi recorde
+        let t = run(&mut sim, &d, t, 2500);
+        assert_eq!(sim.juggles(), 0);
+        assert_eq!(sim.take_juggle_best(), Some(5));
+        assert_eq!(sim.take_juggle_best(), None);
+        assert!(!sim.frame(&d).catch_pad, "no chão: hitbox normal");
+        // pegar do chão e jogar de novo começa do zero
+        let mut t = toss(&mut sim, &d, t + 2000);
+        t += 120;
+        sim.tick(&d, t);
+        toss(&mut sim, &d, t);
+        assert_eq!(sim.juggles(), 1);
+    }
+
+    #[test]
+    fn a_bounce_on_the_floor_ends_the_keepy_ups() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 1, 0);
+        sim.x = 120.0;
+        sim.start(Action::Idle, 0);
+        let mut t = toss(&mut sim, &d, 10);
+        t += 120;
+        sim.tick(&d, t);
+        t = toss(&mut sim, &d, t);
+        assert_eq!(sim.juggles(), 1);
+        // cai, quica no chão e ainda está no ar: pegar agora não vale
+        let floor = 1040.0;
+        while sim.feet < floor - 0.5 || sim.vy > 0.0 {
+            t += 16;
+            sim.tick(&d, t);
+            assert!(t < 10_000);
+        }
+        assert_eq!(sim.juggles(), 0, "tocou no chão");
+        if sim.action() == Action::Fall {
+            sim.grab((sim.x + 30.0, sim.feet - 20.0), t);
+            assert_eq!(sim.juggles(), 0);
+        }
+        assert_eq!(sim.take_juggle_best(), Some(1));
     }
 
     #[test]

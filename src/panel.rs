@@ -173,6 +173,8 @@ pub struct State {
     pub autostart: bool,
     pub update_busy: bool,
     pub newer: Option<String>,
+    /// Recorde de embaixadinhas.
+    pub juggle_best: u32,
 }
 
 impl State {
@@ -713,6 +715,12 @@ fn behavior<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     for ((title, about, sw), y) in rows.into_iter().zip(ys) {
         cx.switch_row(y, ROW, title, about, sw, st.on(sw));
     }
+    let y = TOP + 6.0 * ROW + 24.0;
+    let ys = cx.card(y, &[ROW]);
+    let best = if st.juggle_best == 0 { "Ainda nenhuma".to_string() } else { plural(st.juggle_best, "seguida", "seguidas") };
+    cx.label(ys[0], ROW, "Embaixadinhas", "Jogue ele para cima e pegue no ar antes de cair no chão.", CW - 160.0);
+    let w = cx.measure(&best, 14.0, true).0;
+    cx.write_mid(&best, CX + CW - 18.0 - w, ys[0] + ROW / 2.0, 14.0, if st.juggle_best == 0 { MUTED } else { ACCENT }, true);
 }
 
 fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {

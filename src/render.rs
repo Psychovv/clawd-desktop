@@ -28,6 +28,10 @@ const BUBBLE_BORDER: u32 = 0xff2a2540;
 const BUBBLE_TEXT: u32 = 0xff1b1411;
 const TAG_FILL: u32 = 0xe02a2540;
 const HP_BACK: u32 = 0xe0201a2e;
+/// Quanto a área de pegar no ar passa do sprite, em pixels do sprite, e a cor dela (alfa 1: não
+/// aparece, mas recebe o clique).
+const CATCH_PAD: f32 = 10.0;
+const CATCH_COLOR: u32 = 0x01000000;
 
 pub struct Placed {
     /// Canto de cima/esquerdo da janela na tela e o tamanho dela.
@@ -73,6 +77,15 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         canvas.resize(w as usize, h as usize);
     } else {
         canvas.clear();
+    }
+
+    // voando: uma área quase invisível em volta dele pega o clique (o Windows só manda o clique
+    // nos pixels que não são totalmente transparentes), para dar para pegar no ar
+    if frame.catch_pad {
+        let pad = CATCH_PAD * s;
+        let (x0, x1) = ((ox - pad).max(0.0), (ox + sprite_w + pad).min(w as f32));
+        let (y0, y1) = ((oy - pad).max(0.0), h as f32);
+        canvas.fill_round(x0, y0, x1, y1, pad, CATCH_COLOR);
     }
 
     {
@@ -153,10 +166,31 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+
+    #[test]
+    fn in_the_air_an_invisible_pad_makes_him_easier_to_catch() {
+        let s = 3.0;
+        let mut c = Canvas::new(1, 1);
+        let mut flying = frame(500.0, None);
+        flying.action = Action::Fall;
+        let catchable = |c: &Canvas| c.px.iter().filter(|p| *p >> 24 > 0).count();
+        render(&mut c, &flying, s, &WORK, &mut Blocks);
+        let normal = catchable(&c);
+        flying.catch_pad = true;
+        let p = render(&mut c, &flying, s, &WORK, &mut Blocks);
+        let padded = catchable(&c);
+        assert!(padded > normal * 2, "{normal} → {padded}");
+        // a área nova é invisível (alfa 1): só pega o clique
+        assert!(c.px.iter().all(|p| p >> 24 == 0 || p >> 24 == 1 || *p >> 24 > 16));
+        // dá para clicar a uns 8 pixels do sprite de distância, dos lados
+        let sprite_left = (p.w as f32 / 2.0 - sprite::W * s / 2.0) as i32;
+        let y = p.h - (8.0 * s) as i32;
+        assert!(c.px[(y * p.w + sprite_left - (8.0 * s) as i32) as usize] >> 24 >= 1);
+    }
 
     #[test]
     fn the_window_sits_on_the_feet_line_with_the_sprite_at_x() {

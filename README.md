@@ -95,6 +95,11 @@ nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só
 - **Arremesse**: arraste e solte com o mouse ainda em movimento. Quanto mais rápido, mais longe ele voa,
   quicando no chão e nas bordas da tela (de qualquer monitor).
 - **Clique no balão** para fechar.
+- **Embaixadinhas**: jogue ele para cima e pegue no ar antes de ele tocar no chão (ou numa janela).
+  Cada pegada conta ("1!", "2!", "3! embaixadinha!"); com 5 seguidas saem risquinhos de velocidade e,
+  quando ele cai, conta quantas fez. Recorde novo ou 5 seguidas: ele comemora; 10 ou mais: dança. No ar
+  ele fica mais fácil de pegar (dá para clicar um pouco em volta dele). O recorde aparece no painel,
+  aba **Comportamento**.
 - **Botão direito** abre o menu rápido (o resto fica no painel, clicando no ícone).
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.

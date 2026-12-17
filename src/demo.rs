@@ -504,6 +504,7 @@ fn duel_preview() {
                 skin: looks[i].2,
                 tag: None,
                 hp: Some(f.hp),
+                catch_pad: false,
             };
             let mut fc = Canvas::new(1, 1);
             let work = Rect::new(0.0, 0.0, w as f32, floor);
@@ -572,6 +573,7 @@ fn panel_preview() {
         ],
         can_duel: true,
         autostart: true,
+        juggle_best: 14,
         ..State::default()
     };
     let hover = [
