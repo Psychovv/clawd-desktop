@@ -17,6 +17,8 @@ pub struct Record {
     /// Vitórias seguidas contra colegas agora, e a melhor sequência que já fez.
     pub streak: u32,
     pub best_streak: u32,
+    /// Recorde de embaixadinhas (pegar o Clawd no ar seguidas vezes).
+    pub juggle_best: u32,
 }
 
 /// Como acabou um duelo, do seu lado.
@@ -33,6 +35,8 @@ pub enum Need {
     Practice(u32),
     Wins(u32),
     Streak(u32),
+    /// Embaixadinhas seguidas.
+    Juggles(u32),
 }
 
 pub fn need(skin: Skin) -> Option<Need> {
@@ -42,6 +46,7 @@ pub fn need(skin: Skin) -> Option<Need> {
         Skin::Shades => Need::Wins(3),
         Skin::Cape => Need::Wins(10),
         Skin::Fire => Need::Streak(3),
+        Skin::Mohawk => Need::Juggles(15),
         Skin::Crown => Need::Wins(25),
         Skin::Gold => Need::Wins(50),
     })
@@ -54,6 +59,7 @@ impl Record {
             Some(Need::Practice(n)) => self.practice_wins >= n,
             Some(Need::Wins(n)) => self.wins >= n,
             Some(Need::Streak(n)) => self.best_streak >= n,
+            Some(Need::Juggles(n)) => self.juggle_best >= n,
         }
     }
 
@@ -86,6 +92,7 @@ impl Record {
             Need::Practice(k) => (self.practice_wins, k, "no treino"),
             Need::Wins(k) => (self.wins, k, "vitórias"),
             Need::Streak(k) => (self.streak, k, "seguidas"),
+            Need::Juggles(k) => (self.juggle_best, k, "no ar"),
         })
     }
 }
@@ -155,6 +162,9 @@ mod tests {
         assert_eq!(r.progress(Skin::Cape), Some((7, 10, "vitórias")));
         assert_eq!(r.progress(Skin::Bandana), Some((4, 5, "no treino")));
         assert_eq!(r.progress(Skin::Fire), Some((0, 3, "seguidas")));
+        assert_eq!(r.progress(Skin::Mohawk), Some((0, 15, "no ar")));
+        let k = Record { juggle_best: 15, ..r };
+        assert!(k.unlocked(Skin::Mohawk) && !r.unlocked(Skin::Mohawk), "moicano: 15 embaixadinhas");
         assert_eq!((r.progress(Skin::Shades), r.progress(Skin::None)), (None, None));
     }
 }

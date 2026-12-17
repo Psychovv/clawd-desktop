@@ -99,7 +99,7 @@ nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só
   Cada pegada conta ("1!", "2!", "3! embaixadinha!"); com 5 seguidas saem risquinhos de velocidade e,
   quando ele cai, conta quantas fez. Recorde novo ou 5 seguidas: ele comemora; 10 ou mais: dança. No ar
   ele fica mais fácil de pegar (dá para clicar um pouco em volta dele). O recorde aparece no painel,
-  aba **Comportamento**.
+  aba **Comportamento**, e 15 seguidas liberam a skin **Moicano**.
 - **Botão direito** abre o menu rápido (o resto fica no painel, clicando no ícone).
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
@@ -259,7 +259,7 @@ Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo
 
 #### Skins 🏆
 
-Vencer duelos libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
+Vencer duelos (e fazer embaixadinhas) libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
 com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na tela deles e no duelo.
 
 | Skin | Como liberar |
@@ -268,6 +268,7 @@ com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na
 | Óculos escuros | vencer 3 duelos contra colegas |
 | Capa de herói | vencer 10 duelos |
 | Aura de fogo | vencer 3 duelos seguidos |
+| Moicano | fazer 15 embaixadinhas seguidas (veja em **Mexendo com ele**) |
 | Coroa | vencer 25 duelos |
 | Dourado | vencer 50 duelos |
 

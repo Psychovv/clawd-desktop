@@ -560,8 +560,8 @@ fn panel_preview() {
         size: 3,
         color: 0,
         kind: sprite::Kind::Clawd,
-        skin: sprite::Skin::Shades,
-        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4 },
+        skin: sprite::Skin::Mohawk,
+        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15 },
         online: true,
         online_line: "Online: Ana, Bruno, Carla".into(),
         name: "Vini".into(),
@@ -573,7 +573,7 @@ fn panel_preview() {
         ],
         can_duel: true,
         autostart: true,
-        juggle_best: 14,
+        juggle_best: 11,
         ..State::default()
     };
     let hover = [

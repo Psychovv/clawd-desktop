@@ -642,7 +642,7 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.write("Skins", CX + 2.0, sy, 15.0, TEXT, true, None);
     let title = skins::title(st.record.wins);
     let summary = format!(
-        "{} contra colegas{} · {} no treino · vença duelos para liberar",
+        "{} contra colegas{} · {} no treino · vença duelos e faça embaixadinhas",
         plural(st.record.wins, "vitória", "vitórias"),
         if title.is_empty() { String::new() } else { format!(" ({title})") },
         st.record.practice_wins
@@ -927,7 +927,7 @@ mod tests {
             name: "Vini".into(),
             people: (0..5).map(|i| Peer { name: format!("Pessoa {i}"), detail: "192.168.0.2".into(), id: (i != 4).then_some(i) }).collect(),
             can_duel: true,
-            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5 },
+            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0 },
             newer: Some("2.0".into()),
             ..State::default()
         }

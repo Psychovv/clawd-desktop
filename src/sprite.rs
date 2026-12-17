@@ -78,6 +78,8 @@ pub enum Skin {
     Cape,
     /// Aura de fogo em volta.
     Fire,
+    /// Moicano loiro em pé (sai com 15 embaixadinhas seguidas).
+    Mohawk,
     /// Coroa dourada.
     Crown,
     /// O corpo inteiro dourado e brilhando.
@@ -85,7 +87,7 @@ pub enum Skin {
 }
 
 /// Todas, na ordem em que vão sendo liberadas.
-pub const SKINS: [Skin; 6] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Crown, Skin::Gold];
+pub const SKINS: [Skin; 7] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Mohawk, Skin::Crown, Skin::Gold];
 
 /// Dourado das skins.
 const GOLD: u32 = 0xffe8b923;
@@ -99,6 +101,7 @@ impl Skin {
             Skin::Shades => "oculos",
             Skin::Cape => "capa",
             Skin::Fire => "fogo",
+            Skin::Mohawk => "moicano",
             Skin::Crown => "coroa",
             Skin::Gold => "dourado",
         }
@@ -115,6 +118,7 @@ impl Skin {
             Skin::Shades => "Óculos escuros",
             Skin::Cape => "Capa de herói",
             Skin::Fire => "Aura de fogo",
+            Skin::Mohawk => "Moicano",
             Skin::Crown => "Coroa",
             Skin::Gold => "Dourado",
         }
@@ -122,7 +126,7 @@ impl Skin {
 
     /// Quanto sobe acima da cabeça (o balão e a barra de vida sobem junto).
     pub fn above_head(self) -> f32 {
-        if self == Skin::Crown {
+        if matches!(self, Skin::Crown | Skin::Mohawk) {
             3.0
         } else {
             0.0
@@ -848,6 +852,19 @@ fn wear_head(pt: &mut Painter, t: u64, up: f32) {
             pt.rect(15.0, y(7.5), 1.0, 0.6, dark);
             pt.rect(5.5, y(7.9), 1.0, 0.6, 0xffcbd5e1);
             pt.rect(12.5, y(7.9), 1.0, 0.6, 0xffcbd5e1);
+        }
+        Skin::Mohawk => {
+            // crista no meio da cabeça: raiz escura, pontas loiras, balançando de leve
+            let y = |v: f32| v - up.min(2.0);
+            let (root, blond, light) = (0xff3b2412, 0xfff2c94c, 0xfffde68a);
+            let sway = st(ph(t, 900, 0), &[(0.0, 0.0), (0.5, 0.5)]);
+            // no Clawd sobra espaço em cima: crista mais alta
+            let lift = if pt.kind == Kind::Cat { 0.0 } else { 2.0 };
+            pt.rect(8.0, y(5.0), 4.0, 1.0, root);
+            pt.rect(8.5, y(4.0 - lift), 3.0, 1.0 + lift, blond);
+            pt.rect(9.0 + sway, y(3.0 - lift), 2.0, 1.0, blond);
+            pt.rect(9.5 + sway, y(2.5 - lift), 1.0, 0.5, light);
+            pt.rect(8.5, y(4.0 - lift), 1.0, 1.0, light);
         }
         Skin::Crown => {
             // no gatinho fica entre as orelhas, encostada na testa
