@@ -9,6 +9,7 @@ mod ring_win;
 mod setup_win;
 mod system;
 mod text;
+mod toy_win;
 mod updater;
 
 pub use app::run;

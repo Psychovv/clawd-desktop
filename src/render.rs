@@ -95,7 +95,11 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let ox = (w as f32 / 2.0 - sprite_w / 2.0).round();
     // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite); na batalha, acima da
     // barra de vida.
-    let hat = if frame.skin.above_head() == 0.0 { frame.season.above_head() } else { 0.0 };
+    let hat = match (frame.skin.above_head() == 0.0, frame.season) {
+        (false, _) => 0.0,
+        (true, crate::season::Season::None) if frame.night => 3.0,
+        (true, s) => s.above_head(),
+    };
     let crown = frame.kind.head_top() - frame.skin.above_head() - hat;
     let head = if frame.hp.is_some() { crown - 5.0 } else { crown - 2.0 };
     let tip = |oy: f32| (oy + head * s).round() as i32;
@@ -128,6 +132,8 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         p.kind = frame.kind;
         p.skin = frame.skin;
         p.season = frame.season;
+        p.face = frame.face;
+        p.night = frame.night;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
@@ -207,7 +213,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false, season: crate::season::Season::None, fall: false, clock: 0 }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false, season: crate::season::Season::None, fall: false, clock: 0, face: crate::life::Face::Normal, night: false }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);

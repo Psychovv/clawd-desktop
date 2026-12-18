@@ -16,6 +16,7 @@ mod demo;
 mod duel;
 mod geom;
 mod inbox;
+mod life;
 mod net;
 mod panel;
 mod play;
@@ -29,6 +30,7 @@ mod setup;
 mod sim;
 mod skins;
 mod sprite;
+mod toys;
 mod teams;
 mod update;
 #[cfg(windows)]

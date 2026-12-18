@@ -132,6 +132,10 @@ pub enum Act {
     /// Procurar atualização ou instalar a que achou.
     Update,
     Quit,
+    /// Dar um biscoito (cai perto dele).
+    Cookie,
+    /// Pôr ou tirar a cesta de basquete.
+    Hoop,
 }
 
 /// Um colega na lista do painel.
@@ -182,6 +186,14 @@ pub struct State {
     /// Enfeites de datas comemorativas e o de agora ("" quando não tem).
     pub seasons: bool,
     pub season_now: &'static str,
+    /// Jeito dele, fome, sono e alegria (0..1) e biscoitos comidos.
+    pub personality: &'static str,
+    pub needs: (f32, f32, f32),
+    pub cookies: u32,
+    /// Cesta na tela, recorde de cestas seguidas e total.
+    pub hoop: bool,
+    pub hoop_best: u32,
+    pub baskets: u32,
 }
 
 impl State {
@@ -729,17 +741,60 @@ fn behavior<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let season = if st.season_now.is_empty() { "Gorro no Natal, coelho na Páscoa, chapéu de palha em junho…".to_string() } else { format!("Agora: {}. Também tem Páscoa, festa junina, Halloween…", st.season_now) };
     let rows = [("Datas comemorativas", season, Switch::Seasons)];
-    let ys = cx.card(TOP, &[ROW; 1]);
+    let n = rows.len();
+    let ys = cx.card(TOP, &vec![ROW; n]);
     for ((title, about, sw), y) in rows.into_iter().zip(ys) {
         cx.switch_row(y, ROW, title, &about, sw, st.on(sw));
     }
-    let y = TOP + ROW + 26.0;
-    cx.section(y, "Recordes");
-    let ys = cx.card(y + 24.0, &[ROW]);
-    let best = if st.juggle_best == 0 { "Ainda nenhuma".to_string() } else { plural(st.juggle_best, "seguida", "seguidas") };
-    cx.label(ys[0], ROW, "Embaixadinhas", "Jogue ele para cima e pegue no ar antes de cair no chão.", CW - 160.0);
-    let w = cx.measure(&best, 14.0, true).0;
-    cx.write_mid(&best, CX + CW - 18.0 - w, ys[0] + ROW / 2.0, 14.0, if st.juggle_best == 0 { MUTED } else { ACCENT }, true);
+
+    // como ele está e os brinquedos
+    let y = TOP + n as f32 * ROW + 20.0;
+    let ys = cx.card(y, &[76.0, ROW]);
+    let about = if st.personality.is_empty() { String::new() } else { format!("Jeito: {}", st.personality) };
+    cx.write("Como ele está", CX + 18.0, ys[0] + 14.0, 14.0, TEXT, true, None);
+    cx.write(&about, CX + 18.0, ys[0] + 36.0, 12.0, MUTED, false, None);
+    let (food, rest, joy) = st.needs;
+    let bars = [("Fome", food), ("Sono", rest), ("Alegria", joy)];
+    let bw = 96.0;
+    for (i, (name, v)) in bars.into_iter().enumerate() {
+        let x = CX + CW - 18.0 - (3 - i) as f32 * (bw + 14.0) + 14.0;
+        cx.write(name, x, ys[0] + 16.0, 12.0, MUTED, false, None);
+        cx.rect(x, ys[0] + 40.0, bw, 8.0, 4.0, TRACK_OFF);
+        let v = v.clamp(0.0, 1.0);
+        let color = if v < 0.3 { DANGER } else if v < 0.6 { 0xffe8b923 } else { GREEN };
+        if v > 0.02 {
+            cx.rect(x, ys[0] + 40.0, (bw * v).max(8.0), 8.0, 4.0, color);
+        }
+    }
+    let label = if st.cookies == 0 { "Brinquedos".to_string() } else { format!("Brinquedos · {} biscoitos comidos", st.cookies) };
+    cx.label(ys[1], ROW, &label, "Arraste o biscoito até ele; arremesse ele na cesta.", CW - 300.0);
+    let hoop = if st.hoop { "Tirar a cesta" } else { "Cesta de basquete" };
+    let w = cx.button_w(hoop);
+    let hx = CX + CW - 18.0 - w;
+    cx.button(hx, ys[1] + 14.0, hoop, Look::Secondary, Act::Hoop, true);
+    let w = cx.button_w("Dar biscoito");
+    cx.button(hx - 8.0 - w, ys[1] + 14.0, "Dar biscoito", Look::Primary, Act::Cookie, true);
+
+    // recordes
+    let y = y + 76.0 + ROW + 20.0;
+    let ys = cx.card(y, &[ROW]);
+    let half = CW / 2.0;
+    cx.rect(CX + half, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
+    let records = [
+        ("Embaixadinhas", st.juggle_best, "seguida", "seguidas"),
+        ("Cestas seguidas", st.hoop_best, "cesta", "cestas"),
+    ];
+    for (i, (title, best, one, many)) in records.into_iter().enumerate() {
+        let x = CX + 18.0 + i as f32 * half;
+        let value = if best == 0 { "Ainda nenhuma".to_string() } else { plural(best, one, many) };
+        cx.write(title, x, ys[0] + 12.0, 12.0, MUTED, false, None);
+        cx.write(&value, x, ys[0] + 30.0, 15.0, if best == 0 { MUTED } else { ACCENT }, true, None);
+    }
+    if st.baskets > 0 {
+        let t = format!("{} no total", plural(st.baskets, "cesta", "cestas"));
+        let w = cx.measure(&t, 12.0, false).0;
+        cx.write(&t, CX + CW - 18.0 - w, ys[0] + 34.0, 12.0, FAINT, false, None);
+    }
 }
 
 fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
@@ -1011,7 +1066,10 @@ mod tests {
         for sw in [Switch::Paused, Switch::Still, Switch::Monitors, Switch::Silent, Switch::Whip, Switch::React] {
             assert!(behavior.contains(&Act::Toggle(sw)));
         }
-        assert!(acts(Tab::Fun).contains(&Act::Toggle(Switch::Seasons)));
+        let fun = acts(Tab::Fun);
+        for a in [Act::Toggle(Switch::Seasons), Act::Cookie, Act::Hoop] {
+            assert!(fun.contains(&a), "{a:?}");
+        }
         let reminders = acts(Tab::Reminders);
         for sw in [Switch::Ponto, Switch::Saude, Switch::Meetings] {
             assert!(reminders.contains(&Act::Toggle(sw)));

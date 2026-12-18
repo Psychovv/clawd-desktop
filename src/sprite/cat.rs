@@ -64,6 +64,11 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Run | Spin | Dash | Sweep | Uppercut => Tail::Back { wave: sway(300, 1.0) },
         Ko | Floored => Tail::Flat,
         Dizzy => Tail::Up { h: 4, lean: sway(800, 1.0), curl: false },
+        Eat | Hiccup => Tail::Up { h: 4, lean: sway(900, 0.6), curl: true },
+        Sulk => Tail::Down { wrap: false },
+        Hungry => Tail::Up { h: 3, lean: sway(2000, 0.4), curl: false },
+        Sneeze => Tail::Up { h: 4, lean: -0.5, curl: false },
+        Trip => Tail::Flat,
         // briga e brincadeira: rabo em pé, a ponta chicoteando
         Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
         | LowKick | Fireball | Super => {
@@ -74,7 +79,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
 
 fn ears_for(action: Action, t: u64) -> Ears {
     match action {
-        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash | LowBlock | Floored | Fireball => Ears::Flat,
+        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash | LowBlock | Floored | Fireball | Sulk | Trip => Ears::Flat,
         Idle | Look | Read | Computer | Coffee | Walk if ph(t, 3700, 0) > 0.95 => Ears::Twitch,
         _ => Ears::Up,
     }

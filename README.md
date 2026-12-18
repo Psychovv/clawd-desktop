@@ -67,7 +67,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | --- | --- |
 | **Aparência** | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
 | **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes |
-| **Diversão** | enfeites de datas comemorativas, brincadeiras e os seus recordes (embaixadinhas…) |
+| **Diversão** | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) |
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Duelo** | seu placar, o título, o treino contra o computador e os controles |
@@ -120,6 +120,34 @@ nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
   12 segundos, com risquinhos de velocidade.
+
+### Humor e cuidado 🍪
+
+Ele tem **fome**, **sono** e **alegria**, que mudam ao longo do dia (aparecem no painel, aba
+**Diversão**). Nada atrapalha o trabalho: muda só a cara, as falas e o que ele escolhe fazer.
+
+- **Fome**: com o tempo ele fica com fome, põe a mão na barriga e a barriga ronca. **Dar biscoito**
+  (menu rápido ou painel) faz cair um biscoito do lado dele: ele corre (ou pula, se caiu em cima de
+  uma janela) e come. Dá para **arrastar o biscoito** até a boca dele, ou jogar longe para ele ir buscar.
+- **Sono**: vai cansando ao longo do dia (mais rápido à noite) e fica de olhos pesados; cochilar recupera.
+- **Alegria**: carinho, arremesso, embaixadinha, cesta e biscoito deixam ele feliz. **Esquecido** por umas
+  duas horas com você no PC, ele **emburra**: braços cruzados, de costas, nuvenzinha em cima da cabeça.
+  Um carinho resolve ("hmpf… tá bom, te perdoo 💛"). Longe do PC não conta.
+- **Jeito**: cada Clawd tem o seu, sorteado na primeira vez: **preguiçoso** (dorme e medita mais),
+  **agitado** (pula, dança e malha mais), **curioso** (investiga e olha pelo telescópio) ou **comilão**
+  (sente fome antes).
+- **Hora do dia**: de manhã toma mais café; depois das 22h usa **touca de dormir** e boceja mais.
+- **Dia da semana**: segunda meio desanimado ("bora que bora ☕"), sexta comemorando ("sextou! 🎉").
+- **Coisas de bicho**: de vez em quando espirra, soluça ou tropeça.
+
+Fome, sono e alegria ficam salvos: desligou o PC à noite, ele acorda descansado e com fome.
+
+### Cesta de basquete 🏀
+
+**Cesta de basquete** (painel, aba **Diversão**) põe uma cesta na tela. Arremesse o Clawd lá dentro:
+passou pelo aro de cima para baixo, é **cesta**. As cestas seguidas aparecem no placar da tabela;
+arremesso que não entra zera a sequência. O recorde fica salvo no painel, junto do total. Arraste a
+cesta para onde quiser (ela fica onde você soltar).
 
 ### Datas comemorativas 🎄
 
@@ -392,6 +420,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
 | `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
+| `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
+| `src/toys.rs` | Brinquedos soltos pela tela: o biscoito e a cesta (física, desenho e o que ele faz com eles) |
 | `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |
 | `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
@@ -403,7 +433,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
 | `src/setup.rs` | Edita os arquivos de configuração dos agentes |
-| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, monitores, janelas abertas, WSL |
+| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, WSL |
 
 ## Licença
 

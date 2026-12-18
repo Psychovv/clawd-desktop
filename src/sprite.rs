@@ -4,6 +4,7 @@
 
 mod cat;
 
+use crate::life::Face;
 use crate::season::Season;
 use crate::behavior::{self, Action::{self, *}};
 use crate::canvas::Canvas;
@@ -162,12 +163,16 @@ pub struct Painter<'a> {
     pub skin: Skin,
     /// Enfeite da época (gorro de Natal…). Some quando a skin já usa a cabeça.
     pub season: Season,
+    /// Cara de agora (cansado, triste, emburrado), quando está parado ou andando.
+    pub face: Face,
+    /// Noite: touca de dormir (quando não tem outro chapéu).
+    pub night: bool,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, face: Face::Normal, night: false, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -765,6 +770,74 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.arm_l = (-1.0, 2.0);
             p.arm_r = (1.0, 2.0);
         }
+        Eat => {
+            // biscoito na boca: mastiga e, a cada mordida, fecha os olhos de gosto
+            p.arm_r = (-6.0, 0.0);
+            p.tool = (-6.0, 1.0);
+            p.arm_l = (2.0, -1.0);
+            let q = ph(t, 600, 0);
+            p.mouth = Some(if q < 0.5 { 1.0 } else { 0.5 });
+            if ph(t, behavior::EAT_MS / 3, 0) > 0.8 {
+                p.eye_sy = happy;
+            }
+        }
+        Sulk => {
+            p.brows = true;
+            p.eyes = (-1.0, 1.0);
+            p.mouth = Some(0.6);
+            p.arm_l = (3.0, 1.0);
+            p.arm_r = (-3.0, 1.0);
+            p.torso.1 = sink(3000, 1.0);
+        }
+        Hungry => {
+            p.arm_r = (-4.0, 2.0);
+            p.eyes = (0.0, 1.0);
+            p.torso.1 = 1.0;
+            let q = ph(t, 1600, 0);
+            p.mouth = if q > 0.6 { Some(1.0) } else { None };
+            p.eye_sy = if q > 0.6 { 0.75 } else { blink };
+        }
+        Sneeze => {
+            let q = (t as f32 / 1500.0).min(1.0);
+            let back = lin(q, &[(0.0, 0.0), (0.55, 1.0), (0.62, -1.0), (0.8, -0.5), (1.0, 0.0)]);
+            p.whole = (-back.min(0.0), 0.0, 1.0, 1.0 + 0.08 * back.max(0.0) - 0.06 * (-back).max(0.0));
+            p.eyes = (0.0, -back.max(0.0));
+            if (0.3..0.62).contains(&q) {
+                p.eye_sy = 0.5;
+                p.mouth = Some(1.0);
+            } else if (0.62..0.8).contains(&q) {
+                p.eye_sy = 0.5;
+                p.mouth = Some(2.0);
+            }
+        }
+        Hiccup => {
+            let q = ph(t, 1200, -200);
+            if q < 0.15 {
+                p.whole = (0.0, -1.5, 1.0, 1.05);
+                p.mouth = Some(1.0);
+                p.eyes = (0.0, -1.0);
+                p.arm_l.1 = -1.0;
+                p.arm_r.1 = -1.0;
+            }
+        }
+        Trip => {
+            let q = (t as f32 / behavior::TRIP_MS as f32).min(1.0);
+            // tropeça para a frente, fica estatelado e levanta
+            let sy = lin(q, &[(0.0, 1.0), (0.12, 1.0), (0.25, 0.5), (0.75, 0.5), (1.0, 1.0)]);
+            let dx = lin(q, &[(0.0, 0.0), (0.12, 1.5), (0.25, 2.0), (0.75, 2.0), (1.0, 0.0)]);
+            p.whole = (dx, 0.0, 2.0 - sy - 0.2 * (1.0 - sy), sy);
+            p.leg_a = step(150, 0);
+            p.leg_b = step(150, -75);
+            if q > 0.2 {
+                p.eye_sy = 0.5;
+                p.mouth = Some(0.6);
+                p.arm_l = (-1.0, 2.0);
+                p.arm_r = (1.0, 2.0);
+            } else {
+                p.arm_l.1 = -3.0;
+                p.arm_r.1 = -3.0;
+            }
+        }
     }
     p
 }
@@ -776,7 +849,18 @@ const CROUCH_SY: f32 = 0.65;
 
 /// Desenha o Clawd fazendo `action`, `t` ms depois de começar. `track`: olhos seguindo o cursor.
 pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
-    let p = pose(action, t, track);
+    let mut p = pose(action, t, track);
+    if matches!(action, Idle | Walk | Look | Inspect | Read | Computer | Checklist) {
+        match pt.face {
+            Face::Normal => {}
+            Face::Sleepy => p.eye_sy = p.eye_sy.min(0.5),
+            Face::Sad => {
+                p.eyes.1 = 1.0;
+                p.mouth = None;
+            }
+            Face::Grumpy => p.brows = true,
+        }
+    }
     let base = if pt.skin == Skin::Gold { GOLD } else { pt.body };
     // levou golpe: pisca de branco
     let body = if action == Hurt && t < 120 { 0xffffffff } else { base };
@@ -894,6 +978,15 @@ fn wear_head(pt: &mut Painter, t: u64, up: f32) {
 fn season_hat(pt: &mut Painter, t: u64, up: f32) {
     let y = |v: f32| v - up;
     match pt.season {
+        Season::None if pt.night => {
+            // touca de dormir caída para o lado, com pompom
+            let (cap, stripe, white) = (0xff6366f1, 0xff818cf8, 0xfff8fafc);
+            pt.rect(5.0, y(4.5), 10.0, 1.5, cap);
+            pt.rect(6.0, y(3.5), 7.0, 1.0, stripe);
+            pt.rect(8.0, y(2.5), 6.0, 1.0, cap);
+            pt.rect(13.0, y(3.0), 2.0, 1.0, stripe);
+            pt.rect(14.5, y(3.5), 1.5, 1.5, white);
+        }
         Season::None => {}
         Season::Christmas => {
             let (red, dark, white) = (0xffdc2626, 0xffb91c1c, 0xfff8fafc);
@@ -952,6 +1045,12 @@ fn season_hat(pt: &mut Painter, t: u64, up: f32) {
     }
 }
 
+/// A cor um pouco mais escura (braços cruzados na frente do corpo).
+fn shade(c: u32) -> u32 {
+    let ch = |sh: u32| (((c >> sh) & 0xff) * 4 / 5) << sh;
+    0xff00_0000 | ch(16) | ch(8) | ch(0)
+}
+
 /// Brilhinhos piscando no corpo dourado.
 fn sparkles(pt: &mut Painter, t: u64) {
     for (i, (x, y)) in [(5.0, 7.0), (14.0, 11.0), (9.0, 12.0)].iter().enumerate() {
@@ -971,7 +1070,23 @@ fn held(pt: &mut Painter, action: Action, t: u64) {
         Coffee => mug(pt, t),
         Water => watering_can(pt, t),
         Coin => coin(pt, t),
+        Eat => cookie_bitten(pt, t),
         _ => {}
+    }
+}
+
+/// Biscoito na mão, cada vez menor a cada mordida.
+fn cookie_bitten(pt: &mut Painter, t: u64) {
+    let bites = (t * 3 / behavior::EAT_MS).min(2) as f32;
+    let (dough, chip) = (0xffd9a05b, 0xff5b3a1e);
+    let w = 3.0 - bites;
+    pt.rect(18.0, 8.0, w.max(1.0), 3.0, dough);
+    pt.rect(18.0, 9.0, w.max(1.0) + 0.5, 1.0, dough);
+    if bites < 2.0 {
+        pt.rect(18.5, 8.5, 0.7, 0.7, chip);
+    }
+    if bites < 1.0 {
+        pt.rect(19.8, 9.8, 0.7, 0.7, chip);
     }
 }
 
@@ -1049,6 +1164,56 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
             pt.rect_alpha(17.0, 4.0 + 5.0 * q * q, 1.0, 1.0, 0xff7dd3fc, lin(q, &[(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)]));
         }
         Celebrate => confetti(pt, t),
+        Eat => {
+            // farelinho caindo
+            for (i, x) in [9.0, 11.0, 10.0].into_iter().enumerate() {
+                let q = ph(t, 900, -(i as i64) * 300);
+                pt.rect_alpha(x, 12.0 + 3.2 * q, 0.6, 0.6, 0xffd9a05b, 1.0 - q);
+            }
+        }
+        Sulk => {
+            // braços cruzados e uma nuvenzinha com rabisco em cima da cabeça
+            if pt.kind == Kind::Clawd {
+                pt.rect(6.0, 10.0, 8.0, 1.0, shade(pt.body));
+            }
+            pt.push(0.0, -up);
+            let bob = st(ph(t, 1400, 0), &[(0.0, 0.0), (0.5, -0.5)]);
+            let cloud = 0xff9ca3af;
+            pt.rect(6.0, 1.0 + bob, 8.0, 2.0, cloud);
+            pt.rect(7.0, 0.0 + bob, 3.0, 1.0, cloud);
+            pt.rect(11.0, 0.5 + bob, 2.0, 1.0, cloud);
+            let ink = 0xff374151;
+            pt.rect(8.0, 1.5 + bob, 1.0, 0.6, ink);
+            pt.rect(9.0, 2.0 + bob, 1.0, 0.6, ink);
+            pt.rect(10.0, 1.5 + bob, 1.0, 0.6, ink);
+            pt.rect(11.0, 2.0 + bob, 1.0, 0.6, ink);
+            pt.pop();
+        }
+        Hungry => {
+            // barriga roncando: risquinhos do lado
+            let q = ph(t, 1600, 0);
+            if q > 0.6 {
+                let a = lin(q, &[(0.6, 1.0), (1.0, 0.0)]);
+                pt.rect_alpha(17.5, 10.0, 1.0, 0.6, 0xffd4d0e0, a);
+                pt.rect_alpha(18.5, 11.0, 1.0, 0.6, 0xffd4d0e0, a);
+                pt.rect_alpha(17.5, 12.0, 1.0, 0.6, 0xffd4d0e0, a);
+            }
+        }
+        Sneeze => {
+            let q = t as f32 / 1500.0;
+            if (0.6..1.0).contains(&q) {
+                let k = (q - 0.6) / 0.4;
+                for (i, (dx, dy)) in [(0.0, 0.0), (1.0, -1.0), (1.5, 1.0), (2.5, 0.0)].into_iter().enumerate() {
+                    pt.rect_alpha(17.0 + dx + 3.0 * k, 10.0 - up + dy + i as f32 * 0.2, 0.7, 0.7, 0xffcfe8ff, 1.0 - k);
+                }
+            }
+        }
+        Trip => {
+            let q = t as f32 / behavior::TRIP_MS as f32;
+            if (0.22..0.45).contains(&q) {
+                dust(pt, t);
+            }
+        }
         Pet => {
             // (sobe só um pouquinho: o coração já vai até o topo da janela)
             pt.push(0.0, -up / 3.0);
@@ -1578,6 +1743,10 @@ fn zzz(pt: &mut Painter, t: u64) {
 #[cfg(test)]
 const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taunt, Vault, Rock, Paper, Scissors, Dizzy];
 
+/// Humor, coisas de bicho e o resto da vida dele.
+#[cfg(test)]
+const LIFE: [Action; 6] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip];
+
 /// Animações do duelo (jogo de luta).
 #[cfg(test)]
 const FIGHT: [Action; 9] = [Crouch, LowBlock, LowPunch, LowKick, Uppercut, Sweep, Fireball, Super, Floored];
@@ -1589,7 +1758,7 @@ mod tests {
 
     #[test]
     fn every_action_draws_without_panicking_and_stays_near_the_body() {
-        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW).chain(FIGHT);
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW).chain(FIGHT).chain(LIFE);
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
@@ -1675,8 +1844,10 @@ fn preview() {
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
     // CLAWD_PREVIEW_SET=batalha: só as poses da batalha, quadros espalhados pela duração de cada golpe
     let set = std::env::var("CLAWD_PREVIEW_SET").unwrap_or_default();
-    let battle = set == "batalha" || set == "novas" || set == "luta";
-    let actions: Vec<Action> = if set == "novas" {
+    let battle = set == "batalha" || set == "novas" || set == "luta" || set == "vida";
+    let actions: Vec<Action> = if set == "vida" {
+        LIFE.to_vec()
+    } else if set == "novas" {
         NEW.to_vec()
     } else if set == "luta" {
         FIGHT.to_vec()
@@ -1765,7 +1936,8 @@ fn anim_sheet() {
         Paper => "papel", Scissors => "tesoura", Dizzy => "tonto", Crouch => "agachado",
         LowBlock => "defesa baixa", LowPunch => "soco agachado", LowKick => "chute baixo",
         Uppercut => "gancho", Sweep => "rasteira", Fireball => "bola de laser", Super => "super",
-        Floored => "derrubado",
+        Floored => "derrubado", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
+        Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção",
     };
     let actions: Vec<Action> = BRAIN
         .iter()
@@ -1773,6 +1945,7 @@ fn anim_sheet() {
         .chain([Celebrate, Pet, Dangle, Fall, Land, Ouch, Guard, Punch, Kick, Laser, Block, Spin, Hurt, Ko])
         .chain(NEW)
         .chain(FIGHT)
+        .chain(LIFE)
         .collect();
     let (cw, ch, frames, step) = (150usize, 100usize, 80u64, 60u64);
     let mut bin = Vec::new();

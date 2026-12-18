@@ -503,6 +503,9 @@ pub struct Frame<'a> {
     pub fall: bool,
     /// Relógio que não volta a zero a cada ação (ms), para o que cai em volta.
     pub clock: u64,
+    /// Cara de agora (cansado, triste, emburrado) e se é noite (touca de dormir).
+    pub face: crate::life::Face,
+    pub night: bool,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -643,8 +646,12 @@ pub struct Sim {
     /// Melhor sequência de embaixadinhas (o app guarda no config) e se acabou de mudar.
     pub juggle_best: u32,
     juggle_new_best: bool,
+    /// Olhando para um brinquedo no ar (até quando).
+    toy_look: Option<(f32, f32, u64)>,
     /// Enfeite da época do ano (o app escolhe pela data).
     pub season: crate::season::Season,
+    /// Fome, sono, alegria, personalidade e a hora do dia.
+    pub life: crate::life::Life,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -728,13 +735,17 @@ impl Sim {
             land_cheer: None,
             juggle_best: 0,
             juggle_new_best: false,
+            toy_look: None,
             season: crate::season::Season::None,
+            life: crate::life::Life::new(crate::life::Personality::Curious, now),
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
             now,
         };
         sim.x = (work.left + (work.width() - sim.size().0) * (0.2 + 0.6 * sim.rng.next())).round();
+        // o jeito vem da semente (sem gastar o sorteio): o app troca pelo que está salvo
+        sim.life.personality = crate::life::PERSONALITIES[((seed >> 11) % 4) as usize];
         sim.say("oi!", now);
         sim
     }
@@ -766,8 +777,9 @@ impl Sim {
         let (mx, my) = (self.x + w / 2.0, self.feet - h * 0.55);
         // outro Clawd por perto e o cursor longe: olha para o outro
         let cursor_far = (cx - mx).abs() + (cy - my).abs() > 200.0 * self.scale / 3.0;
-        let (cx, cy) = match self.look_at {
-            Some(p) if cursor_far => p,
+        let (cx, cy) = match (self.toy_look.filter(|l| l.2 > self.now), self.look_at) {
+            (Some((x, y, _)), _) => (x, y),
+            (None, Some(p)) if cursor_far => p,
             _ => (cx, cy),
         };
         let (mut ex, ey) = behavior::eye_offset(cx - mx, cy - my, 320.0 * self.scale / 3.0);
@@ -792,7 +804,77 @@ impl Sim {
             season: self.season,
             fall: !self.reduced_motion && !self.fight && self.season.fall().is_some(),
             clock: self.now,
+            face: if self.fight { crate::life::Face::Normal } else { self.life.face() },
+            night: !self.fight && self.life.clock.night(),
         }
+    }
+
+    /* ---------- Brinquedos ---------- */
+
+    /// Pode ir buscar um brinquedo agora (não está voando, lutando, sendo arrastado nem fora).
+    pub fn can_fetch(&self) -> bool {
+        !self.fight
+            && !self.puppet
+            && !self.away
+            && self.drag.is_none()
+            && self.mount.is_none()
+            && self.carrying.is_none()
+            && !behavior::airborne(self.action)
+            && !matches!(self.action, Action::Eat | Action::Land | Action::Ouch | Action::Dizzy | Action::Throw)
+    }
+
+    /// No ar depois de um arremesso (ou caindo).
+    pub fn flying(&self) -> bool {
+        self.action == Action::Fall && self.drag.is_none()
+    }
+
+    pub fn face_toward(&mut self, x: f32) {
+        self.facing = if x >= self.center() { 1 } else { -1 };
+    }
+
+    /// Olha para um ponto (um brinquedo no ar).
+    pub fn look_toward(&mut self, x: f32, y: f32) {
+        self.toy_look = Some((x, y, self.now + 300));
+    }
+
+    /// Vai até `x` com os pés em `feet`: correndo no mesmo chão, pulando se for outro. Não
+    /// recomeça se já está indo para lá.
+    pub fn fetch(&mut self, d: &impl Desktop, x: f32, feet: f32, now: u64) {
+        if self.reduced_motion {
+            return;
+        }
+        let same_floor = (feet - self.feet).abs() < 2.0;
+        if same_floor {
+            let (min_x, max_x, _) = self.bounds(d);
+            let target = clamp(x, min_x, max_x);
+            let going = behavior::stride(self.action).is_some() && (self.walk_to - target).abs() < 6.0;
+            if going || (target - self.x).abs() < 3.0 {
+                return;
+            }
+            self.then = None;
+            self.walk_to = target;
+            self.facing = if target > self.x { 1 } else { -1 };
+            self.start(Action::Run, now);
+        } else if self.action != Action::Leap {
+            self.hop_to(d, x, feet, now);
+        }
+    }
+
+    /// Joga ele com essa velocidade (pixels de tela por ms), como num arremesso.
+    #[cfg(test)]
+    pub fn toss(&mut self, vx: f32, vy: f32, now: u64) {
+        self.fall(now);
+        self.vx = vx;
+        self.vy = vy;
+        self.juggle_live = true;
+    }
+
+    /// Chegou um biscoito até ele: come, todo feliz.
+    pub fn eat(&mut self, now: u64) {
+        let line = self.life.feed(now);
+        self.then = None;
+        self.start(Action::Eat, now);
+        self.say(line, now);
     }
 
     pub fn say(&mut self, text: &str, now: u64) {
@@ -988,6 +1070,7 @@ impl Sim {
             }
             if !self.fight {
                 self.juggle_live = true;
+                self.life.play(now);
             }
             Released::Thrown
         } else if self.whip_mode {
@@ -995,9 +1078,13 @@ impl Sim {
             Released::Whip
         } else if !behavior::airborne(self.action) {
             self.start(Action::Pet, now);
-            let mut r = || self.rng.next();
-            if let Some(line) = behavior::phrase(Action::Pet, &mut r) {
+            if let Some(line) = self.life.pet(now) {
                 self.say(line, now);
+            } else {
+                let mut r = || self.rng.next();
+                if let Some(line) = behavior::phrase(Action::Pet, &mut r) {
+                    self.say(line, now);
+                }
             }
             Released::Pet
         } else {
@@ -1481,6 +1568,9 @@ impl Sim {
         }
         self.clock += (dt * self.speed()) as f64;
         self.board.expire(now);
+        if !self.fight {
+            self.life.tick(dt, self.action == Action::Sleep, d.idle_ms() < 5 * 60_000, now);
+        }
         let (w, h) = self.size();
 
         // de carona ou no colo: quem põe ele no lugar é o par (`together`)
@@ -1732,7 +1822,28 @@ impl Sim {
                     // Mesa e telescópio só em janelas largas.
                     perched: perched && room < w * 1.6,
                     can_leap,
+                    weights: Some(self.life.weights()),
                 };
+                // a vida pede antes (fome, emburrado, espirro…); dormindo de sono não
+                if d.idle_ms() < behavior::DROWSY_AFTER_MS && !self.fight {
+                    if let Some(urge) = self.life.urge(&mut self.rng, now) {
+                        let ok = match urge.action {
+                            Action::Trip => self.place == Place::Ground && !self.reduced_motion,
+                            _ => true,
+                        };
+                        if ok {
+                            if urge.action == Action::Sulk {
+                                // de costas para o cursor
+                                self.facing = if d.cursor().0 > self.center() { -1 } else { 1 };
+                            }
+                            self.start(urge.action, now);
+                            if let Some(line) = urge.line {
+                                self.chat(line, now);
+                            }
+                            return;
+                        }
+                    }
+                }
                 let mut r = || self.rng.next();
                 behavior::pick_next(self.prev.or(Some(self.action)), &mut r, opts)
             }
@@ -2185,6 +2296,8 @@ mod tests {
         let mut d = desk();
         d.extra = vec![Rect::new(1920.0, 200.0, 3200.0, 1000.0)];
         let mut sim = Sim::new(&d, 3.0, 11, 0);
+        // um jeito que pula normalmente (o preguiçoso pula menos)
+        sim.life.personality = crate::life::Personality::Curious;
         let mut t = 0;
         let mut visited = false;
         for _ in 0..30_000 {
@@ -2480,6 +2593,9 @@ mod tests {
             let mut b = Sim::new(&d, 3.0, seed * 7 + 2, 0);
             let t = run(&mut a, &d, 0, 2000);
             run(&mut b, &d, 0, 2000);
+            // os dois de pé no chão (no meio de um pulo, o de baixo cairia)
+            b.feet = b.work(&d).bottom;
+            b.place = Place::Ground;
             b.start(Action::Idle, t);
             a.x = b.x;
             a.fall(t);
@@ -2491,10 +2607,11 @@ mod tests {
             rides += 1;
             assert_eq!(a.action(), Action::Ride);
             // o de baixo anda: o de cima vai junto, sentado na cabeça
-            b.walk_to = b.x + 300.0;
+            // anda para o lado que tem espaço (perto da borda, a caminhada acabaria antes)
+            b.walk_to = if b.x < 900.0 { b.x + 300.0 } else { b.x - 300.0 };
             b.start(Action::Walk, t);
             let (t, _) = run_pair(&mut a, &mut b, &d, t, 600);
-            assert!((a.center() - b.center()).abs() < 1.0);
+            assert!((a.center() - b.center()).abs() < 1.0, "seed {seed}: {:?} {:?} {} {}", a.action(), b.action(), a.center(), b.center());
             assert_eq!(a.feet, b.feet - 10.0 * 3.0);
             // depois de um tempo desce e cai no chão
             let (_, _) = run_pair(&mut a, &mut b, &d, t, 10_000);

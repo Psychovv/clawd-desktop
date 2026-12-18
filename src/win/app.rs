@@ -26,6 +26,7 @@ use super::system::{self, Config};
 use super::panel_win::{self, PanelWin};
 use super::ring_win::RingWin;
 use super::text::GdiText;
+use super::toy_win::ToyWin;
 use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::battle::{Battle, End};
 use crate::play::{Game, Play};
@@ -87,6 +88,9 @@ mod cmd {
     pub const UPDATE_INSTALL: usize = 61;
     /// Abrir o painel de configurações.
     pub const PANEL: usize = 62;
+    /// Dar um biscoito e pôr/tirar a cesta.
+    pub const COOKIE: usize = 63;
+    pub const HOOP: usize = 64;
     /// Ações por colega: PEER + SLOTS * posição na lista + ação.
     pub const PEER: usize = 1000;
     pub const SLOTS: usize = 10;
@@ -445,6 +449,10 @@ struct App {
     panel_tab: Tab,
     /// Dia (AAAAMMDD) em que escolheu o enfeite e falou a frase da data.
     season_day: u32,
+    /// Brinquedos soltos pela tela (biscoitos, cesta).
+    toys: Vec<ToyWin>,
+    /// Quando salvou a fome, o sono e a alegria pela última vez.
+    life_saved: u64,
 }
 
 enum UpdateMsg {
@@ -603,6 +611,12 @@ pub fn run() {
         }
         sim.skin = cfg.skin;
         sim.juggle_best = cfg.record.juggle_best;
+        {
+            let away_ms = unix_now().saturating_sub(cfg.life_at).min(7 * 86_400) * 1000;
+            let away_ms = if cfg.life_at == 0 { 0 } else { away_ms };
+            let mut rng = Rng::new(seed ^ 0x11fe);
+            sim.life = crate::life::Life::load(&cfg.life, away_ms, &mut rng, 0);
+        }
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
@@ -659,6 +673,8 @@ pub fn run() {
             panel: None,
             panel_tab: Tab::Look,
             season_day: 0,
+            toys: Vec::new(),
+            life_saved: 0,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -767,6 +783,7 @@ impl App {
             }
             self.calendar(now);
             self.seasons(now, true);
+            self.life_tick(now);
             if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
                 let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
                 if let Some((text, action)) = self.saude.tick(local_now(), away) {
@@ -799,6 +816,9 @@ impl App {
             }
             for b in self.bodies_mut() {
                 b.hide();
+            }
+            for t in self.toys.iter_mut() {
+                t.hide();
             }
             self.set_timer(250);
             return;
@@ -857,9 +877,14 @@ impl App {
             }
         }
 
+        self.run_toys(now);
+
         self.home.draw(&self.desk, &mut self.text);
         for g in self.guests.iter_mut() {
             g.draw(&self.desk, &mut self.text);
+        }
+        for t in self.toys.iter_mut() {
+            t.draw();
         }
         self.draw_duel();
 
@@ -875,15 +900,29 @@ impl App {
             for b in self.bodies_mut() {
                 b.keep_on_top();
             }
+            for t in &self.toys {
+                t.keep_on_top();
+            }
         }
 
-        let ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
+        let mut ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
+        if self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
+            ms = 16;
+        }
         self.set_timer(ms);
     }
 
     fn mouse_down(&mut self, hwnd: HWND, x: i32, y: i32) {
         let now = self.now();
         let c = self.desk.cursor();
+        if let Some(t) = self.toys.iter_mut().find(|t| t.hwnd == hwnd) {
+            t.toy.grab(c);
+            unsafe {
+                SetCapture(hwnd);
+            }
+            self.set_timer(16);
+            return;
+        }
         // duelo: clicar no ringue ou num lutador devolve o teclado para o jogo
         if let Some(d) = &self.duel {
             if hwnd == self.home.hwnd || hwnd == d.foe.hwnd || hwnd == d.ring.hwnd {
@@ -931,9 +970,18 @@ impl App {
 
     fn mouse_up(&mut self, hwnd: HWND) {
         let now = self.now();
+        if let Some(t) = self.toys.iter_mut().find(|t| t.hwnd == hwnd) {
+            t.toy.release(now);
+            return;
+        }
         let Some(i) = std::iter::once(&self.home).chain(self.guests.iter()).position(|b| b.hwnd == hwnd) else { return };
         let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
         let released = b.sim.release(&self.desk, now);
+        if i == 0 && released == Released::Thrown {
+            for t in self.toys.iter_mut() {
+                t.toy.thrown();
+            }
+        }
         if i == 0 && released == Released::Pet && self.ponto.ack() {
             self.home.sim.say("boa! 👍", now);
         }
@@ -2231,6 +2279,8 @@ impl App {
     fn command(&mut self, id: usize) -> bool {
         let now = self.now();
         match id {
+            cmd::COOKIE => self.give_cookie(),
+            cmd::HOOP => self.toggle_hoop(),
             cmd::PAUSE => {
                 self.cfg.paused = !self.cfg.paused;
                 self.cfg.save();
@@ -2425,7 +2475,124 @@ impl App {
             juggle_best: self.cfg.record.juggle_best,
             seasons: self.cfg.seasons,
             season_now: if self.cfg.seasons { crate::season::of(local_now().day).name() } else { "" },
+            personality: self.home.sim.life.personality.name(),
+            needs: (self.home.sim.life.needs.food, self.home.sim.life.needs.rest, self.home.sim.life.needs.joy),
+            cookies: self.home.sim.life.cookies,
+            hoop: self.toys.iter().any(|t| t.toy.kind == crate::toys::Kind::Hoop),
+            hoop_best: self.cfg.hoop_best,
+            baskets: self.cfg.baskets,
         }
+    }
+
+    /* ---------- Vida e brinquedos ---------- */
+
+    /// A cada segundo: a hora para todos os Clawds, a frase do dia da semana e, de minuto em
+    /// minuto, salva a fome, o sono e a alegria.
+    fn life_tick(&mut self, now: u64) {
+        let l = local_now();
+        let clock = crate::life::Clock { weekday: l.weekday, minute: l.minute };
+        for b in self.bodies_mut() {
+            b.sim.life.clock = clock;
+        }
+        // a frase do dia da semana, quando você está no PC de manhã (e não é dia de festa)
+        if self.desk.idle_ms() < 60_000 && l.minute >= 7 * 60 && crate::season::greeting(l.day).is_none() {
+            if let Some(line) = self.home.sim.life.weekday_line(l.day) {
+                self.home.sim.chat(line, now);
+            }
+        }
+        if now.saturating_sub(self.life_saved) >= 60_000 {
+            self.life_saved = now;
+            self.cfg.life = self.home.sim.life.save();
+            self.cfg.life_at = unix_now();
+            self.cfg.save();
+        }
+    }
+
+    fn new_toy(&mut self, kind: crate::toys::Kind, x: f32, y: f32, now: u64) -> Option<&mut ToyWin> {
+        let hwnd = clawd_window();
+        if hwnd.is_null() {
+            return None;
+        }
+        let toy = crate::toys::Toy::new(kind, x, y, self.home.sim.scale, now);
+        self.toys.push(ToyWin::new(hwnd, toy));
+        self.set_timer(16);
+        self.toys.last_mut()
+    }
+
+    /// Um biscoito cai do alto, do lado dele.
+    fn give_cookie(&mut self) {
+        let now = self.now();
+        if self.toys.iter().filter(|t| t.toy.kind == crate::toys::Kind::Cookie).count() >= 3 {
+            self.home.sim.say("calma, ainda tem biscoito aí! 🍪", now);
+            return;
+        }
+        let (w, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.center(), self.home.sim.feet - h / 2.0);
+        let side = if self.home.sim.center() > work.left + work.width() / 2.0 { -1.0 } else { 1.0 };
+        let x = (self.home.sim.center() + side * w * 1.6).clamp(work.left + 8.0, work.right - 40.0);
+        let y = work.top + 30.0;
+        self.new_toy(crate::toys::Kind::Cookie, x, y, now);
+        self.home.sim.chat("é pra mim?! 🍪", now);
+    }
+
+    /// Põe a cesta do lado direito da tela dele (ou tira, se já está lá).
+    fn toggle_hoop(&mut self) {
+        let now = self.now();
+        if let Some(i) = self.toys.iter().position(|t| t.toy.kind == crate::toys::Kind::Hoop) {
+            self.toys.remove(i);
+            return;
+        }
+        let (_, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.center(), self.home.sim.feet - h / 2.0);
+        let (tw, th) = crate::toys::Kind::Hoop.size();
+        let s = self.home.sim.scale;
+        let x = work.right - tw * s - 60.0;
+        let y = work.top + work.height() * 0.4 + th * s;
+        let best = self.cfg.hoop_best;
+        if let Some(t) = self.new_toy(crate::toys::Kind::Hoop, x, y, now) {
+            t.toy.best = best;
+        }
+        self.home.sim.chat("me arremessa na cesta! 🏀", now);
+    }
+
+    /// Física dos brinquedos e o que ele faz com eles.
+    fn run_toys(&mut self, now: u64) {
+        if self.toys.is_empty() {
+            return;
+        }
+        let mut save = false;
+        for t in self.toys.iter_mut() {
+            t.toy.scale = self.home.sim.scale;
+            t.toy.step(&self.desk, now);
+            if self.duel.is_some() || self.fight.is_some() {
+                continue;
+            }
+            if let Some(crate::toys::Event::Basket { streak, record }) = t.toy.check_basket(&self.home.sim) {
+                self.cfg.baskets += 1;
+                self.home.sim.life.play(now);
+                let line = if record && streak > self.cfg.hoop_best && streak > 1 {
+                    format!("recorde: {streak} cestas seguidas! 🏆")
+                } else {
+                    match streak {
+                        1 => "cesta! 🏀".to_string(),
+                        2 => "duas seguidas! 🏀🏀".to_string(),
+                        3 => "três seguidas! tá pegando fogo! 🔥".to_string(),
+                        n => format!("{n} seguidas! 🔥"),
+                    }
+                };
+                if streak > self.cfg.hoop_best {
+                    self.cfg.hoop_best = streak;
+                }
+                self.home.sim.say(&line, now);
+                save = true;
+            }
+            t.toy.feed(&mut self.home.sim, &self.desk, now);
+        }
+        if save {
+            self.cfg.save();
+            self.redraw_panel(false);
+        }
+        self.toys.retain(|t| !t.toy.gone);
     }
 
     /// Enfeite da época do ano em todos os Clawds daqui; uma vez por dia, a frase da data.
@@ -2674,6 +2841,7 @@ fn show_menu() {
         item(menu, MF_STRING, cmd::PANEL, "Abrir o Clawd…");
         SetMenuDefaultItem(menu, cmd::PANEL as u32, 0);
         item(menu, MF_STRING | check(st.paused), cmd::PAUSE, "Pausar");
+        item(menu, MF_STRING, cmd::COOKIE, "Dar biscoito 🍪");
         if st.dueling {
             item(menu, MF_STRING, cmd::DUEL_QUIT, "Sair do duelo (Esc)");
         } else {
@@ -2887,6 +3055,8 @@ fn panel_act(act: Act) {
             _ => cmd::PRACTICE,
         }),
         Act::QuitDuel => run_command(cmd::DUEL_QUIT),
+        Act::Cookie => run_command(cmd::COOKIE),
+        Act::Hoop => run_command(cmd::HOOP),
         Act::Name => ask_name(),
         Act::AddIp => ask_ip(),
         Act::Visit(id) => {
@@ -3138,7 +3308,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CAPTURECHANGED => {
             with_app(|a| {
-                if a.body_mut(hwnd).is_some_and(|b| b.sim.dragging()) {
+                let toy = a.toys.iter().any(|t| t.hwnd == hwnd && t.toy.dragging());
+                if toy || a.body_mut(hwnd).is_some_and(|b| b.sim.dragging()) {
                     a.mouse_up(hwnd);
                 }
             });

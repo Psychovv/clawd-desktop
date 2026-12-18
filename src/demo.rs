@@ -508,6 +508,8 @@ fn duel_preview() {
                 season: crate::season::Season::None,
                 fall: false,
                 clock: t,
+                face: crate::life::Face::Normal,
+                night: false,
             };
             let mut fc = Canvas::new(1, 1);
             let work = Rect::new(0.0, 0.0, w as f32, floor);
@@ -579,6 +581,12 @@ fn panel_preview() {
         juggle_best: 11,
         seasons: true,
         season_now: "Natal 🎄",
+        personality: "Comilão 🍪",
+        needs: (0.35, 0.8, 0.9),
+        cookies: 7,
+        hoop: true,
+        hoop_best: 4,
+        baskets: 23,
         ..State::default()
     };
     let hover = [
@@ -656,7 +664,25 @@ fn sheet_preview() {
         season: Season::None,
         fall: false,
         clock: 0,
+        face: crate::life::Face::Normal,
+        night: false,
     };
+    let set = std::env::var("CLAWD_SHEET_SET").unwrap_or_default();
+    if !set.is_empty() {
+        // CLAWD_SHEET_SET=Eat,Sulk: cada ação em 6 momentos, Clawd e gatinho
+        for name in set.split(',') {
+            let Some(action) = crate::behavior::BRAIN.iter().map(|(a, _)| *a).chain(LIFE_ACTIONS).find(|a| format!("{a:?}") == name) else { continue };
+            for kind in [sprite::Kind::Clawd, sprite::Kind::Cat] {
+                let mut one = || 0.5;
+                let total = crate::behavior::duration(action, &mut one).unwrap_or(3000);
+                for i in 0..6 {
+                    looks.push(base(kind, action, total * i / 6 + 50));
+                }
+            }
+        }
+        sheet(&out, &looks, scale, 12);
+        return;
+    }
     for kind in [sprite::Kind::Clawd, sprite::Kind::Cat] {
         for (i, season) in [Season::Christmas, Season::NewYear, Season::Carnival, Season::Easter, Season::June, Season::Halloween].into_iter().enumerate() {
             let mut f = base(kind, Action::Idle, 400 * i as u64);
@@ -668,6 +694,9 @@ fn sheet_preview() {
     }
     sheet(&out, &looks, scale, 6);
 }
+
+/// Ações novas que a folha sabe achar pelo nome (além das do cérebro).
+const LIFE_ACTIONS: [Action; 6] = [Action::Eat, Action::Sulk, Action::Hungry, Action::Sneeze, Action::Hiccup, Action::Trip];
 
 /// Junta os quadros numa grade e grava `largura, altura` (u32) seguidos dos pixels ARGB.
 fn sheet(out: &str, frames: &[Frame], scale: f32, cols: usize) {

@@ -98,6 +98,19 @@ pub enum Action {
     Super,
     /// Derrubado no chão, levantando.
     Floored,
+    // Humor e coisas de bicho
+    /// Comendo um biscoito (segurando com as duas mãos, farelo caindo).
+    Eat,
+    /// Emburrado: braços cruzados, de costas, nuvenzinha em cima.
+    Sulk,
+    /// Com fome: mão na barriga, barriga roncando.
+    Hungry,
+    /// Espirro: puxa o ar e "atchim!".
+    Sneeze,
+    /// Soluço: pulinho a cada "hic".
+    Hiccup,
+    /// Tropeção: cai de cara e levanta.
+    Trip,
 }
 
 use Action::*;
@@ -192,6 +205,10 @@ pub const FIREBALL_MS: u64 = 600;
 pub const SUPER_MS: u64 = 1100;
 pub const FLOORED_MS: u64 = 900;
 
+/// Comer o biscoito e o tropeção (a animação usa os mesmos valores).
+pub const EAT_MS: u64 = 3600;
+pub const TRIP_MS: u64 = 1400;
+
 /// Duração de um pulinho (a animação usa o mesmo valor).
 pub const HOP_MS: u64 = 600;
 /// Agachada antes de pular para uma janela.
@@ -205,6 +222,8 @@ pub struct PickOptions {
     pub inactive_ms: u64,
     pub perched: bool,
     pub can_leap: bool,
+    /// Multiplica o peso de cada ação do `BRAIN` (humor, personalidade, hora do dia).
+    pub weights: Option<[f32; BRAIN.len()]>,
 }
 
 /// Sorteia a próxima ação pelo peso, sem repetir a anterior (andar pode repetir).
@@ -227,11 +246,13 @@ pub fn pick_next(previous: Option<Action>, rand: &mut impl FnMut() -> f32, opts:
         }
         true
     };
-    let total: f32 = BRAIN.iter().filter(|(a, _)| allowed(*a)).map(|(_, w)| w).sum();
+    let weight = |i: usize| BRAIN[i].1 * opts.weights.map_or(1.0, |w| w[i].max(0.0));
+    let total: f32 = (0..BRAIN.len()).filter(|&i| allowed(BRAIN[i].0)).map(weight).sum();
     let mut roll = rand() * total;
     let mut last = Idle;
-    for &(a, w) in BRAIN.iter().filter(|(a, _)| allowed(*a)) {
-        roll -= w;
+    for i in (0..BRAIN.len()).filter(|&i| allowed(BRAIN[i].0)) {
+        let a = BRAIN[i].0;
+        roll -= weight(i);
         last = a;
         if roll < 0.0 {
             return a;
@@ -290,6 +311,12 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Fireball => (FIREBALL_MS, FIREBALL_MS),
         Super => (SUPER_MS, SUPER_MS),
         Floored => (FLOORED_MS, FLOORED_MS),
+        Eat => (EAT_MS, EAT_MS),
+        Sulk => (7000, 11000),
+        Hungry => (3200, 4200),
+        Sneeze => (1500, 1500),
+        Hiccup => (3600, 4800),
+        Trip => (TRIP_MS, TRIP_MS),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }
@@ -317,6 +344,12 @@ pub fn phrase(action: Action, rand: &mut impl FnMut() -> f32) -> Option<&'static
         Checklist => (0.6, &["anotado!", "feito, feito, feito"]),
         Coin => (0.5, &["cara ou coroa?", "deu cara!", "deu coroa!"]),
         Water => (0.6, &["cresce, plantinha!", "um dia de cada vez"]),
+        Eat => (1.0, &["nham nham!", "hmm, biscoito!", "obrigado! 🍪", "crocante!"]),
+        Sulk => (0.9, &["hmpf.", "nem liga pra mim…", "tô de mal.", "…"]),
+        Hungry => (0.9, &["tô com fome…", "um biscoitinho cairia bem 🍪", "*ronc*", "cadê o lanche?"]),
+        Sneeze => (1.0, &["atchim!", "atchim! 🤧"]),
+        Hiccup => (1.0, &["hic!", "hic! …hic!"]),
+        Trip => (1.0, &["opa!", "ai, tropecei!", "ninguém viu, né?"]),
         Pet => (1.0, &["ei!", "isso faz cócegas", "tô ocupado aqui…", "beep boop", "me arrasta!", "<3"]),
         _ => return None,
     };
