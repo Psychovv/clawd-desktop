@@ -60,6 +60,8 @@ pub struct Config {
     pub memory: Value,
     /// Quantas de cada coisinha achada (`toys::ITEMS`).
     pub collection: [u32; 10],
+    /// Recorde da embaixadinha em dupla (com um colega).
+    pub duo_best: u32,
 }
 
 impl Config {
@@ -99,6 +101,7 @@ impl Config {
             hoop_best: v["hoop_best"].as_u64().unwrap_or(0).min(1_000_000) as u32,
             baskets: v["baskets"].as_u64().unwrap_or(0).min(100_000_000) as u32,
             memory: v["memory"].clone(),
+            duo_best: v["duo_best"].as_u64().unwrap_or(0).min(1_000_000) as u32,
             collection: {
                 let mut c = [0u32; 10];
                 for (i, n) in c.iter_mut().enumerate() {
@@ -122,7 +125,7 @@ impl Config {
         let _ = std::fs::create_dir_all(crate::app_dir());
         let r = &self.record;
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak });
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

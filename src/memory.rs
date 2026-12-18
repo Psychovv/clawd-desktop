@@ -11,6 +11,8 @@ pub struct Friend {
     pub throws: u32,
     pub whips: u32,
     pub visits: u32,
+    /// Brincadeiras que os Clawds fizeram juntos (amizade).
+    pub games: u32,
     /// Última vez que viu online (segundos Unix).
     pub seen: u64,
 }
@@ -38,7 +40,7 @@ impl Memory {
                         let name = f["name"].as_str()?.trim().to_string();
                         (!name.is_empty()).then(|| {
                             let n = |k: &str| f[k].as_u64().unwrap_or(0).min(1_000_000) as u32;
-                            Friend { name, pets: n("pets"), throws: n("throws"), whips: n("whips"), visits: n("visits"), seen: f["seen"].as_u64().unwrap_or(0) }
+                            Friend { name, pets: n("pets"), throws: n("throws"), whips: n("whips"), visits: n("visits"), games: n("games"), seen: f["seen"].as_u64().unwrap_or(0) }
                         })
                     })
                     .take(MAX_FRIENDS)
@@ -52,7 +54,7 @@ impl Memory {
         let friends: Vec<Value> = self
             .friends
             .iter()
-            .map(|f| json!({ "name": f.name, "pets": f.pets, "throws": f.throws, "whips": f.whips, "visits": f.visits, "seen": f.seen }))
+            .map(|f| json!({ "name": f.name, "pets": f.pets, "throws": f.throws, "whips": f.whips, "visits": f.visits, "games": f.games, "seen": f.seen }))
             .collect();
         json!({ "friends": friends, "missed_day": self.missed_day })
     }
@@ -121,10 +123,28 @@ impl Memory {
         Some(format!("cadê {}? faz {} dias… 🥺", first_name(&gone.name), now.saturating_sub(gone.seen) / DAY))
     }
 
-    /// Melhor amigo (quem mais faz carinho e recebe visita).
+    /// Melhor amigo (quem mais faz carinho, recebe visita e brinca junto).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn best_friend(&self) -> Option<&Friend> {
-        self.friends.iter().filter(|f| f.visits + f.pets > 2).max_by_key(|f| f.pets * 2 + f.visits)
+        self.friends.iter().filter(|f| f.visits + f.pets + f.games > 2).max_by_key(|f| f.pets * 2 + f.visits + f.games * 2)
+    }
+
+    /// Brincaram juntos: a amizade sobe (e às vezes ele comenta).
+    pub fn played(&mut self, name: &str) -> Option<String> {
+        let f = self.friend(name);
+        f.games += 1;
+        let first = first_name(name);
+        match f.games {
+            5 => Some(format!("eu e o Clawd do {first} somos amigos! 🤝")),
+            15 => Some(format!("o Clawd do {first} é meu melhor amigo! 💛")),
+            50 => Some(format!("50 brincadeiras com o Clawd do {first}! 🏆")),
+            _ => None,
+        }
+    }
+
+    /// Quanto já brincaram juntos.
+    pub fn friendship(&self, name: &str) -> u32 {
+        self.friends.iter().find(|f| f.name == name).map_or(0, |f| f.games)
     }
 }
 

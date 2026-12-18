@@ -201,6 +201,8 @@ pub struct State {
     pub collection: [u32; 10],
     /// Com quem ele mais brinca (memória dos colegas).
     pub best_friend: String,
+    /// Recorde da embaixadinha em dupla.
+    pub duo_best: u32,
 }
 
 impl State {
@@ -778,7 +780,13 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
             cx.rect(x, ys[0] + 40.0, (bw * v).max(8.0), 8.0, 4.0, color);
         }
     }
-    let label = if st.cookies == 0 { "Brinquedos".to_string() } else { format!("Brinquedos · {} biscoitos comidos", st.cookies) };
+    let mut label = "Brinquedos".to_string();
+    if st.cookies > 0 {
+        label += &format!(" · {} 🍪", st.cookies);
+    }
+    if st.baskets > 0 {
+        label += &format!(" · {} 🏀", st.baskets);
+    }
     cx.label(ys[1], ROW, &label, "Arraste o biscoito até ele; arremesse ele na cesta.", CW - 300.0);
     let hoop = if st.hoop { "Tirar a cesta" } else { "Cesta de basquete" };
     let w = cx.button_w(hoop);
@@ -790,22 +798,19 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     // recordes
     let y = y + 76.0 + ROW + 20.0;
     let ys = cx.card(y, &[ROW]);
-    let half = CW / 2.0;
-    cx.rect(CX + half, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
+    let third = CW / 3.0;
+    cx.rect(CX + third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
+    cx.rect(CX + 2.0 * third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
     let records = [
         ("Embaixadinhas", st.juggle_best, "seguida", "seguidas"),
+        ("Em dupla", st.duo_best, "toque", "toques"),
         ("Cestas seguidas", st.hoop_best, "cesta", "cestas"),
     ];
     for (i, (title, best, one, many)) in records.into_iter().enumerate() {
-        let x = CX + 18.0 + i as f32 * half;
+        let x = CX + 18.0 + i as f32 * third;
         let value = if best == 0 { "Ainda nenhuma".to_string() } else { plural(best, one, many) };
         cx.write(title, x, ys[0] + 12.0, 12.0, MUTED, false, None);
         cx.write(&value, x, ys[0] + 30.0, 15.0, if best == 0 { MUTED } else { ACCENT }, true, None);
-    }
-    if st.baskets > 0 {
-        let t = format!("{} no total", plural(st.baskets, "cesta", "cestas"));
-        let w = cx.measure(&t, 12.0, false).0;
-        cx.write(&t, CX + CW - 18.0 - w, ys[0] + 34.0, 12.0, FAINT, false, None);
     }
 }
 

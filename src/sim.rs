@@ -416,8 +416,8 @@ fn social(a: &mut Sim, b: &mut Sim, d: &impl Desktop, now: u64) {
     if matches!(b.action, Action::Dizzy | Action::Ko) && now >= a.care_at {
         a.care_at = now + 20_000;
         let left = a.center() < b.center();
-        let x = if left { b.x - w * 1.1 } else { b.x + w * 1.1 };
-        a.approach(d, x, if left { 1 } else { -1 }, Action::Look, Some("tudo bem?".into()), now);
+        let x = if left { b.x - w * 0.85 } else { b.x + w * 0.85 };
+        a.approach(d, x, if left { 1 } else { -1 }, Action::Hug, Some("tudo bem? vem cá 🤗".into()), now);
     }
 }
 
@@ -673,6 +673,8 @@ pub struct Sim {
     /// Espiando: de que lado sai da tela (-1 esquerda, 1 direita) ou atrás de qual janela.
     peek_side: i8,
     pub peek_behind: Option<u64>,
+    /// Ciúmes: não fica emburrado de novo antes disso.
+    jealous_at: u64,
     /// Escalada combinada (janela, retângulo) e escalada em andamento.
     climb_plan: Option<(u64, Rect)>,
     climb: Option<(u64, Rect)>,
@@ -778,6 +780,7 @@ impl Sim {
             flee_at: 0,
             peek_side: 0,
             peek_behind: None,
+            jealous_at: 0,
             climb_plan: None,
             climb: None,
             hang_from: None,
@@ -1037,6 +1040,70 @@ impl Sim {
                 self.chat("aaahh… (bocejo pega!)", now);
             }
         }
+    }
+
+    /* ---------- Brincadeiras novas ---------- */
+
+    /// Esconde-esconde: vai se esconder atrás de uma janela que chega no chão ou na borda da
+    /// tela. Devolve o meio de onde vai ficar (para quem procura), ou `None` se não tem onde.
+    pub fn hide(&mut self, d: &impl Desktop, now: u64) -> Option<f32> {
+        let (w, h) = self.size();
+        if self.place != Place::Ground {
+            return None;
+        }
+        let work = self.work(d);
+        let screen = screen_bounds(&d.monitors());
+        let mut spots: Vec<(f32, i8, Option<u64>)> = Vec::new();
+        for win in d.windows() {
+            let r = win.rect;
+            let tall = r.bottom >= work.bottom - 6.0 && r.top > work.top + h * 2.0 && r.width() > w * 3.0 && r.left > work.left && r.right < work.right;
+            if tall {
+                spots.push((r.left - w * 0.45, -1, Some(win.id)));
+                spots.push((r.right - w * 0.55, 1, Some(win.id)));
+            }
+        }
+        if work.left <= screen.left + 1.0 {
+            spots.push((work.left, -1, None));
+        }
+        if work.right >= screen.right - 1.0 {
+            spots.push((work.right - w, 1, None));
+        }
+        // longe de onde está (senão não tem graça)
+        spots.retain(|s| (s.0 + w / 2.0 - self.center()).abs() > w * 2.5);
+        if spots.is_empty() {
+            return None;
+        }
+        let (x, side, win) = spots[((self.rng.next() * spots.len() as f32) as usize).min(spots.len() - 1)];
+        self.peek_side = if win.is_none() { side } else { 0 };
+        self.peek_behind = win;
+        self.run_to(d, x, if win.is_some() { side } else { -side }, Action::Peek, None, now);
+        Some(x + w / 2.0)
+    }
+
+    /// Continua mais um pouco na ação de agora (esconde-esconde: segue escondido).
+    pub fn extend(&mut self, ms: u64, now: u64) {
+        if let Some(end) = self.ends {
+            self.ends = Some(end.max(now + ms));
+        }
+    }
+
+    /// Passam um pelo outro sem trombar até `until` (corrida).
+    pub fn ghost(&mut self, until: u64) {
+        self.bump_until = self.bump_until.max(until);
+    }
+
+    /// Você fez carinho no visitante: ciúmes!
+    pub fn jealous(&mut self, d: &impl Desktop, x: f32, now: u64) {
+        if !self.free() || self.away || now < self.jealous_at || !self.rng.chance(0.5) {
+            return;
+        }
+        self.jealous_at = now + 60_000;
+        let (w, _) = self.size();
+        let left = self.center() < x;
+        let to = if left { x - w * 1.6 } else { x + w * 0.6 };
+        let lines = ["ei! e eu? 😤", "e o meu carinho?! 😾", "hmpf… 😒"];
+        let line = lines[((self.rng.next() * 3.0) as usize).min(2)];
+        self.approach(d, to, if left { 1 } else { -1 }, Action::Sulk, Some(line.to_string()), now);
     }
 
     /// Você arrastou um arquivo até ele: pega, olha com a lupa e comenta o nome.

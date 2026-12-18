@@ -19,6 +19,8 @@ pub enum Kind {
     Hoop,
     /// Coisinha achada pela tela (posição em `ITEMS`).
     Item(u8),
+    /// Bola das brincadeiras entre Clawds (quem mexe nela é a brincadeira).
+    Ball,
 }
 
 impl Kind {
@@ -27,7 +29,7 @@ impl Kind {
         match self {
             Kind::Cookie => (6.0, 6.0),
             Kind::Hoop => (18.0, 22.0),
-            Kind::Item(_) => (5.0, 5.0),
+            Kind::Item(_) | Kind::Ball => (5.0, 5.0),
         }
     }
 }
@@ -174,6 +176,11 @@ impl Toy {
 
     /// Física: segue o mouse, cai, quica no chão e para em cima das janelas.
     pub fn step(&mut self, d: &impl Desktop, now: u64) {
+        if self.kind == Kind::Ball {
+            // a brincadeira põe a bola no lugar a cada passo
+            self.now = now;
+            return;
+        }
         let dt = (now.saturating_sub(self.now) as f32).min(100.0);
         self.now = now;
         if self.kind == Kind::Cookie && now.saturating_sub(self.born) > COOKIE_LIFE_MS && self.drag.is_none() {
@@ -267,7 +274,7 @@ impl Toy {
         let item = match self.kind {
             Kind::Cookie => None,
             Kind::Item(i) => Some(i),
-            Kind::Hoop => return None,
+            Kind::Hoop | Kind::Ball => return None,
         };
         if self.gone || !sim.can_fetch() {
             return None;
@@ -386,6 +393,17 @@ impl Toy {
             canvas.fill((x * s).round() as i32, (y * s).round() as i32, ((x + w) * s).round() as i32, ((y + h) * s).round() as i32, c);
         };
         match self.kind {
+            Kind::Ball => {
+                let (white, black) = (0xfff8fafc, 0xff1f2937);
+                px(1.0, 0.0, 3.0, 5.0, black);
+                px(0.0, 1.0, 5.0, 3.0, black);
+                px(1.0, 1.0, 3.0, 3.0, white);
+                px(1.5, 0.5, 2.0, 4.0, white);
+                px(0.5, 1.5, 4.0, 2.0, white);
+                px(2.0, 2.0, 1.0, 1.0, black);
+                px(1.0, 1.0, 0.6, 0.6, black);
+                px(3.4, 3.4, 0.6, 0.6, black);
+            }
             Kind::Cookie => {
                 let (dough, edge, chip) = (0xffd9a05b, 0xffb87a35, 0xff5b3a1e);
                 px(1.0, 0.0, 4.0, 6.0, edge);
@@ -721,7 +739,7 @@ mod tests {
 
     #[test]
     fn toys_draw_something() {
-        for kind in [Kind::Cookie, Kind::Hoop].into_iter().chain((0..ITEMS.len() as u8).map(Kind::Item)) {
+        for kind in [Kind::Cookie, Kind::Hoop, Kind::Ball].into_iter().chain((0..ITEMS.len() as u8).map(Kind::Item)) {
             let mut c = Canvas::new(1, 1);
             Toy::new(kind, 0.0, 100.0, 3.0, 0).draw(&mut c);
             assert!(c.px.iter().any(|p| p >> 24 > 0), "{kind:?}");

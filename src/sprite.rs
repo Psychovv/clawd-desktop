@@ -905,6 +905,39 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.leg_a = step(200, 0);
             p.leg_b = step(200, -100);
         }
+        Tug => {
+            // inclinado para trás, as duas mãos na corda, tremendo de força
+            p.whole.0 = -1.5 + st(ph(t, 180, 0), &[(0.0, 0.0), (0.5, -0.4)]);
+            p.arm_l = (13.0, 0.0);
+            p.arm_r = (2.0, 0.0);
+            p.leg_a = -0.5;
+            p.eye_sy = 0.5;
+            p.brows = true;
+            p.mouth = Some(0.6);
+        }
+        Gift => {
+            // estende o presente com as duas mãos, todo feliz
+            let q = (t as f32 / behavior::GIFT_MS as f32).min(1.0);
+            let k = lin(q, &[(0.0, 0.0), (0.2, 1.0), (0.85, 1.0), (1.0, 0.0)]);
+            p.arm_l = (12.0 * k, -k);
+            p.arm_r = (2.0 * k, -k);
+            p.eye_sy = happy;
+            p.mouth = Some(0.8);
+        }
+        Hug => {
+            // bracinhos em volta do outro, balançando de leve
+            p.arm_l = (12.0, -2.0);
+            p.arm_r = (3.0, -2.0);
+            p.whole.0 = 1.0 + st(ph(t, 900, 0), &[(0.0, 0.0), (0.5, 0.5)]);
+            p.eye_sy = happy;
+        }
+        Count => {
+            // mãos nos olhos, contando em voz alta
+            p.arm_l = (4.0, -4.0);
+            p.arm_r = (-4.0, -4.0);
+            p.eye_sy = 0.1;
+            p.mouth = Some(if ph(t, 800, 0) < 0.5 { 0.8 } else { 0.3 });
+        }
     }
     p
 }
@@ -1155,7 +1188,36 @@ fn held(pt: &mut Painter, action: Action, t: u64) {
         Water => watering_can(pt, t),
         Coin => coin(pt, t),
         Eat => cookie_bitten(pt, t),
+        Tug => rope(pt),
+        Gift => {
+            let q = (t as f32 / behavior::GIFT_MS as f32).min(1.0);
+            if (0.15..0.9).contains(&q) {
+                pt.push(4.0, -1.0);
+                mug(pt, t);
+                pt.pop();
+            }
+        }
+        Hug => {
+            // coraçãozinho subindo
+            let q = ph(t, 1300, 0);
+            let a = lin(q, &[(0.0, 0.0), (0.2, 1.0), (0.8, 1.0), (1.0, 0.0)]);
+            let y = -3.0 - 4.0 * q;
+            let red = 0xffef4f6b;
+            pt.rect_alpha(9.0, y, 1.0, 1.0, red, a);
+            pt.rect_alpha(11.0, y, 1.0, 1.0, red, a);
+            pt.rect_alpha(8.5, y + 1.0, 4.0, 1.0, red, a);
+            pt.rect_alpha(9.5, y + 2.0, 2.0, 1.0, red, a);
+        }
         _ => {}
+    }
+}
+
+/// Corda do cabo de guerra: sai das mãos para a frente (encontra a do outro no meio).
+fn rope(pt: &mut Painter) {
+    let (rope, dark) = (0xffc8a165, 0xff8f6d3a);
+    pt.rect(18.0, 10.0, 14.0, 1.0, rope);
+    for x in [20.0, 24.0, 28.0] {
+        pt.rect(x, 10.0, 1.0, 1.0, dark);
     }
 }
 
@@ -1903,7 +1965,7 @@ const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taun
 
 /// Humor, coisas de bicho e o resto da vida dele.
 #[cfg(test)]
-const LIFE: [Action; 13] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Peek, Sit, Climb, Hang, Pounce, ChaseTail];
+const LIFE: [Action; 17] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Peek, Sit, Climb, Hang, Pounce, ChaseTail, Tug, Gift, Hug, Count];
 
 /// Animações do duelo (jogo de luta).
 #[cfg(test)]
@@ -2097,6 +2159,7 @@ fn anim_sheet() {
         Floored => "derrubado", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
         Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção", Popcorn => "pipoca", Peek => "espiar",
         Sit => "sentar", Climb => "escalar", Hang => "pendurar", Pounce => "bote", ChaseTail => "rabo",
+        Tug => "cabo de guerra", Gift => "presente", Hug => "abraço", Count => "contar",
     };
     let actions: Vec<Action> = BRAIN
         .iter()

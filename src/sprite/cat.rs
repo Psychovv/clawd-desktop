@@ -75,6 +75,9 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Hang => Tail::Hang { swing: (t as f32 / 1400.0 * std::f32::consts::TAU).sin() },
         Pounce => Tail::Up { h: 3, lean: sway(160, 1.0), curl: false },
         ChaseTail => Tail::Back { wave: sway(200, 1.0) },
+        Tug => Tail::Back { wave: sway(180, 0.4) },
+        Gift | Hug => Tail::Up { h: 5, lean: sway(420, 0.5), curl: true },
+        Count => Tail::Up { h: 3, lean: sway(1600, 0.5), curl: false },
         // briga e brincadeira: rabo em pé, a ponta chicoteando
         Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
         | LowKick | Fireball | Super => {

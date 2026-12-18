@@ -479,6 +479,8 @@ struct App {
     feel: super::feel::Feel,
     /// Quando aparece a próxima coisinha para a coleção.
     item_at: u64,
+    /// Torre de três: a brincadeira e os dois visitantes.
+    tower: Option<(crate::play::Tower, u64, u64)>,
 }
 
 enum UpdateMsg {
@@ -705,6 +707,7 @@ pub fn run() {
             life_saved: 0,
             feel: super::feel::Feel::new(),
             item_at: 0,
+            tower: None,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -738,6 +741,18 @@ pub fn run() {
 
 fn scale_for(size: u8, x: f32, y: f32) -> f32 {
     (size as f32 * system::dpi_scale(x, y)).round().max(1.0)
+}
+
+/// Dois visitantes diferentes ao mesmo tempo.
+fn two_mut(v: &mut [Body], i: usize, j: usize) -> (&mut Body, &mut Body) {
+    assert_ne!(i, j);
+    if i < j {
+        let (l, r) = v.split_at_mut(j);
+        (&mut l[i], &mut r[0])
+    } else {
+        let (l, r) = v.split_at_mut(i);
+        (&mut r[0], &mut l[j])
+    }
 }
 
 fn message(text: &str) {
@@ -899,6 +914,7 @@ impl App {
         self.try_pending_fight(now);
         self.run_fight(now);
         self.run_play(now);
+        self.run_tower(now);
         self.run_duel(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
@@ -1023,6 +1039,11 @@ impl App {
         }
         if i == 0 && released == Released::Pet && self.ponto.ack() {
             self.home.sim.say("boa! 👍", now);
+        }
+        // carinho no visitante: o seu fica com ciúmes
+        if i > 0 && released == Released::Pet {
+            let x = self.guests[i - 1].sim.center();
+            self.home.sim.jealous(&self.desk, x, now);
         }
         let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
         if let Some(g) = b.guest.as_mut() {
@@ -1173,7 +1194,7 @@ impl App {
 
     /// Seu Clawd e um visitante no mesmo chão: de vez em quando brincam juntos.
     fn meet(&mut self, now: u64) {
-        if self.guests.is_empty() || now < self.next_meet || self.playing.is_some() {
+        if self.guests.is_empty() || now < self.next_meet || self.playing.is_some() || self.tower.is_some() {
             return;
         }
         let home = &self.home.sim;
@@ -1187,7 +1208,19 @@ impl App {
             self.next_meet = now + 3000;
             return;
         }
+        // três na tela: às vezes fazem uma torre
+        if ready.len() >= 2 && !self.first_meet && self.fight.is_none() && self.rng.chance(0.2) {
+            let (i, j) = (ready[0], ready[1]);
+            let (gi, gj) = two_mut(&mut self.guests, i, j);
+            let tower = crate::play::Tower::start(&mut self.home.sim, &mut gi.sim, &mut gj.sim, &self.desk, now);
+            let ids = (gi.guest.as_ref().map_or(0, |g| g.from), gj.guest.as_ref().map_or(0, |g| g.from));
+            self.tower = Some((tower, ids.0, ids.1));
+            self.next_meet = now + 40_000 + (self.rng.next() * 30_000.0) as u64;
+            return;
+        }
         let i = ready[((self.rng.next() * ready.len() as f32) as usize).min(ready.len() - 1)];
+        // melhores amigos brincam mais
+        let close = self.guests[i].sim.tag.as_deref().is_some_and(|name| self.memory.friendship(name) >= 15);
         // veio desafiar, ou modo batalha ligado (às vezes): briga em vez de brincar
         let challenge = self.guests[i].guest.as_ref().is_some_and(|g| g.challenge);
         if self.fight.is_none() && (challenge || (self.cfg.battle && !self.first_meet && self.rng.chance(0.5))) {
@@ -1197,10 +1230,11 @@ impl App {
             return;
         }
         // às vezes uma brincadeira de verdade: pega-pega, pedra-papel-tesoura, pula-sela
-        if !self.first_meet && self.rng.chance(0.45) {
+        if !self.first_meet && self.rng.chance(if close { 0.65 } else { 0.45 }) {
             let game = Game::ALL[((self.rng.next() * Game::ALL.len() as f32) as usize).min(Game::ALL.len() - 1)];
             self.start_play(i, game, now);
-            self.next_meet = now + 40_000 + (self.rng.next() * 30_000.0) as u64;
+            let wait = 40_000.0 + self.rng.next() * 30_000.0;
+            self.next_meet = now + (if close { wait * 0.6 } else { wait }) as u64;
             return;
         }
         let kind = if self.first_meet {
@@ -1227,11 +1261,12 @@ impl App {
         let name = guest.sim.tag.clone().unwrap_or_default();
         let seed = from ^ now.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let home_first = self.rng.chance(0.5);
-        let play = if home_first {
+        let mut play = if home_first {
             Play::start(game, &mut self.home.sim, &mut guest.sim, &self.desk, (&self.cfg.name, &name), seed, now)
         } else {
             Play::start(game, &mut guest.sim, &mut self.home.sim, &self.desk, (&name, &self.cfg.name), seed, now)
         };
+        play.record = self.cfg.duo_best;
         self.playing = Some(Playing { play, guest: from, home_first });
     }
 
@@ -1249,14 +1284,72 @@ impl App {
         } else {
             p.play.tick(&mut guest.sim, &mut self.home.sim, &self.desk, now)
         };
-        if done {
-            self.playing = None;
+        let ball = if done { None } else { p.play.ball(now) };
+        let name = guest.sim.tag.clone().unwrap_or_default();
+        self.sync_ball(ball, now);
+        if !done {
+            return;
+        }
+        let Some(p) = self.playing.take() else { return };
+        if p.play.game == Game::Juggle && p.play.count > self.cfg.duo_best {
+            self.cfg.duo_best = p.play.count;
+            self.cfg.save();
+            self.redraw_panel(false);
+        }
+        // brincaram juntos: a amizade sobe
+        if !name.is_empty() {
+            if let Some(line) = self.memory.played(&name) {
+                self.home.sim.say(&line, now);
+            }
+        }
+    }
+
+    /// A bola das brincadeiras: uma janelinha que a brincadeira põe no lugar.
+    fn sync_ball(&mut self, at: Option<(f32, f32)>, now: u64) {
+        let is_ball = |t: &ToyWin| t.toy.kind == crate::toys::Kind::Ball;
+        let Some((cx, cy)) = at else {
+            self.toys.retain(|t| !is_ball(t));
+            return;
+        };
+        if !self.toys.iter().any(is_ball) {
+            self.new_toy(crate::toys::Kind::Ball, cx, cy, now);
+        }
+        let scale = self.home.sim.scale;
+        if let Some(t) = self.toys.iter_mut().find(|t| is_ball(t)) {
+            let (w, h) = crate::toys::Kind::Ball.size();
+            t.toy.x = cx - w * scale / 2.0;
+            t.toy.y = cy + h * scale / 2.0;
+            t.toy.resting = true;
+        }
+    }
+
+    /// Torre de três (seu Clawd embaixo).
+    fn run_tower(&mut self, now: u64) {
+        let Some((tower, gi, gj)) = self.tower.as_mut() else { return };
+        let (gi, gj) = (*gi, *gj);
+        let find = |guests: &[Body], id: u64| guests.iter().position(|g| g.guest.as_ref().is_some_and(|x| x.from == id));
+        let (Some(i), Some(j)) = (find(&self.guests, gi), find(&self.guests, gj)) else {
+            // um foi embora no meio
+            self.home.sim.set_script(false, Action::Idle, now);
+            for g in self.guests.iter_mut() {
+                if g.sim.puppet() {
+                    g.sim.set_puppet(false, now);
+                }
+                g.sim.set_script(false, Action::Idle, now);
+            }
+            self.tower = None;
+            return;
+        };
+        let (b, c) = two_mut(&mut self.guests, i, j);
+        if tower.tick(&mut self.home.sim, &mut b.sim, &mut c.sim, &self.desk, now) {
+            self.tower = None;
         }
     }
 
     /// Para a brincadeira (vai começar uma batalha ou um duelo).
     fn end_play(&mut self, now: u64) {
         let Some(p) = self.playing.take() else { return };
+        self.sync_ball(None, now);
         self.home.sim.set_script(false, Action::Idle, now);
         if let Some(g) = self.guests.iter_mut().find(|g| g.guest.as_ref().is_some_and(|x| x.from == p.guest)) {
             g.sim.set_script(false, Action::Idle, now);
@@ -2524,6 +2617,7 @@ impl App {
             hoop_best: self.cfg.hoop_best,
             baskets: self.cfg.baskets,
             collection: self.cfg.collection,
+            duo_best: self.cfg.duo_best,
             best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }

@@ -26,7 +26,7 @@ janelas) e o outro vai atrás.
 </table>
 
 **Gatinho**: no painel (aba **Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
-(as 62 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
+(as 66 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
 fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a **Cor**
 escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 
@@ -35,7 +35,7 @@ escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 <details>
 <summary>Todas as animações do gatinho</summary>
 
-![As 62 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
+![As 66 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
 
 </details>
 
@@ -244,6 +244,21 @@ Logo que a visita chega rola um "oi"; depois, a cada meio minuto mais ou menos. 
 - **Pedra, papel e tesoura**: as mãos balançam e aparecem juntas; melhor de três.
 - **Pula-sela**: um agacha e o outro pula por cima, revezando, andando pelo chão (e voltam quando
   chega na borda da tela).
+- **Bolinha** ⚽: chutam uma bola um para o outro, às vezes **de cabeça**, até alguém errar.
+- **Embaixadinha em dupla**: a bola vai de um para o outro sem cair, com contador. O recorde da dupla
+  fica no painel (aba **Diversão**).
+- **Esconde-esconde**: um tapa os olhos e conta; o outro se esconde atrás de uma janela ou na borda
+  da tela. Às vezes quem procura olha no lugar errado primeiro ("não tá aqui…").
+- **Cabo de guerra** 💪: puxam a corda até um arrastar o outro (quem perde cai de cara).
+- **Corrida** 🏁: "3… 2… 1… já!" até a borda da tela. Às vezes quem está na frente tropeça.
+- **Siga o mestre**: um faz uma pose, o outro imita (e às vezes erra: "errou! 😂").
+- **Conversinha**: 3 ou 4 falas, até fofocando dos donos ("o Vini programou o dia todo hoje").
+- **Presente** ☕: um vai até a borda da tela e volta com um café para o outro.
+- **Torre** 🗼: com três Clawds na tela, um sobe na cabeça do outro, balança… e desaba.
+
+Cada brincadeira junta sobe a **amizade**: com 5 eles viram amigos, com 15 **melhores amigos** (e
+brincam mais vezes). O melhor amigo aparece no painel. E se você faz carinho no visitante, o seu fica
+com **ciúmes** ("ei! e eu? 😤").
 
 Eles também têm física entre si, e reagem um ao outro:
 
@@ -257,7 +272,7 @@ Eles também têm física entre si, e reagem um ao outro:
 - Andando um contra o outro, às vezes um **pula por cima** (pula-sela) em vez de esbarrar; senão se
   esbarram em vez de ficar um dentro do outro.
 - Perto um do outro, **olham um para o outro**, às vezes passeiam juntos, e se um cai tonto o outro
-  **vai ver se está tudo bem**.
+  **vai lá dar um abraço** ("tudo bem? vem cá 🤗").
 
 Jogue o visitante com força contra a borda da tela e ele volta voando para casa.
 
@@ -450,7 +465,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/behavior.rs` | O que ele faz a seguir, por quanto tempo, o que fala, pulo e queda |
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
-| `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
+| `src/play.rs` | Brincadeiras entre Clawds: pega-pega, pedra-papel-tesoura, pula-sela, bolinha, embaixadinha em dupla, esconde-esconde, cabo de guerra, corrida, siga o mestre, conversinha, presente e a torre de três |
 | `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
 | `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
@@ -462,7 +477,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
-| `src/sprite.rs` | A pixel art e as 62 animações |
+| `src/sprite.rs` | A pixel art e as 66 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |

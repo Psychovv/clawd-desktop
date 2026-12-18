@@ -126,6 +126,15 @@ pub enum Action {
     Pounce,
     /// Correndo atrás do próprio rabo (gatinho).
     ChaseTail,
+    // Brincadeiras novas entre Clawds
+    /// Cabo de guerra: inclinado para trás puxando a corda.
+    Tug,
+    /// Entregando um presente (um café) com as duas mãos.
+    Gift,
+    /// Abraço (consolar quem perdeu ou caiu tonto).
+    Hug,
+    /// Esconde-esconde: tapando os olhos e contando.
+    Count,
 }
 
 use Action::*;
@@ -222,6 +231,10 @@ pub const FLOORED_MS: u64 = 900;
 
 /// Comer o biscoito e o tropeção (a animação usa os mesmos valores).
 pub const EAT_MS: u64 = 3600;
+/// Entregar um presente, abraçar e contar no esconde-esconde.
+pub const GIFT_MS: u64 = 2400;
+pub const HUG_MS: u64 = 2600;
+pub const COUNT_MS: u64 = 3200;
 pub const TRIP_MS: u64 = 1400;
 pub const POUNCE_MS: u64 = 1300;
 
@@ -340,6 +353,10 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Hang => (3500, 5500),
         Pounce => (POUNCE_MS, POUNCE_MS),
         ChaseTail => (2800, 3800),
+        Tug => (2000, 2000),
+        Gift => (GIFT_MS, GIFT_MS),
+        Hug => (HUG_MS, HUG_MS),
+        Count => (COUNT_MS, COUNT_MS),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }

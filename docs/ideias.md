@@ -43,7 +43,7 @@ Mais ideias (todas aprovadas):
 - **Gatinho**: caça o cursor como se fosse um laser, persegue o próprio rabo, derruba coisa de cima
   da janela.
 
-## Brincadeiras entre Clawds (aprovadas: vamos fazer todas)
+## Brincadeiras entre Clawds (feito ✅)
 
 Hoje: pega-pega, pedra-papel-tesoura e pula-sela; encontros rápidos (oi, dança, toca aqui, festa,
 malabarismo); batalha; carona na cabeça, arremesso e "vai ver se está tudo bem".
