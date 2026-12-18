@@ -231,8 +231,12 @@ impl Toy {
 
     /// Física: segue o mouse, cai, quica no chão e para em cima das janelas.
     pub fn step(&mut self, d: &impl Desktop, now: u64) {
-        if matches!(self.kind, Kind::Ball | Kind::Bird) {
-            // a brincadeira põe a bola no lugar a cada passo (e o passarinho voa sozinho)
+        if self.kind == Kind::Bird {
+            // o passarinho voa sozinho em `bird_step` (que conta o tempo dele)
+            return;
+        }
+        if self.kind == Kind::Ball {
+            // a brincadeira põe a bola no lugar a cada passo
             self.now = now;
             return;
         }
@@ -1006,6 +1010,8 @@ mod tests {
         while t < 120_000 && !bird.gone {
             t += 16;
             sim.tick(&d, t);
+            // como no app: a física de todos os brinquedos antes do passo do passarinho
+            bird.step(&d, t);
             match bird.bird_step(&sim, &d, t) {
                 Some(Event::Landed) => landed = true,
                 Some(Event::Flew) => flew = true,
