@@ -62,7 +62,7 @@ Novas (todas aprovadas):
 - **Amizade**: sobe a cada brincadeira; melhores amigos andam juntos e brincam mais, e o seu fica com
   ciúmes quando você faz carinho no visitante.
 
-## Modo troll (opcional, desligado por padrão)
+## Modo troll (aprovado; opcional, desligado por padrão)
 
 Só de brincadeira, e só se você ligar no painel. Regras: nunca fecha nada, nunca clica dentro de
 app, nunca mexe na janela em que você está digitando, nem em reunião ou tela cheia, e clicar nele
@@ -75,21 +75,17 @@ desfaz na hora.
 - **Tampar um pedaço do texto** que você está lendo e sair correndo quando o mouse vem.
 - **Puxar o cursor de leve** (bem pouquinho) e olhar para o outro lado.
 
-## Ainda mais vivo (aprovar)
+## Aprovadas da lista nova
 
-- **Crescer**: começa filhote e cresce com os dias de uso (sem passar do tamanho escolhido).
-- **Bateria do notebook**: bateria fraca, ele fica cansado; carregando, fica elétrico.
-- **PC pesado**: processador a mil, ele sua e se abana ("tá quente aqui").
-- **Internet caiu**: fica procurando o sinal com uma antena na cabeça.
 - **Reunião no Teams**: põe uma gravata e fica quietinho até acabar.
-- **Print da tela**: quando você tira print, ele faz pose.
-- **Lixeira**: arrastado até a lixeira da área de trabalho, sai de lá reclamando.
-- **Pegadas**: deixa pegadinhas que somem aos poucos por onde anda.
 - **Construir**: ao longo do dia monta um castelinho de blocos num canto; derruba se você jogar ele
   em cima.
-- **Aniversários**: o dele (dia em que você instalou) e o seu (se você contar no painel).
-- **Tchau**: quando você vai desligar o PC, ele acena.
 - **Bichinho do bichinho**: um passarinho que de vez em quando pousa na cabeça dele.
+
+## Não aprovadas (por enquanto)
+
+Crescer com os dias, bateria do notebook, PC pesado, internet caiu, pose no print, lixeira, pegadas,
+aniversários, tchau ao desligar.
 
 ## Depois
 
