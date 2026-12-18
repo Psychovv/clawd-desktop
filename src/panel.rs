@@ -107,6 +107,8 @@ pub enum Switch {
     Battle,
     Autostart,
     Seasons,
+    Castle,
+    Troll,
 }
 
 /// O que um clique faz.
@@ -203,6 +205,10 @@ pub struct State {
     pub best_friend: String,
     /// Recorde da embaixadinha em dupla.
     pub duo_best: u32,
+    /// Castelinho (e quantos blocos tem hoje) e modo troll.
+    pub castle: bool,
+    pub castle_level: u8,
+    pub troll: bool,
 }
 
 impl State {
@@ -222,6 +228,8 @@ impl State {
             Switch::Battle => self.battle,
             Switch::Autostart => self.autostart,
             Switch::Seasons => self.seasons,
+            Switch::Castle => self.castle,
+            Switch::Troll => self.troll,
         }
     }
 
@@ -750,7 +758,16 @@ fn behavior<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
 fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let season = if st.season_now.is_empty() { "Gorro no Natal, coelho na Páscoa, chapéu de palha em junho…".to_string() } else { format!("Agora: {}. Também tem Páscoa, festa junina, Halloween…", st.season_now) };
-    let rows = [("Datas comemorativas", season, Switch::Seasons)];
+    let castle = if st.castle_level >= crate::toys::CASTLE_BLOCKS {
+        "Castelo pronto hoje! 🏰 Arremesse ele em cima para derrubar.".to_string()
+    } else {
+        format!("Monta um castelinho de blocos ao longo do dia ({} de {}).", st.castle_level, crate::toys::CASTLE_BLOCKS)
+    };
+    let rows = [
+        ("Datas comemorativas", season, Switch::Seasons),
+        ("Castelinho", castle, Switch::Castle),
+        ("Modo troll 😈", "Minimiza janela, senta no X, empurra… clique nele desfaz.".to_string(), Switch::Troll),
+    ];
     let n = rows.len();
     let ys = cx.card(TOP, &vec![ROW; n]);
     for ((title, about, sw), y) in rows.into_iter().zip(ys) {
@@ -1123,7 +1140,7 @@ mod tests {
             assert!(behavior.contains(&Act::Toggle(sw)));
         }
         let fun = acts(Tab::Fun);
-        for a in [Act::Toggle(Switch::Seasons), Act::Cookie, Act::Hoop] {
+        for a in [Act::Toggle(Switch::Seasons), Act::Toggle(Switch::Castle), Act::Toggle(Switch::Troll), Act::Cookie, Act::Hoop] {
             assert!(fun.contains(&a), "{a:?}");
         }
         let reminders = acts(Tab::Reminders);

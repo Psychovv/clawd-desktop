@@ -700,7 +700,7 @@ fn sheet_preview() {
 }
 
 /// Ações novas que a folha sabe achar pelo nome (além das do cérebro).
-const LIFE_ACTIONS: [Action; 17] = [
+const LIFE_ACTIONS: [Action; 18] = [
     Action::Eat,
     Action::Sulk,
     Action::Hungry,
@@ -718,6 +718,7 @@ const LIFE_ACTIONS: [Action; 17] = [
     Action::Gift,
     Action::Hug,
     Action::Count,
+    Action::Build,
 ];
 
 /// Junta os quadros numa grade e grava `largura, altura` (u32) seguidos dos pixels ARGB.

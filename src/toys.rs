@@ -11,6 +11,8 @@ const GRAVITY: f32 = crate::behavior::GRAVITY / 3.0;
 const THROW_MAX: f32 = 1.4;
 const BOUNCE: f32 = 0.45;
 /// Biscoito esquecido some depois disso.
+/// Quanto dura o castelinho desabando.
+const CRUMBLE_MS: u64 = 1500;
 const COOKIE_LIFE_MS: u64 = 15 * 60_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +23,38 @@ pub enum Kind {
     Item(u8),
     /// Bola das brincadeiras entre Clawds (quem mexe nela é a brincadeira).
     Ball,
+    /// Castelinho de blocos que ele monta ao longo do dia.
+    Castle,
+    /// Passarinho que pousa na cabeça dele.
+    Bird,
+}
+
+/// Blocos do castelinho completo.
+pub const CASTLE_BLOCKS: u8 = 12;
+
+/// Onde fica cada bloco do castelinho (canto de cima à esquerda, largura e altura), na ordem em
+/// que ele monta.
+const BLOCKS: [(f32, f32, f32, f32); 12] = [
+    (2.0, 18.0, 5.0, 4.0),
+    (7.0, 18.0, 5.0, 4.0),
+    (12.0, 18.0, 5.0, 4.0),
+    (17.0, 18.0, 5.0, 4.0),
+    (2.0, 14.0, 5.0, 4.0),
+    (7.0, 14.0, 5.0, 4.0),
+    (12.0, 14.0, 5.0, 4.0),
+    (17.0, 14.0, 5.0, 4.0),
+    (2.0, 10.0, 5.0, 4.0),
+    (17.0, 10.0, 5.0, 4.0),
+    (2.0, 7.0, 5.0, 3.0),
+    (17.0, 7.0, 5.0, 3.0),
+];
+
+/// Passarinho: chegando, pousado ou indo embora.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bird {
+    Coming,
+    Perched { until: u64, chirp: u64 },
+    Leaving,
 }
 
 impl Kind {
@@ -30,6 +64,8 @@ impl Kind {
             Kind::Cookie => (6.0, 6.0),
             Kind::Hoop => (18.0, 22.0),
             Kind::Item(_) | Kind::Ball => (5.0, 5.0),
+            Kind::Castle => (24.0, 22.0),
+            Kind::Bird => (7.0, 6.0),
         }
     }
 }
@@ -76,6 +112,12 @@ pub enum Event {
     Ate,
     /// Achou e guardou uma coisinha (posição em `ITEMS`).
     Found(u8),
+    /// Arremessaram ele em cima do castelinho: desabou.
+    Crumbled,
+    /// O passarinho pousou na cabeça dele, piou ou foi embora.
+    Landed,
+    Chirp,
+    Flew,
     /// O gatinho derrubou uma coisa de cima da janela.
     Knocked,
     /// Cesta! Quantas seguidas e se é recorde novo.
@@ -108,6 +150,11 @@ pub struct Toy {
     last: Option<(f32, f32)>,
     /// Quando o gatinho derrubou (coisinha).
     knocked_at: u64,
+    /// Castelinho: quantos blocos e quando desabou (animação).
+    pub level: u8,
+    crumble_at: Option<u64>,
+    /// Passarinho.
+    pub bird: Bird,
 }
 
 impl Toy {
@@ -120,7 +167,7 @@ impl Toy {
             vy: 0.0,
             scale,
             drag: None,
-            resting: kind == Kind::Hoop,
+            resting: matches!(kind, Kind::Hoop | Kind::Castle),
             gone: false,
             born: now,
             now,
@@ -131,6 +178,9 @@ impl Toy {
             flash_until: 0,
             last: None,
             knocked_at: 0,
+            level: 0,
+            crumble_at: None,
+            bird: Bird::Coming,
         }
     }
 
@@ -149,6 +199,11 @@ impl Toy {
     }
 
     pub fn grab(&mut self, cursor: (f32, f32)) {
+        if self.kind == Kind::Bird {
+            // passarinho não se pega: voa
+            self.bird = Bird::Leaving;
+            return;
+        }
         self.drag = Some(Drag { offset: (cursor.0 - self.x, cursor.1 - self.y), down_at: cursor, moved: false, trail: Vec::new() });
         self.resting = false;
     }
@@ -156,7 +211,7 @@ impl Toy {
     /// Soltou o botão: joga com a velocidade do mouse (a cesta fica onde foi solta).
     pub fn release(&mut self, now: u64) {
         let Some(drag) = self.drag.take() else { return };
-        if self.kind == Kind::Hoop {
+        if matches!(self.kind, Kind::Hoop | Kind::Castle) {
             self.resting = true;
             return;
         }
@@ -176,8 +231,8 @@ impl Toy {
 
     /// Física: segue o mouse, cai, quica no chão e para em cima das janelas.
     pub fn step(&mut self, d: &impl Desktop, now: u64) {
-        if self.kind == Kind::Ball {
-            // a brincadeira põe a bola no lugar a cada passo
+        if matches!(self.kind, Kind::Ball | Kind::Bird) {
+            // a brincadeira põe a bola no lugar a cada passo (e o passarinho voa sozinho)
             self.now = now;
             return;
         }
@@ -201,7 +256,11 @@ impl Toy {
         let screen = d.monitors().iter().fold(Rect::new(f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, m| {
             Rect::new(a.left.min(m.left), a.top.min(m.top), a.right.max(m.right), a.bottom.max(m.bottom))
         });
-        if self.kind == Kind::Hoop {
+        if self.kind == Kind::Castle && self.crumble_at.is_some_and(|at| now.saturating_sub(at) > CRUMBLE_MS) {
+            self.crumble_at = None;
+            self.level = 0;
+        }
+        if matches!(self.kind, Kind::Hoop | Kind::Castle) {
             // fica onde foi posta, mas sempre dentro da tela
             self.x = clamp(self.x, screen.left, screen.right - w);
             self.y = clamp(self.y, screen.top + h, screen.bottom);
@@ -274,7 +333,7 @@ impl Toy {
         let item = match self.kind {
             Kind::Cookie => None,
             Kind::Item(i) => Some(i),
-            Kind::Hoop | Kind::Ball => return None,
+            Kind::Hoop | Kind::Ball | Kind::Castle | Kind::Bird => return None,
         };
         if self.gone || !sim.can_fetch() {
             return None;
@@ -333,10 +392,108 @@ impl Toy {
 
     /// Arremessou o Clawd: o arremesso vale ponto até ele pousar.
     pub fn thrown(&mut self) {
+        if self.kind == Kind::Castle {
+            self.armed = true;
+        }
         if self.kind == Kind::Hoop {
             self.armed = true;
             self.scored = false;
         }
+    }
+
+    /* ---------- Castelinho ---------- */
+
+    /// Mais um bloco. Devolve quantos tem agora.
+    pub fn add_block(&mut self) -> u8 {
+        if self.crumble_at.is_none() {
+            self.level = (self.level + 1).min(CASTLE_BLOCKS);
+        }
+        self.level
+    }
+
+    /// Ele caiu (arremessado) em cima do castelinho: desaba.
+    pub fn crash(&mut self, sim: &Sim) -> Option<Event> {
+        if self.kind != Kind::Castle || !self.armed {
+            return None;
+        }
+        if !sim.flying() {
+            if !sim.dragging() {
+                self.armed = false;
+            }
+            return None;
+        }
+        if self.level == 0 || self.crumble_at.is_some() {
+            return None;
+        }
+        let (w, h) = self.size();
+        let (sw, sh) = sim.size();
+        let over = sim.x + sw * 0.7 > self.x && sim.x + sw * 0.3 < self.x + w;
+        let low = sim.feet > self.y - h * (self.level as f32 / CASTLE_BLOCKS as f32).max(0.3) && sim.feet - sh * 0.5 < self.y;
+        if over && low {
+            self.armed = false;
+            self.crumble_at = Some(self.now);
+            return Some(Event::Crumbled);
+        }
+        None
+    }
+
+    /* ---------- Passarinho ---------- */
+
+    /// Voa até a cabeça dele, fica um tempo e vai embora (se ele pular ou for pego, assusta).
+    pub fn bird_step(&mut self, sim: &Sim, d: &impl Desktop, now: u64) -> Option<Event> {
+        let dt = (now.saturating_sub(self.now) as f32).min(100.0);
+        self.now = now;
+        let (w, h) = self.size();
+        let head_up = if sim.kind == crate::sprite::Kind::Cat { 13.0 } else { 10.0 };
+        let head = (sim.center() - w / 2.0, sim.feet - head_up * sim.scale + 1.0);
+        let calm = !sim.dragging() && !sim.is_away() && !sim.flying() && !crate::behavior::airborne(sim.action());
+        match self.bird {
+            Bird::Coming => {
+                let (dx, dy) = (head.0 - self.x, head.1 - self.y);
+                let dist = (dx * dx + dy * dy).sqrt();
+                let speed = 0.25 * self.scale * dt;
+                if dist <= speed.max(2.0) && calm {
+                    self.x = head.0;
+                    self.y = head.1;
+                    // fica de 20 a 40 segundos
+                    let stay = 20_000 + self.born % 20_000;
+                    self.bird = Bird::Perched { until: now + stay, chirp: now + 4000 };
+                    return Some(Event::Landed);
+                }
+                if dist > 0.0 {
+                    self.x += dx / dist * speed.min(dist);
+                    self.y += dy / dist * speed.min(dist);
+                }
+                // demorou demais (ele não para quieto): desiste
+                if now.saturating_sub(self.born) > 45_000 {
+                    self.bird = Bird::Leaving;
+                }
+            }
+            Bird::Perched { until, chirp } => {
+                if !calm || now >= until {
+                    self.bird = Bird::Leaving;
+                    return Some(Event::Flew);
+                }
+                self.x = head.0;
+                self.y = head.1;
+                if now >= chirp {
+                    self.bird = Bird::Perched { until, chirp: now + 9000 + (now % 6000) };
+                    return Some(Event::Chirp);
+                }
+            }
+            Bird::Leaving => {
+                let dir = if (self.born / 7).is_multiple_of(2) { 1.0 } else { -1.0 };
+                self.x += dir * 0.3 * self.scale * dt;
+                self.y -= 0.2 * self.scale * dt;
+                let screen = d.monitors().iter().fold(Rect::new(f32::MAX, f32::MAX, f32::MIN, f32::MIN), |a, m| {
+                    Rect::new(a.left.min(m.left), a.top.min(m.top), a.right.max(m.right), a.bottom.max(m.bottom))
+                });
+                if self.y < screen.top - h || self.x + w < screen.left || self.x > screen.right {
+                    self.gone = true;
+                }
+            }
+        }
+        None
     }
 
     /// Confere se o Clawd passou pelo aro de cima para baixo. Pousou sem fazer cesta: zera a
@@ -393,6 +550,50 @@ impl Toy {
             canvas.fill((x * s).round() as i32, (y * s).round() as i32, ((x + w) * s).round() as i32, ((y + h) * s).round() as i32, c);
         };
         match self.kind {
+            Kind::Castle => {
+                let (stone, dark, edge) = (0xffbdb6aa, 0xffa39c90, 0xff6f695f);
+                let t = self.crumble_at.map(|at| self.now.saturating_sub(at) as f32 / CRUMBLE_MS as f32);
+                for (i, &(bx, by, bw, bh)) in BLOCKS.iter().enumerate().take(self.level as usize) {
+                    let (mut x, mut y) = (bx, by);
+                    if let Some(q) = t {
+                        // desabando: cada bloco cai e rola para um lado
+                        let side = (i % 3) as f32 - 1.0;
+                        x = (bx + side * 6.0 * q).clamp(0.0, 24.0 - bw);
+                        y = (by + 30.0 * q * q).min(22.0 - bh);
+                    }
+                    px(x, y, bw, bh, edge);
+                    px(x + 0.5, y + 0.5, bw - 1.0, bh - 1.0, if i % 2 == 0 { stone } else { dark });
+                }
+                if t.is_none() && self.level >= 4 {
+                    // portão
+                    px(10.0, 18.5, 4.0, 3.5, 0xff4a3b2a);
+                }
+                if t.is_none() && self.level >= CASTLE_BLOCKS {
+                    // bandeirinha
+                    px(19.0, 1.0, 0.6, 6.0, 0xff5b4a35);
+                    let wave = if (self.now / 400).is_multiple_of(2) { 0.0 } else { 0.5 };
+                    px(19.6, 1.0 + wave, 3.0, 2.0, 0xffe0533d);
+                }
+            }
+            Kind::Bird => {
+                let (body, wing, beak) = (0xff5aa9e6, 0xff3b82c4, 0xfff59e0b);
+                let flying = !matches!(self.bird, Bird::Perched { .. });
+                let flap = flying && (self.now / 110).is_multiple_of(2);
+                px(1.0, 2.0, 5.0, 3.0, body);
+                px(4.0, 1.0, 2.0, 2.0, body);
+                px(5.0, 1.5, 0.6, 0.6, 0xff111827);
+                px(6.0, 2.0, 1.0, 0.8, beak);
+                px(0.0, 3.0, 1.0, 1.0, wing);
+                if flap {
+                    px(2.0, 0.0, 2.0, 2.0, wing);
+                } else {
+                    px(2.0, 3.0, 2.5, 1.2, wing);
+                }
+                if !flying {
+                    px(2.5, 5.0, 0.5, 1.0, beak);
+                    px(4.0, 5.0, 0.5, 1.0, beak);
+                }
+            }
             Kind::Ball => {
                 let (white, black) = (0xfff8fafc, 0xff1f2937);
                 px(1.0, 0.0, 3.0, 5.0, black);
@@ -739,10 +940,82 @@ mod tests {
 
     #[test]
     fn toys_draw_something() {
-        for kind in [Kind::Cookie, Kind::Hoop, Kind::Ball].into_iter().chain((0..ITEMS.len() as u8).map(Kind::Item)) {
+        for kind in [Kind::Cookie, Kind::Hoop, Kind::Ball, Kind::Castle, Kind::Bird].into_iter().chain((0..ITEMS.len() as u8).map(Kind::Item)) {
             let mut c = Canvas::new(1, 1);
-            Toy::new(kind, 0.0, 100.0, 3.0, 0).draw(&mut c);
+            let mut toy = Toy::new(kind, 0.0, 100.0, 3.0, 0);
+            toy.level = CASTLE_BLOCKS;
+            toy.draw(&mut c);
             assert!(c.px.iter().any(|p| p >> 24 > 0), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn throwing_him_onto_the_castle_knocks_it_down() {
+        let d = desk();
+        let mut castle = Toy::new(Kind::Castle, 800.0, 1040.0, 3.0, 0);
+        for _ in 0..8 {
+            castle.add_block();
+        }
+        assert_eq!(castle.level, 8);
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        let mut t = 0;
+        for _ in 0..50 {
+            t += 20;
+            sim.tick(&d, t);
+            castle.step(&d, t);
+        }
+        // jogado de cima, caindo em cima do castelo
+        sim.x = castle.x;
+        sim.feet = 700.0;
+        sim.toss(0.0, 0.2, t);
+        castle.thrown();
+        let mut crashed = false;
+        for _ in 0..200 {
+            t += 16;
+            sim.tick(&d, t);
+            castle.step(&d, t);
+            crashed |= castle.crash(&sim) == Some(Event::Crumbled);
+        }
+        assert!(crashed);
+        assert_eq!(castle.level, 0, "desabou e recomeça");
+        // andar por perto (sem ser arremessado) não derruba
+        for _ in 0..3 {
+            castle.add_block();
+        }
+        assert_eq!(castle.crash(&sim), None);
+    }
+
+    #[test]
+    fn the_bird_lands_on_his_head_and_flies_away() {
+        let d = desk();
+        let mut sim = Sim::new(&d, 3.0, 5, 0);
+        let mut t = 0;
+        for _ in 0..100 {
+            t += 20;
+            sim.tick(&d, t);
+        }
+        sim.come_down(t);
+        for _ in 0..100 {
+            t += 20;
+            sim.tick(&d, t);
+        }
+        sim.set_script(true, Action::Idle, t);
+        let mut bird = Toy::new(Kind::Bird, 50.0, 100.0, 3.0, t);
+        let (mut landed, mut flew) = (false, false);
+        let mut on_head = false;
+        while t < 120_000 && !bird.gone {
+            t += 16;
+            sim.tick(&d, t);
+            match bird.bird_step(&sim, &d, t) {
+                Some(Event::Landed) => landed = true,
+                Some(Event::Flew) => flew = true,
+                _ => {}
+            }
+            if matches!(bird.bird, Bird::Perched { .. }) {
+                let (bx, _) = bird.center();
+                on_head |= (bx - sim.center()).abs() < 2.0 && bird.y < sim.feet && bird.y > sim.feet - sim.size().1;
+            }
+        }
+        assert!(landed && on_head && flew && bird.gone);
     }
 }

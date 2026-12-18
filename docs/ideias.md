@@ -62,7 +62,7 @@ Novas (todas aprovadas):
 - **Amizade**: sobe a cada brincadeira; melhores amigos andam juntos e brincam mais, e o seu fica com
   ciúmes quando você faz carinho no visitante.
 
-## Modo troll (aprovado; opcional, desligado por padrão)
+## Modo troll (feito ✅; opcional, desligado por padrão)
 
 Só de brincadeira, e só se você ligar no painel. Regras: nunca fecha nada, nunca clica dentro de
 app, nunca mexe na janela em que você está digitando, nem em reunião ou tela cheia, e clicar nele
@@ -75,7 +75,7 @@ desfaz na hora.
 - **Tampar um pedaço do texto** que você está lendo e sair correndo quando o mouse vem.
 - **Puxar o cursor de leve** (bem pouquinho) e olhar para o outro lado.
 
-## Aprovadas da lista nova
+## Aprovadas da lista nova (feito ✅)
 
 - **Reunião no Teams**: põe uma gravata e fica quietinho até acabar.
 - **Construir**: ao longo do dia monta um castelinho de blocos num canto; derruba se você jogar ele

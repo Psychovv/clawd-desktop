@@ -26,7 +26,7 @@ janelas) e o outro vai atrás.
 </table>
 
 **Gatinho**: no painel (aba **Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
-(as 66 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
+(as 67 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
 fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a **Cor**
 escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 
@@ -35,7 +35,7 @@ escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 <details>
 <summary>Todas as animações do gatinho</summary>
 
-![As 66 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
+![As 67 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
 
 </details>
 
@@ -181,6 +181,33 @@ De vez em quando (a cada meia hora, mais ou menos, com você no PC) cai uma **co
 às vezes em cima de uma janela: moeda, folha, pedrinha, concha, botão, pena, estrela, chave e, bem
 raros, o **trevo de 4 folhas** e o **diamante**. Ele vai lá, pega e guarda. O gatinho, se está em cima
 da janela, primeiro derruba a coisa lá embaixo. A coleção aparece no painel, aba **Coleção**.
+
+### Castelinho 🏰 e passarinho 🐦
+
+**Castelinho** (ligado por padrão; painel, aba **Diversão**): no canto esquerdo da tela, ao longo do
+dia ele vai lá de vez em quando e põe **mais um bloco** (são 12, com portão e bandeirinha no fim).
+Arremesse o Clawd em cima e o castelo **desaba** ("meu castelo!!! 😭"). Todo dia recomeça do zero.
+
+De vez em quando (a cada meia hora ou uma hora) um **passarinho** vem voando e **pousa na cabeça
+dele**, pia de vez em quando e vai embora depois de um tempinho. Se ele pular, for pego ou você clicar
+no passarinho, ele voa na hora.
+
+### Modo troll 😈
+
+**Desligado por padrão.** Ligue no painel, aba **Diversão**, se quiser umas travessuras de vez em
+quando (a cada 5 a 12 minutos):
+
+- **Minimiza uma janela**: pisa forte em cima de uma janela que você não está usando e ela minimiza ("ops 🙊").
+- **Senta em cima do X** da janela e não quer sair. Chegou o mouse perto, ele sai ("tá bom, tá bom 😅").
+- **Empurra a janela** uns pixels para o lado e disfarça ("não fui eu 😇").
+- **Tampa um pedaço do texto**: pendura na borda de cima da janela que você está lendo (só quando
+  você não está digitando) e sai correndo quando o mouse vem.
+- **Puxa o cursor** bem de leve e olha para o outro lado.
+
+Regras: nunca fecha nada, nunca clica dentro de app, nunca mexe na janela que você está usando (só
+tampa um pedaço), nunca em reunião nem com app em tela cheia, nem com botão do mouse apertado.
+**Clicar nele desfaz tudo**: as janelas minimizadas voltam e as empurradas voltam para o lugar
+(desligar o modo troll também desfaz).
 
 ### Datas comemorativas 🎄
 
@@ -469,7 +496,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
 | `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
-| `src/toys.rs` | Brinquedos soltos pela tela: o biscoito, a cesta e as coisinhas da coleção (física, desenho e o que ele faz com eles) |
+| `src/toys.rs` | Brinquedos soltos pela tela: o biscoito, a cesta, as coisinhas da coleção, a bola, o castelinho e o passarinho (física, desenho e o que ele faz com eles) |
 | `src/senses.rs` | O que ele percebe: teclas por segundo, volume e batida da música, vídeo, reunião e o comentário do arquivo |
 | `src/memory.rs` | De quem ele lembra: carinhos, arremessos, visitas, saudade e o melhor amigo |
 | `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |
@@ -477,7 +504,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
-| `src/sprite.rs` | A pixel art e as 66 animações |
+| `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |

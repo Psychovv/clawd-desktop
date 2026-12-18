@@ -62,6 +62,12 @@ pub struct Config {
     pub collection: [u32; 10],
     /// Recorde da embaixadinha em dupla (com um colega).
     pub duo_best: u32,
+    /// Castelinho: ligado, quantos blocos e de que dia (AAAAMMDD).
+    pub castle: bool,
+    pub castle_level: u8,
+    pub castle_day: u32,
+    /// Modo troll (desligado por padrão).
+    pub troll: bool,
 }
 
 impl Config {
@@ -102,6 +108,10 @@ impl Config {
             baskets: v["baskets"].as_u64().unwrap_or(0).min(100_000_000) as u32,
             memory: v["memory"].clone(),
             duo_best: v["duo_best"].as_u64().unwrap_or(0).min(1_000_000) as u32,
+            castle: v["castle"].as_bool().unwrap_or(true),
+            castle_level: v["castle_level"].as_u64().unwrap_or(0).min(crate::toys::CASTLE_BLOCKS as u64) as u8,
+            castle_day: v["castle_day"].as_u64().unwrap_or(0) as u32,
+            troll: v["troll"].as_bool().unwrap_or(false),
             collection: {
                 let mut c = [0u32; 10];
                 for (i, n) in c.iter_mut().enumerate() {
@@ -125,7 +135,7 @@ impl Config {
         let _ = std::fs::create_dir_all(crate::app_dir());
         let r = &self.record;
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak });
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best, "castle": self.castle, "castle_level": self.castle_level, "castle_day": self.castle_day, "troll": self.troll });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

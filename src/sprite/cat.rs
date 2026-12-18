@@ -78,6 +78,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Tug => Tail::Back { wave: sway(180, 0.4) },
         Gift | Hug => Tail::Up { h: 5, lean: sway(420, 0.5), curl: true },
         Count => Tail::Up { h: 3, lean: sway(1600, 0.5), curl: false },
+        Build => Tail::Up { h: 4, lean: sway(900, 0.6), curl: true },
         // briga e brincadeira: rabo em pé, a ponta chicoteando
         Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
         | LowKick | Fireball | Super => {

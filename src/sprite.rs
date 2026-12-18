@@ -931,6 +931,18 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.whole.0 = 1.0 + st(ph(t, 900, 0), &[(0.0, 0.0), (0.5, 0.5)]);
             p.eye_sy = happy;
         }
+        Build => {
+            // levanta o bloco e encaixa lá em cima
+            let q = (t as f32 / behavior::BUILD_MS as f32).min(1.0);
+            let up = lin(q, &[(0.0, 0.0), (0.4, -5.0), (0.6, -5.0), (0.75, -3.0), (1.0, 0.0)]);
+            p.arm_l = (10.0, up);
+            p.arm_r = (2.0, up);
+            p.eyes = (1.0, -1.0);
+            p.mouth = if q > 0.75 { Some(0.8) } else { None };
+            if q > 0.75 {
+                p.eye_sy = happy;
+            }
+        }
         Count => {
             // mãos nos olhos, contando em voz alta
             p.arm_l = (4.0, -4.0);
@@ -1189,6 +1201,15 @@ fn held(pt: &mut Painter, action: Action, t: u64) {
         Coin => coin(pt, t),
         Eat => cookie_bitten(pt, t),
         Tug => rope(pt),
+        Build => {
+            // o bloco nas mãos até encaixar
+            let q = (t as f32 / behavior::BUILD_MS as f32).min(1.0);
+            if q < 0.65 {
+                let up = lin(q, &[(0.0, 0.0), (0.4, -5.0), (0.65, -5.0)]);
+                pt.rect(19.0, 8.0 + up, 4.0, 3.0, 0xff6f695f);
+                pt.rect(19.5, 8.5 + up, 3.0, 2.0, 0xffbdb6aa);
+            }
+        }
         Gift => {
             let q = (t as f32 / behavior::GIFT_MS as f32).min(1.0);
             if (0.15..0.9).contains(&q) {
@@ -1965,7 +1986,7 @@ const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taun
 
 /// Humor, coisas de bicho e o resto da vida dele.
 #[cfg(test)]
-const LIFE: [Action; 17] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Peek, Sit, Climb, Hang, Pounce, ChaseTail, Tug, Gift, Hug, Count];
+const LIFE: [Action; 18] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Peek, Sit, Climb, Hang, Pounce, ChaseTail, Tug, Gift, Hug, Count, Build];
 
 /// Animações do duelo (jogo de luta).
 #[cfg(test)]
@@ -2159,7 +2180,7 @@ fn anim_sheet() {
         Floored => "derrubado", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
         Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção", Popcorn => "pipoca", Peek => "espiar",
         Sit => "sentar", Climb => "escalar", Hang => "pendurar", Pounce => "bote", ChaseTail => "rabo",
-        Tug => "cabo de guerra", Gift => "presente", Hug => "abraço", Count => "contar",
+        Tug => "cabo de guerra", Gift => "presente", Hug => "abraço", Count => "contar", Build => "construir",
     };
     let actions: Vec<Action> = BRAIN
         .iter()

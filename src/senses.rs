@@ -16,6 +16,8 @@ pub struct Senses {
     pub video: bool,
     /// Em reunião (agenda do Teams ou janela de chamada).
     pub meeting: bool,
+    /// Janela da frente (a que você está usando): o modo troll nunca mexe nela.
+    pub focus: u64,
 }
 
 /// Acima disso é música (ou vídeo) tocando de verdade.

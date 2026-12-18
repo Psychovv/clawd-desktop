@@ -17,7 +17,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime, GetTickCount64};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -481,6 +481,12 @@ struct App {
     item_at: u64,
     /// Torre de três: a brincadeira e os dois visitantes.
     tower: Option<(crate::play::Tower, u64, u64)>,
+    /// Modo troll: o que ele aprontou (janela e, se empurrou, onde ela estava).
+    trolled: Vec<(HWND, Option<RECT>)>,
+    /// Próximo bloco do castelinho, o último posto e quando vem o passarinho.
+    castle_at: u64,
+    castle_built: u64,
+    bird_at: u64,
 }
 
 enum UpdateMsg {
@@ -708,6 +714,10 @@ pub fn run() {
             feel: super::feel::Feel::new(),
             item_at: 0,
             tower: None,
+            trolled: Vec::new(),
+            castle_at: 2 * 60_000,
+            castle_built: 0,
+            bird_at: 8 * 60_000,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -829,6 +839,10 @@ impl App {
             self.calendar(now);
             self.seasons(now, true);
             self.life_tick(now);
+            if !self.cfg.paused && !self.fullscreen {
+                self.castle_tick(now);
+                self.bird_tick(now);
+            }
             if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
                 let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
                 if let Some((text, action)) = self.saude.tick(local_now(), away) {
@@ -893,7 +907,11 @@ impl App {
         for b in self.bodies_mut() {
             b.sim.senses = senses;
         }
+        self.home.sim.troll = self.cfg.troll && !self.fullscreen && self.duel.is_none();
         self.home.sim.tick(&self.desk, now);
+        if let Some(t) = self.home.sim.take_troll() {
+            self.do_troll(t);
+        }
         if let Some(flight) = self.home.sim.take_exit() {
             self.throw_away(flight, now);
         }
@@ -1036,6 +1054,10 @@ impl App {
             for t in self.toys.iter_mut() {
                 t.toy.thrown();
             }
+        }
+        // clicou nele: desfaz as travessuras
+        if i == 0 && released == Released::Pet && !self.trolled.is_empty() {
+            self.undo_troll(true);
         }
         if i == 0 && released == Released::Pet && self.ponto.ack() {
             self.home.sim.say("boa! 👍", now);
@@ -2618,6 +2640,9 @@ impl App {
             baskets: self.cfg.baskets,
             collection: self.cfg.collection,
             duo_best: self.cfg.duo_best,
+            castle: self.cfg.castle,
+            castle_level: self.cfg.castle_level,
+            troll: self.cfg.troll,
             best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }
@@ -2708,6 +2733,145 @@ impl App {
         self.home.sim.chat("me arremessa na cesta! 🏀", now);
     }
 
+    /* ---------- Modo troll, castelinho e passarinho ---------- */
+
+    /// Faz a travessura que ele pediu, conferindo as regras de novo: nunca a janela da frente,
+    /// nunca as nossas, nunca fecha nada; clicar nele desfaz.
+    fn do_troll(&mut self, t: sim::Troll) {
+        if !self.cfg.troll || self.fullscreen || self.home.sim.senses.meeting {
+            return;
+        }
+        unsafe {
+            let fg = GetForegroundWindow();
+            match t {
+                sim::Troll::Minimize(id) | sim::Troll::Push(id, _) => {
+                    let hwnd = id as usize as HWND;
+                    if hwnd == fg || self.is_ours(hwnd) || IsWindow(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                        return;
+                    }
+                    if let sim::Troll::Push(_, dx) = t {
+                        let mut r: RECT = zeroed();
+                        if IsZoomed(hwnd) != 0 || GetWindowRect(hwnd, &mut r) == 0 {
+                            return;
+                        }
+                        SetWindowPos(hwnd, null_mut(), r.left + dx.round() as i32, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                        if !self.trolled.iter().any(|(h, _)| *h == hwnd) {
+                            self.trolled.push((hwnd, Some(r)));
+                        }
+                    } else {
+                        ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                        self.trolled.push((hwnd, None));
+                    }
+                }
+                sim::Troll::Nudge(dx, dy) => {
+                    // nunca com botão apertado (arrastando, selecionando texto)
+                    let busy = [0x01, 0x02, 0x04].iter().any(|&vk| GetAsyncKeyState(vk) as u16 & 0x8000 != 0);
+                    let mut p = POINT { x: 0, y: 0 };
+                    if !busy && GetCursorPos(&mut p) != 0 {
+                        SetCursorPos(p.x + dx.round() as i32, p.y + dy.round() as i32);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Desfaz as travessuras: janelas minimizadas voltam, empurradas voltam para o lugar.
+    fn undo_troll(&mut self, say: bool) {
+        if self.trolled.is_empty() {
+            return;
+        }
+        for (hwnd, orig) in std::mem::take(&mut self.trolled) {
+            unsafe {
+                if IsWindow(hwnd) == 0 {
+                    continue;
+                }
+                match orig {
+                    None => {
+                        if IsIconic(hwnd) != 0 {
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        }
+                    }
+                    Some(r) => {
+                        SetWindowPos(hwnd, null_mut(), r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    }
+                }
+            }
+        }
+        if say {
+            let now = self.now();
+            self.home.sim.untroll(now);
+        }
+    }
+
+    /// Castelinho: aparece no canto da tela dele e, ao longo do dia, ganha blocos. Recomeça
+    /// todo dia.
+    fn castle_tick(&mut self, now: u64) {
+        let is_castle = |t: &ToyWin| t.toy.kind == crate::toys::Kind::Castle;
+        if !self.cfg.castle {
+            self.toys.retain(|t| !is_castle(t));
+            return;
+        }
+        let day = local_now().day;
+        if self.cfg.castle_day != day {
+            self.cfg.castle_day = day;
+            self.cfg.castle_level = 0;
+            self.cfg.save();
+            for t in self.toys.iter_mut().filter(|t| is_castle(t)) {
+                t.toy.level = 0;
+            }
+        }
+        if !self.toys.iter().any(is_castle) {
+            let (_, h) = self.home.sim.size();
+            let work = self.desk.work_area(self.home.sim.center(), self.home.sim.feet - h / 2.0);
+            let level = self.cfg.castle_level;
+            if let Some(t) = self.new_toy(crate::toys::Kind::Castle, work.left + 24.0, work.bottom, now) {
+                t.toy.level = level;
+            }
+        }
+        let Some(t) = self.toys.iter_mut().find(|t| is_castle(t)) else { return };
+        let (cw, _) = t.toy.size();
+        let (left, right) = (t.toy.x, t.toy.x + cw);
+        let level = t.toy.level;
+        // ele está pondo o bloco: conta um (uma vez por visita)
+        let sim = &self.home.sim;
+        let near = (sim.center() - (left + right) / 2.0).abs() < cw * 0.5 + sim.size().0;
+        if sim.action() == Action::Build && near && now >= self.castle_built + 2 * behavior::BUILD_MS {
+            self.castle_built = now;
+            let level = t.toy.add_block();
+            self.cfg.castle_level = level;
+            self.cfg.save();
+            if level >= crate::toys::CASTLE_BLOCKS {
+                self.home.sim.say("castelo pronto! 🏰", now);
+            }
+            self.redraw_panel(false);
+            return;
+        }
+        let busy = self.playing.is_some() || self.tower.is_some() || self.fight.is_some() || self.duel.is_some();
+        if now < self.castle_at || level >= crate::toys::CASTLE_BLOCKS || busy || self.home.sim.senses.meeting || self.desk.idle_ms() > 60_000 {
+            return;
+        }
+        if self.home.sim.build(&self.desk, left, right, now) {
+            self.castle_at = now + 12 * 60_000 + (self.rng.next() * 13.0 * 60_000.0) as u64;
+        } else {
+            self.castle_at = now + 30_000;
+        }
+    }
+
+    /// De vez em quando (30 a 60 min) um passarinho vem pousar na cabeça dele.
+    fn bird_tick(&mut self, now: u64) {
+        if now < self.bird_at || self.toys.iter().any(|t| t.toy.kind == crate::toys::Kind::Bird) {
+            return;
+        }
+        self.bird_at = now + 30 * 60_000 + (self.rng.next() * 30.0 * 60_000.0) as u64;
+        if self.home.sim.is_away() || self.home.sim.senses.meeting || self.desk.idle_ms() > 5 * 60_000 {
+            return;
+        }
+        let (_, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.center(), self.home.sim.feet - h / 2.0);
+        let x = if self.rng.chance(0.5) { work.left } else { work.right - 30.0 };
+        self.new_toy(crate::toys::Kind::Bird, x, work.top + 80.0, now);
+    }
+
     /// De vez em quando (25 a 45 min) cai uma coisinha pela tela, às vezes em cima de uma janela.
     fn drop_item(&mut self, now: u64) {
         if self.item_at == 0 {
@@ -2741,6 +2905,20 @@ impl App {
             t.toy.step(&self.desk, now);
             if self.duel.is_some() || self.fight.is_some() {
                 continue;
+            }
+            if t.toy.kind == crate::toys::Kind::Bird {
+                match t.toy.bird_step(&self.home.sim, &self.desk, now) {
+                    Some(crate::toys::Event::Landed) => self.home.sim.chat("um passarinho! 🐦", now),
+                    Some(crate::toys::Event::Chirp) => self.home.sim.chat("piu piu 🐦", now),
+                    Some(crate::toys::Event::Flew) => self.home.sim.chat("tchau, passarinho! 👋", now),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(crate::toys::Event::Crumbled) = t.toy.crash(&self.home.sim) {
+                self.home.sim.say(if self.cfg.castle_level >= crate::toys::CASTLE_BLOCKS { "meu castelo!!! 😭" } else { "derrubou tudo! 😭" }, now);
+                self.cfg.castle_level = 0;
+                save = true;
             }
             if let Some(crate::toys::Event::Basket { streak, record }) = t.toy.check_basket(&self.home.sim) {
                 self.cfg.baskets += 1;
@@ -3234,6 +3412,25 @@ fn panel_act(act: Act) {
                     a.cfg.save();
                     a.season_day = 0;
                     a.seasons(a.now(), false);
+                });
+            }
+            Switch::Castle => {
+                with_app(|a| {
+                    a.cfg.castle = !a.cfg.castle;
+                    a.cfg.save();
+                    a.castle_tick(a.now());
+                });
+            }
+            Switch::Troll => {
+                with_app(|a| {
+                    a.cfg.troll = !a.cfg.troll;
+                    a.cfg.save();
+                    let now = a.now();
+                    if a.cfg.troll {
+                        a.home.sim.say("hehehe 😈", now);
+                    } else {
+                        a.undo_troll(false);
+                    }
                 });
             }
         },

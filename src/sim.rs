@@ -458,6 +458,17 @@ pub enum Place {
     Perch { id: u64, rect: Rect },
 }
 
+/// Modo troll: o que ele pede para o app fazer (o app confere as regras de novo antes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Troll {
+    /// Pisou na janela e ela minimizou.
+    Minimize(u64),
+    /// Empurrou a janela uns pixels para o lado.
+    Push(u64, f32),
+    /// Puxou o cursor de leve.
+    Nudge(f32, f32),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Leap {
     from: (f32, f32),
@@ -675,6 +686,12 @@ pub struct Sim {
     pub peek_behind: Option<u64>,
     /// Ciúmes: não fica emburrado de novo antes disso.
     jealous_at: u64,
+    /// Modo troll ligado (o app liga), a próxima travessura e o pedido para o app.
+    pub troll: bool,
+    troll_at: u64,
+    troll_out: Option<Troll>,
+    /// 1 = sentado no X da janela; 2 = pendurado tampando o texto.
+    troll_mode: u8,
     /// Escalada combinada (janela, retângulo) e escalada em andamento.
     climb_plan: Option<(u64, Rect)>,
     climb: Option<(u64, Rect)>,
@@ -781,6 +798,10 @@ impl Sim {
             peek_side: 0,
             peek_behind: None,
             jealous_at: 0,
+            troll: false,
+            troll_at: 3 * 60_000,
+            troll_out: None,
+            troll_mode: 0,
             climb_plan: None,
             climb: None,
             hang_from: None,
@@ -837,7 +858,14 @@ impl Sim {
             ex = -ex;
         }
         // pendurado: o corpo fica para baixo da borda, só as mãos em cima
-        let hang = if self.action == Action::Hang { h * 0.8 } else { 0.0 };
+        let hang = if self.action == Action::Hang {
+            h * 0.8
+        } else if self.action == Action::Sit && self.troll_mode == 1 {
+            // sentado em cima do X: afunda na barra de título
+            h * 0.4
+        } else {
+            0.0
+        };
         Frame {
             x: self.x,
             feet: self.feet + hang,
@@ -889,6 +917,21 @@ impl Sim {
                 let x = c.0 - w / 2.0;
                 let facing = if c.0 > self.center() { 1 } else { -1 };
                 self.run_to(d, x, facing, Action::Celebrate, Some("você voltou! 🥳".to_string()), now);
+                return;
+            }
+        }
+        // travessura: o mouse chegou perto, sai correndo
+        if self.troll_mode != 0 {
+            let near = (c.0 - self.center()).abs() < w * 1.3 && (c.1 - (self.feet - h * 0.3)).abs() < h * 1.5;
+            if near && matches!(self.action, Action::Sit | Action::Hang) {
+                let line = if self.troll_mode == 1 { "tá bom, tá bom 😅" } else { "fui! 🏃" };
+                self.troll_mode = 0;
+                if let Some(x) = self.hang_from.take() {
+                    self.x = x;
+                }
+                self.start(Action::Idle, now);
+                self.come_down(now);
+                self.chat(line, now);
                 return;
             }
         }
@@ -1042,6 +1085,78 @@ impl Sim {
         }
     }
 
+    /* ---------- Modo troll ---------- */
+
+    /// De vez em quando (5 a 12 minutos), com o modo troll ligado, uma travessura. Nunca na
+    /// janela que você está usando (só tampar um pedaço, quando você não está digitando), nem em
+    /// reunião, nem com você longe.
+    fn mischief(&mut self, d: &impl Desktop, now: u64) -> bool {
+        if !self.troll || now < self.troll_at || self.senses.meeting || d.idle_ms() > 60_000 || self.reduced_motion || self.then.is_some() {
+            return false;
+        }
+        self.troll_at = now + 5 * 60_000 + (self.rng.next() * 7.0 * 60_000.0) as u64;
+        let (w, h) = self.size();
+        let focus = self.senses.focus;
+        let roll = self.rng.next();
+        match self.place {
+            Place::Perch { id, rect } if id != focus => {
+                if roll < 0.34 {
+                    // pisa forte e a janela minimiza
+                    self.troll_out = Some(Troll::Minimize(id));
+                    self.start(Action::Jump, now);
+                    self.chat("ops 🙊", now);
+                } else if roll < 0.67 {
+                    // senta em cima do X
+                    self.troll_mode = 1;
+                    self.approach(d, rect.right - w * 0.95, -1, Action::Sit, Some("esse X é meu 😼".to_string()), now);
+                } else {
+                    // empurra a janela uns pixels e disfarça
+                    let left = self.center() < rect.left + rect.width() / 2.0;
+                    let dx = if left { 1.0 } else { -1.0 } * 4.0 * self.scale;
+                    self.facing = if left { 1 } else { -1 };
+                    self.troll_out = Some(Troll::Push(id, dx));
+                    self.start(Action::Grab, now);
+                    self.chat("não fui eu 😇", now);
+                }
+                true
+            }
+            Place::Perch { id, .. } if id == focus && self.senses.typing < 0.3 => {
+                // pendura no meio da borda e tampa um pedaço do que você está lendo
+                self.troll_mode = 2;
+                self.hang_from = Some(self.x);
+                self.start(Action::Hang, now);
+                self.chat("lendo o quê? 👀", now);
+                true
+            }
+            Place::Ground => {
+                // puxa o cursor de leve na direção dele e olha para o outro lado
+                let c = d.cursor();
+                let near = (c.0 - self.center()).abs() < 300.0 * self.scale / 3.0 && c.1 > self.feet - h * 4.0;
+                if !near {
+                    return false;
+                }
+                let toward = if c.0 > self.center() { -1.0 } else { 1.0 };
+                self.troll_out = Some(Troll::Nudge(toward * 2.0 * self.scale, 0.0));
+                self.facing = if c.0 > self.center() { -1 } else { 1 };
+                self.start(Action::Look, now);
+                self.chat("👀", now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// O que o modo troll pediu para o app fazer.
+    pub fn take_troll(&mut self) -> Option<Troll> {
+        self.troll_out.take()
+    }
+
+    /// Você clicou nele: desfez tudo.
+    pub fn untroll(&mut self, now: u64) {
+        self.troll_mode = 0;
+        self.say("tá bom, desfiz 😇", now);
+    }
+
     /* ---------- Brincadeiras novas ---------- */
 
     /// Esconde-esconde: vai se esconder atrás de uma janela que chega no chão ou na borda da
@@ -1090,6 +1205,22 @@ impl Sim {
     /// Passam um pelo outro sem trombar até `until` (corrida).
     pub fn ghost(&mut self, until: u64) {
         self.bump_until = self.bump_until.max(until);
+    }
+
+    /// Vai até o castelinho (de `left` a `right`, no chão) pôr mais um bloco.
+    pub fn build(&mut self, d: &impl Desktop, left: f32, right: f32, now: u64) -> bool {
+        if !self.can_fetch() || !self.free() || self.then.is_some() {
+            return false;
+        }
+        let (w, h) = self.size();
+        let work = self.work(d);
+        if d.work_area(left, self.feet - h / 2.0) != work {
+            return false;
+        }
+        let from_left = left - w * 0.8 >= work.left;
+        let x = if from_left { left - w * 0.8 } else { right - w * 0.2 };
+        self.approach(d, x, if from_left { 1 } else { -1 }, Action::Build, Some("mais um bloquinho 🧱".to_string()), now);
+        true
     }
 
     /// Você fez carinho no visitante: ciúmes!
@@ -1286,6 +1417,9 @@ impl Sim {
         if self.action == Action::Peek && action != Action::Peek {
             self.peek_side = 0;
             self.peek_behind = None;
+        }
+        if (self.action == Action::Sit && action != Action::Sit) || (self.action == Action::Hang && action != Action::Hang) {
+            self.troll_mode = 0;
         }
         if action == Action::Climb {
             self.climb = self.climb_plan.take();
@@ -2204,6 +2338,9 @@ impl Sim {
                     can_leap,
                     weights: Some(self.life.weights()),
                 };
+                if !self.fight && self.mischief(d, now) {
+                    return;
+                }
                 if d.idle_ms() < behavior::DROWSY_AFTER_MS && !self.fight && self.surroundings(d, now) {
                     return;
                 }
@@ -3434,5 +3571,72 @@ mod tests {
             assert!(!behavior::motion_heavy(sim.action()));
         }
         assert_eq!(sim.x, x);
+    }
+
+    #[test]
+    fn troll_mode_only_when_on_and_never_touches_the_window_in_use() {
+        let mut d = desk();
+        d.wins = vec![Win { id: 9, rect: Rect::new(600.0, 500.0, 1200.0, 900.0), host: 0 }];
+        let (mut sim, t) = calm(&d, 800.0, 4);
+        sim.place = Place::Perch { id: 9, rect: d.wins[0].rect };
+        sim.feet = 500.0;
+        // desligado: nada
+        sim.troll_at = 0;
+        assert!(!sim.mischief(&d, t));
+        sim.troll = true;
+        let (mut minimized, mut pushed, mut sat) = (0, 0, 0);
+        for i in 0..60 {
+            sim.troll_at = 0;
+            sim.then = None;
+            sim.troll_mode = 0;
+            sim.start(Action::Idle, t + i);
+            assert!(sim.mischief(&d, t + i));
+            match sim.take_troll() {
+                Some(Troll::Minimize(9)) => minimized += 1,
+                Some(Troll::Push(9, dx)) => {
+                    assert!(dx.abs() <= 12.0);
+                    pushed += 1
+                }
+                None => sat += (sim.troll_mode == 1) as u32,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(minimized > 5 && pushed > 5 && sat > 5, "{minimized} {pushed} {sat}");
+        // na janela que você está usando: só tampa (e só sem digitar)
+        sim.senses.focus = 9;
+        for i in 0..20 {
+            sim.troll_at = 0;
+            sim.troll_mode = 0;
+            sim.hang_from = None;
+            sim.start(Action::Idle, t + 100 + i);
+            sim.mischief(&d, t + 100 + i);
+            assert_eq!(sim.take_troll(), None);
+            assert_eq!(sim.action(), Action::Hang);
+        }
+        sim.senses.typing = 4.0;
+        sim.troll_at = 0;
+        sim.start(Action::Idle, t + 200);
+        assert!(!sim.mischief(&d, t + 200));
+        // em reunião, nunca
+        sim.senses = Default::default();
+        sim.senses.meeting = true;
+        sim.troll_at = 0;
+        assert!(!sim.mischief(&d, t + 300));
+    }
+
+    #[test]
+    fn the_cursor_chases_him_off_the_x_button() {
+        let mut d = desk();
+        d.wins = vec![Win { id: 9, rect: Rect::new(600.0, 500.0, 1200.0, 900.0), host: 0 }];
+        let (mut sim, t) = calm(&d, 1100.0, 4);
+        sim.place = Place::Perch { id: 9, rect: d.wins[0].rect };
+        sim.feet = 500.0;
+        sim.troll_mode = 1;
+        sim.start(Action::Sit, t);
+        assert!(sim.frame(&d).feet > 500.0, "afunda no X");
+        d.cursor.set((sim.center(), 505.0));
+        sim.tick(&d, t + 33);
+        assert_eq!(sim.troll_mode, 0);
+        assert!(!sim.perched() || sim.action() == Action::Fall);
     }
 }

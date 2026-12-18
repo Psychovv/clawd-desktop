@@ -92,12 +92,13 @@ pub struct Feel {
     title_at: u64,
     video: bool,
     call: bool,
+    focus: u64,
 }
 
 impl Feel {
     pub fn new() -> Feel {
         unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
-        Feel { keys: Keys::default(), down: [false; 256], ears: Ears::default(), meter: None, meter_at: 0, level: 0.0, beat_at: 0, title_at: 0, video: false, call: false }
+        Feel { keys: Keys::default(), down: [false; 256], ears: Ears::default(), meter: None, meter_at: 0, level: 0.0, beat_at: 0, title_at: 0, video: false, call: false, focus: 0 }
     }
 
     /// Mede tudo; `agenda_meeting` é a agenda do Teams dizendo que tem reunião agora.
@@ -135,6 +136,7 @@ impl Feel {
         }
 
         // janela da frente: vídeo ou chamada
+        self.focus = unsafe { GetForegroundWindow() } as usize as u64;
         if now >= self.title_at {
             self.title_at = now + 1500;
             let title = foreground_title();
@@ -142,7 +144,7 @@ impl Feel {
             self.call = is_meeting(&title);
         }
 
-        Senses { typing: self.keys.rate(now), sound: self.level, beat_at: self.beat_at, video: self.video, meeting: self.call || agenda_meeting }
+        Senses { typing: self.keys.rate(now), sound: self.level, beat_at: self.beat_at, video: self.video, meeting: self.call || agenda_meeting, focus: self.focus }
     }
 }
 

@@ -135,6 +135,8 @@ pub enum Action {
     Hug,
     /// Esconde-esconde: tapando os olhos e contando.
     Count,
+    /// Pondo mais um bloco no castelinho.
+    Build,
 }
 
 use Action::*;
@@ -235,6 +237,8 @@ pub const EAT_MS: u64 = 3600;
 pub const GIFT_MS: u64 = 2400;
 pub const HUG_MS: u64 = 2600;
 pub const COUNT_MS: u64 = 3200;
+/// Pôr um bloco no castelinho.
+pub const BUILD_MS: u64 = 2200;
 pub const TRIP_MS: u64 = 1400;
 pub const POUNCE_MS: u64 = 1300;
 
@@ -357,6 +361,7 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Gift => (GIFT_MS, GIFT_MS),
         Hug => (HUG_MS, HUG_MS),
         Count => (COUNT_MS, COUNT_MS),
+        Build => (BUILD_MS, BUILD_MS),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }
