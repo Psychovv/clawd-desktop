@@ -26,7 +26,7 @@ janelas) e o outro vai atrás.
 </table>
 
 **Gatinho**: no painel (aba **Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
-(as 49 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
+(as 62 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
 fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a **Cor**
 escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 
@@ -35,7 +35,7 @@ escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
 <details>
 <summary>Todas as animações do gatinho</summary>
 
-![As 49 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
+![As 62 animações do gatinho, uma em cada quadro](docs/gatinho-animacoes.gif)
 
 </details>
 
@@ -148,6 +148,39 @@ Fome, sono e alegria ficam salvos: desligou o PC à noite, ele acorda descansado
 passou pelo aro de cima para baixo, é **cesta**. As cestas seguidas aparecem no placar da tabela;
 arremesso que não entra zera a sequência. O recorde fica salvo no painel, junto do total. Arraste a
 cesta para onde quiser (ela fica onde você soltar).
+
+### Ele presta atenção em você 👀
+
+Ele reage ao que está acontecendo no PC. Tudo fica só no seu computador: do teclado ele **só conta
+quantas teclas** você aperta por segundo (nunca quais), do som só o **volume** (o mesmo medidor do
+mixer de volume) e das janelas só o **título** da janela da frente.
+
+- **Digitando rápido**: ele senta e digita junto no notebookzinho.
+- **Música tocando**: dança, e cada batida mais forte reinicia o passinho (dança no ritmo).
+- **Vídeo na janela da frente** (YouTube, Netflix, Twitch, VLC…): senta com um balde de **pipoca**.
+- **Reunião** (Teams, Zoom ou Meet aberto, ou uma reunião da sua agenda do Teams acontecendo agora):
+  põe uma **gravata** e fica quietinho, sem falar nada, até acabar.
+- **Você voltou**: depois de uns 20 minutos longe do PC, ele corre até o cursor comemorando.
+- **Cursor**: de vez em quando ele persegue o cursor perto do chão e dá o bote; se o cursor vem muito
+  rápido para cima dele, ele foge. O gatinho faz isso mais vezes (é o laser dele) e também corre atrás
+  do próprio rabo.
+- **Bordas e janelas**: espia da borda da tela (metade para fora), se esconde atrás de uma janela e
+  espia por cima dela, sobe pela lateral de uma janela alta até o topo e fica pendurado no canto.
+- **Relógio**: às vezes senta em cima do relógio da barra de tarefas e lê a hora ("já são 15:42! ⏰").
+- **Sonhos**: dormindo, aparece um balãozinho com o sonho (biscoito, bola ou um colega).
+- **Bocejo contagioso**: um Clawd boceja perto do outro, o outro boceja também.
+- **Arraste um arquivo até ele**: ele pega a lupa e comenta o nome ("relatorio_final_v3.docx? sei… 🤨").
+  Ele não abre nem lê o arquivo, só o nome.
+- **Memória dos colegas**: lembra de quem faz carinho e de quem arremessa ele ("a Ana sempre me
+  arremessa! 😤"), comemora quando um colega sumido há dias volta e sente saudade de quem sumiu. O
+  melhor amigo aparece no painel.
+
+### Coleção 🪙
+
+De vez em quando (a cada meia hora, mais ou menos, com você no PC) cai uma **coisinha** pela tela,
+às vezes em cima de uma janela: moeda, folha, pedrinha, concha, botão, pena, estrela, chave e, bem
+raros, o **trevo de 4 folhas** e o **diamante**. Ele vai lá, pega e guarda. O gatinho, se está em cima
+da janela, primeiro derruba a coisa lá embaixo. A coleção aparece no painel, aba **Coleção**.
 
 ### Datas comemorativas 🎄
 
@@ -421,19 +454,21 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
 | `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
-| `src/toys.rs` | Brinquedos soltos pela tela: o biscoito e a cesta (física, desenho e o que ele faz com eles) |
+| `src/toys.rs` | Brinquedos soltos pela tela: o biscoito, a cesta e as coisinhas da coleção (física, desenho e o que ele faz com eles) |
+| `src/senses.rs` | O que ele percebe: teclas por segundo, volume e batida da música, vídeo, reunião e o comentário do arquivo |
+| `src/memory.rs` | De quem ele lembra: carinhos, arremessos, visitas, saudade e o melhor amigo |
 | `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |
 | `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
-| `src/sprite.rs` | A pixel art e as 49 animações |
+| `src/sprite.rs` | A pixel art e as 62 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
 | `src/setup.rs` | Edita os arquivos de configuração dos agentes |
-| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, WSL |
+| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, o teclado e o som (`feel.rs`), WSL |
 
 ## Licença
 

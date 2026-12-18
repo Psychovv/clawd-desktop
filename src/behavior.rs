@@ -111,6 +111,21 @@ pub enum Action {
     Hiccup,
     /// Tropeção: cai de cara e levanta.
     Trip,
+    // Mais vivo: o que está em volta
+    /// Sentado assistindo vídeo, com pipoca.
+    Popcorn,
+    /// Espiando da borda da tela ou de trás de uma janela.
+    Peek,
+    /// Sentado (em cima do relógio da barra de tarefas).
+    Sit,
+    /// Subindo pela lateral de uma janela.
+    Climb,
+    /// Pendurado na quina de uma janela.
+    Hang,
+    /// Bote: agacha rebolando e pula em cima (do cursor, do "laser").
+    Pounce,
+    /// Correndo atrás do próprio rabo (gatinho).
+    ChaseTail,
 }
 
 use Action::*;
@@ -157,7 +172,7 @@ pub fn side_prop(action: Action) -> bool {
 
 /// No ar: sem janela embaixo, ele não cai no meio dessas.
 pub fn airborne(action: Action) -> bool {
-    matches!(action, Leap | Fall | Dangle | Balloon | Vault)
+    matches!(action, Leap | Fall | Dangle | Balloon | Vault | Climb)
 }
 
 /// Ações que andam até `walk_to`, e quantas vezes mais rápido que andar.
@@ -208,6 +223,7 @@ pub const FLOORED_MS: u64 = 900;
 /// Comer o biscoito e o tropeção (a animação usa os mesmos valores).
 pub const EAT_MS: u64 = 3600;
 pub const TRIP_MS: u64 = 1400;
+pub const POUNCE_MS: u64 = 1300;
 
 /// Duração de um pulinho (a animação usa o mesmo valor).
 pub const HOP_MS: u64 = 600;
@@ -317,6 +333,13 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Sneeze => (1500, 1500),
         Hiccup => (3600, 4800),
         Trip => (TRIP_MS, TRIP_MS),
+        Popcorn => (9000, 15000),
+        Peek => (5000, 8000),
+        Sit => (6000, 9000),
+        Climb => return None,
+        Hang => (3500, 5500),
+        Pounce => (POUNCE_MS, POUNCE_MS),
+        ChaseTail => (2800, 3800),
     };
     Some(min + (rand() * (max - min) as f32) as u64)
 }
@@ -350,6 +373,11 @@ pub fn phrase(action: Action, rand: &mut impl FnMut() -> f32) -> Option<&'static
         Sneeze => (1.0, &["atchim!", "atchim! 🤧"]),
         Hiccup => (1.0, &["hic!", "hic! …hic!"]),
         Trip => (1.0, &["opa!", "ai, tropecei!", "ninguém viu, né?"]),
+        Popcorn => (0.8, &["pipoca! 🍿", "esse filme é bom?", "não dá spoiler!"]),
+        Peek => (0.6, &["achou! 👀", "psiu…", "tô vendo você…"]),
+        Climb => (0.6, &["escalando! 🧗", "upa, upa…"]),
+        Hang => (0.6, &["olha, sem as mãos! …quer dizer, com as mãos", "segura, segura!"]),
+        Pounce => (0.5, &["te peguei!", "rawr!"]),
         Pet => (1.0, &["ei!", "isso faz cócegas", "tô ocupado aqui…", "beep boop", "me arrasta!", "<3"]),
         _ => return None,
     };

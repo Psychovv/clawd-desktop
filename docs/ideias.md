@@ -3,7 +3,7 @@
 O que vem a seguir e o que está em estudo. A ideia geral: deixar ele cada vez mais **vivo**,
 interagindo com o que está na tela.
 
-## Prioridade
+## Prioridade (feito ✅)
 
 1. **Natal (e outras datas)**: em dezembro ele usa um gorrinho sozinho, cai uma neve leve de vez em
    quando e ele deseja "boas festas" no dia 24. Depois: Carnaval, Páscoa, Halloween.
@@ -13,7 +13,7 @@ interagindo com o que está na tela.
 3. **Cesta de basquete**: arremessar o Clawd em cima de uma janela (ou numa cesta) vale ponto, com
    placar e recorde, como as embaixadinhas.
 
-## Deixar ele mais vivo (aprovadas: vamos fazer todas)
+## Deixar ele mais vivo (feito ✅)
 
 Reagir ao que você está fazendo e ao que está em volta:
 

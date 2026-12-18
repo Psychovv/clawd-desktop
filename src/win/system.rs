@@ -56,6 +56,10 @@ pub struct Config {
     /// Cesta de basquete: recorde de cestas seguidas e total.
     pub hoop_best: u32,
     pub baskets: u32,
+    /// Memória dos colegas (`memory::Memory`).
+    pub memory: Value,
+    /// Quantas de cada coisinha achada (`toys::ITEMS`).
+    pub collection: [u32; 10],
 }
 
 impl Config {
@@ -94,6 +98,14 @@ impl Config {
             life_at: v["life_at"].as_u64().unwrap_or(0),
             hoop_best: v["hoop_best"].as_u64().unwrap_or(0).min(1_000_000) as u32,
             baskets: v["baskets"].as_u64().unwrap_or(0).min(100_000_000) as u32,
+            memory: v["memory"].clone(),
+            collection: {
+                let mut c = [0u32; 10];
+                for (i, n) in c.iter_mut().enumerate() {
+                    *n = v["collection"][i].as_u64().unwrap_or(0).min(1_000_000) as u32;
+                }
+                c
+            },
             record: {
                 let n = |k: &str| v["duels"][k].as_u64().unwrap_or(0).min(1_000_000) as u32;
                 let juggle_best = v["juggle_best"].as_u64().unwrap_or(0).min(1_000_000) as u32;
@@ -110,7 +122,7 @@ impl Config {
         let _ = std::fs::create_dir_all(crate::app_dir());
         let r = &self.record;
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak });
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

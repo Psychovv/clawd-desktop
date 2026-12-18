@@ -510,6 +510,8 @@ fn duel_preview() {
                 clock: t,
                 face: crate::life::Face::Normal,
                 night: false,
+                tie: false,
+                dream: 0,
             };
             let mut fc = Canvas::new(1, 1);
             let work = Rect::new(0.0, 0.0, w as f32, floor);
@@ -666,6 +668,8 @@ fn sheet_preview() {
         clock: 0,
         face: crate::life::Face::Normal,
         night: false,
+        tie: false,
+        dream: 0,
     };
     let set = std::env::var("CLAWD_SHEET_SET").unwrap_or_default();
     if !set.is_empty() {
@@ -696,7 +700,21 @@ fn sheet_preview() {
 }
 
 /// Ações novas que a folha sabe achar pelo nome (além das do cérebro).
-const LIFE_ACTIONS: [Action; 6] = [Action::Eat, Action::Sulk, Action::Hungry, Action::Sneeze, Action::Hiccup, Action::Trip];
+const LIFE_ACTIONS: [Action; 13] = [
+    Action::Eat,
+    Action::Sulk,
+    Action::Hungry,
+    Action::Sneeze,
+    Action::Hiccup,
+    Action::Trip,
+    Action::Popcorn,
+    Action::Peek,
+    Action::Sit,
+    Action::Climb,
+    Action::Hang,
+    Action::Pounce,
+    Action::ChaseTail,
+];
 
 /// Junta os quadros numa grade e grava `largura, altura` (u32) seguidos dos pixels ARGB.
 fn sheet(out: &str, frames: &[Frame], scale: f32, cols: usize) {

@@ -2,6 +2,7 @@
 
 mod app;
 mod desktop;
+mod feel;
 mod lan_win;
 mod panel_win;
 mod prompt;

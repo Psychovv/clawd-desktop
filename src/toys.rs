@@ -17,6 +17,8 @@ const COOKIE_LIFE_MS: u64 = 15 * 60_000;
 pub enum Kind {
     Cookie,
     Hoop,
+    /// Coisinha achada pela tela (posição em `ITEMS`).
+    Item(u8),
 }
 
 impl Kind {
@@ -25,8 +27,36 @@ impl Kind {
         match self {
             Kind::Cookie => (6.0, 6.0),
             Kind::Hoop => (18.0, 22.0),
+            Kind::Item(_) => (5.0, 5.0),
         }
     }
+}
+
+/// O que dá para achar pela tela: nome, emoji e raridade (quanto maior, mais comum).
+pub const ITEMS: [(&str, &str, f32); 10] = [
+    ("moeda", "🪙", 10.0),
+    ("folha", "🍃", 10.0),
+    ("pedrinha", "🪨", 9.0),
+    ("concha", "🐚", 6.0),
+    ("botão", "🔘", 6.0),
+    ("pena", "🪶", 5.0),
+    ("estrela", "⭐", 3.0),
+    ("chave", "🔑", 3.0),
+    ("trevo de 4 folhas", "🍀", 1.0),
+    ("diamante", "💎", 0.5),
+];
+
+/// Sorteia uma coisinha pela raridade (`roll` de 0 a 1).
+pub fn pick_item(roll: f32) -> u8 {
+    let total: f32 = ITEMS.iter().map(|i| i.2).sum();
+    let mut left = roll.clamp(0.0, 0.999) * total;
+    for (i, item) in ITEMS.iter().enumerate() {
+        left -= item.2;
+        if left < 0.0 {
+            return i as u8;
+        }
+    }
+    0
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +72,10 @@ struct Drag {
 pub enum Event {
     /// Ele comeu o biscoito.
     Ate,
+    /// Achou e guardou uma coisinha (posição em `ITEMS`).
+    Found(u8),
+    /// O gatinho derrubou uma coisa de cima da janela.
+    Knocked,
     /// Cesta! Quantas seguidas e se é recorde novo.
     Basket { streak: u32, record: bool },
 }
@@ -70,6 +104,8 @@ pub struct Toy {
     flash_until: u64,
     /// Onde estava o centro do Clawd no passo anterior (para ver se passou pelo aro).
     last: Option<(f32, f32)>,
+    /// Quando o gatinho derrubou (coisinha).
+    knocked_at: u64,
 }
 
 impl Toy {
@@ -92,6 +128,7 @@ impl Toy {
             best: 0,
             flash_until: 0,
             last: None,
+            knocked_at: 0,
         }
     }
 
@@ -227,7 +264,12 @@ impl Toy {
     /// O Clawd vê o biscoito: vai buscar (andando ou pulando) e come. Arrastado perto da boca
     /// dele, ele come da sua mão.
     pub fn feed(&mut self, sim: &mut Sim, d: &impl Desktop, now: u64) -> Option<Event> {
-        if self.kind != Kind::Cookie || self.gone || !sim.can_fetch() {
+        let item = match self.kind {
+            Kind::Cookie => None,
+            Kind::Item(i) => Some(i),
+            Kind::Hoop => return None,
+        };
+        if self.gone || !sim.can_fetch() {
             return None;
         }
         let (sw, sh) = sim.size();
@@ -235,11 +277,31 @@ impl Toy {
         let near_x = (cx - sim.center()).abs() < sw * 0.75;
         let near_y = cy > sim.feet - sh * 1.1 && cy < sim.feet + 4.0;
         if near_x && near_y && (self.resting || self.dragging()) {
+            sim.face_toward(cx);
+            if let Some(i) = item {
+                // gatinho em cima da janela: derruba lá embaixo antes de pegar
+                if sim.kind == crate::sprite::Kind::Cat && sim.perched() && self.resting {
+                    let dir = if cx >= sim.center() { 1.0 } else { -1.0 };
+                    self.vx = dir * 0.5 * self.scale;
+                    self.vy = -0.4 * self.scale;
+                    self.resting = false;
+                    self.knocked_at = now;
+                    sim.swat(now);
+                    return Some(Event::Knocked);
+                }
+                self.gone = true;
+                self.drag = None;
+                sim.pick_up(now);
+                return Some(Event::Found(i));
+            }
             self.gone = true;
             self.drag = None;
-            sim.face_toward(cx);
             sim.eat(now);
             return Some(Event::Ate);
+        }
+        // acabou de derrubar: espera cair antes de ir atrás
+        if now.saturating_sub(self.knocked_at) < 1500 {
+            return None;
         }
         if !self.resting {
             sim.look_toward(cx, cy);
@@ -333,6 +395,85 @@ impl Toy {
                 px(0.5, 1.5, 5.0, 3.0, dough);
                 for (x, y) in [(1.5, 1.5), (3.5, 2.0), (2.0, 3.5), (4.0, 4.0)] {
                     px(x, y, 1.0, 1.0, chip);
+                }
+            }
+            Kind::Item(i) => {
+                let sparkle = (self.now / 400 + i as u64).is_multiple_of(5);
+                match i {
+                    0 => {
+                        px(1.0, 0.5, 3.0, 4.0, 0xffeab308);
+                        px(0.5, 1.0, 4.0, 3.0, 0xffeab308);
+                        px(1.5, 1.5, 2.0, 2.0, 0xfffacc15);
+                        px(2.2, 1.8, 0.6, 1.4, 0xffa16207);
+                    }
+                    1 => {
+                        px(1.0, 1.0, 3.0, 2.0, 0xff4ade80);
+                        px(2.0, 0.0, 2.0, 1.0, 0xff4ade80);
+                        px(0.5, 2.5, 2.0, 1.0, 0xff22c55e);
+                        px(1.0, 2.0, 2.5, 0.5, 0xff166534);
+                        px(0.0, 3.5, 1.0, 1.0, 0xff166534);
+                    }
+                    2 => {
+                        px(0.5, 2.0, 4.0, 2.5, 0xff9ca3af);
+                        px(1.0, 1.5, 3.0, 1.0, 0xff9ca3af);
+                        px(1.5, 2.0, 1.0, 0.6, 0xffd1d5db);
+                        px(0.5, 4.0, 4.0, 0.5, 0xff6b7280);
+                    }
+                    3 => {
+                        px(0.5, 1.5, 4.0, 3.0, 0xfffda4af);
+                        px(1.5, 1.0, 2.0, 0.6, 0xfffda4af);
+                        for x in [1.2, 2.2, 3.2] {
+                            px(x, 1.5, 0.4, 3.0, 0xfffb7185);
+                        }
+                        px(2.0, 4.5, 1.0, 0.5, 0xfffb7185);
+                    }
+                    4 => {
+                        px(0.5, 0.5, 4.0, 4.0, 0xff3b82f6);
+                        px(1.0, 0.0, 3.0, 5.0, 0xff3b82f6);
+                        for (x, y) in [(1.5, 1.5), (2.8, 1.5), (1.5, 2.8), (2.8, 2.8)] {
+                            px(x, y, 0.7, 0.7, 0xff1e3a8a);
+                        }
+                    }
+                    5 => {
+                        px(2.2, 0.0, 0.6, 5.0, 0xffe5e7eb);
+                        px(1.0, 0.5, 1.2, 3.0, 0xfff8fafc);
+                        px(2.8, 0.5, 1.2, 3.0, 0xfff8fafc);
+                        px(1.5, 0.0, 2.0, 0.6, 0xfff8fafc);
+                    }
+                    6 => {
+                        let gold = 0xfffacc15;
+                        px(2.0, 0.0, 1.0, 5.0, gold);
+                        px(0.0, 1.5, 5.0, 1.2, gold);
+                        px(1.0, 1.0, 3.0, 3.0, gold);
+                        px(0.5, 3.8, 1.2, 1.0, gold);
+                        px(3.3, 3.8, 1.2, 1.0, gold);
+                    }
+                    7 => {
+                        let c = 0xffd4a017;
+                        px(0.0, 0.5, 2.5, 2.5, c);
+                        px(0.7, 1.2, 1.1, 1.1, 0x00000000);
+                        px(2.5, 1.4, 2.5, 0.8, c);
+                        px(3.8, 2.2, 0.6, 1.0, c);
+                        px(4.4, 2.2, 0.6, 0.7, c);
+                    }
+                    8 => {
+                        let g = 0xff16a34a;
+                        for (x, y) in [(0.5, 0.5), (2.5, 0.5), (0.5, 2.0), (2.5, 2.0)] {
+                            px(x, y, 2.0, 1.6, g);
+                        }
+                        px(2.2, 3.5, 0.6, 1.5, 0xff15803d);
+                    }
+                    _ => {
+                        let (a, b) = (0xff67e8f9, 0xffcffafe);
+                        px(0.5, 1.0, 4.0, 1.0, a);
+                        px(1.0, 0.0, 3.0, 1.0, b);
+                        px(1.0, 2.0, 3.0, 1.0, a);
+                        px(1.5, 3.0, 2.0, 1.0, a);
+                        px(2.0, 4.0, 1.0, 1.0, a);
+                    }
+                }
+                if sparkle {
+                    px(4.0, 0.0, 1.0, 1.0, 0xffffffff);
                 }
             }
             Kind::Hoop => {
@@ -518,8 +659,69 @@ mod tests {
     }
 
     #[test]
+    fn rare_things_are_rare() {
+        let mut n = [0u32; ITEMS.len()];
+        for i in 0..10_000 {
+            n[pick_item(i as f32 / 10_000.0) as usize] += 1;
+        }
+        assert!(n[0] > n[8] * 5 && n[8] > n[9], "{n:?}");
+        assert!(n.iter().all(|&c| c > 0));
+    }
+
+    #[test]
+    fn he_picks_up_things_he_finds_and_the_cat_knocks_them_off_windows() {
+        let mut d = desk();
+        let mut sim = Sim::new(&d, 3.0, 4, 0);
+        let mut leaf = Toy::new(Kind::Item(1), sim.center() + 200.0, 1040.0, 3.0, 0);
+        leaf.resting = true;
+        let mut t = 0;
+        let mut found = None;
+        while t < 20_000 && found.is_none() {
+            t += 16;
+            sim.tick(&d, t);
+            leaf.step(&d, t);
+            if let Some(Event::Found(i)) = leaf.feed(&mut sim, &d, t) {
+                found = Some(i);
+            }
+        }
+        assert_eq!(found, Some(1));
+
+        // o gatinho em cima da janela, com uma coisinha do lado: derruba
+        d.wins.push(Win { id: 5, rect: Rect::new(300.0, 600.0, 1000.0, 900.0), host: 0 });
+        let mut cat = Sim::new(&d, 3.0, 8, 0);
+        cat.kind = crate::sprite::Kind::Cat;
+        let mut t = 0;
+        while t < 5000 && !cat.perched() {
+            t += 16;
+            if !cat.perched() && cat.action() != Action::Leap {
+                cat.hop_to(&d, 500.0, 600.0, t);
+            }
+            cat.tick(&d, t);
+        }
+        assert!(cat.perched());
+        let mut coin = Toy::new(Kind::Item(0), cat.center() + 4.0, 600.0, 3.0, t);
+        coin.resting = true;
+        let mut knocked = false;
+        for _ in 0..200 {
+            t += 16;
+            cat.tick(&d, t);
+            coin.step(&d, t);
+            knocked |= coin.feed(&mut cat, &d, t) == Some(Event::Knocked);
+            if knocked {
+                break;
+            }
+        }
+        assert!(knocked, "derrubou");
+        for _ in 0..300 {
+            t += 16;
+            coin.step(&d, t);
+        }
+        assert_eq!(coin.y, 1040.0, "caiu até o chão");
+    }
+
+    #[test]
     fn toys_draw_something() {
-        for kind in [Kind::Cookie, Kind::Hoop] {
+        for kind in [Kind::Cookie, Kind::Hoop].into_iter().chain((0..ITEMS.len() as u8).map(Kind::Item)) {
             let mut c = Canvas::new(1, 1);
             Toy::new(kind, 0.0, 100.0, 3.0, 0).draw(&mut c);
             assert!(c.px.iter().any(|p| p >> 24 > 0), "{kind:?}");

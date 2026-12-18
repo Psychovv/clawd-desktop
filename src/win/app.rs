@@ -131,6 +131,7 @@ struct Guest {
     from: u64,
     pets: u32,
     whips: u32,
+    throws: u32,
     /// Veio desafiar para uma batalha.
     challenge: bool,
     /// Resultado da batalha aqui (ganhou?), para contar ao dono.
@@ -264,6 +265,8 @@ struct Body {
     guest: Option<Guest>,
     /// Tamanho escolhido pelo dono (visitante). O seu segue o menu.
     size: Option<u8>,
+    /// Escondido atrás desta janela (espiando), fora do "sempre por cima".
+    behind: Option<u64>,
 }
 
 impl Body {
@@ -282,6 +285,7 @@ impl Body {
             shown: false,
             guest,
             size: None,
+            behind: None,
         }
     }
 
@@ -360,8 +364,24 @@ impl Body {
         }
     }
 
+    /// Espiando atrás de uma janela: desce para baixo dela; terminou, volta para cima de tudo.
+    fn layer(&mut self) {
+        let want = if self.sim.action() == Action::Peek { self.sim.peek_behind } else { None };
+        if want == self.behind {
+            return;
+        }
+        self.behind = want;
+        unsafe {
+            match want {
+                // ficar logo depois de uma janela comum tira o "sempre por cima"
+                Some(id) => SetWindowPos(self.hwnd, id as usize as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+                None => SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+            };
+        }
+    }
+
     fn keep_on_top(&self) {
-        if self.shown {
+        if self.shown && self.behind.is_none() {
             unsafe {
                 SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             }
@@ -451,8 +471,14 @@ struct App {
     season_day: u32,
     /// Brinquedos soltos pela tela (biscoitos, cesta).
     toys: Vec<ToyWin>,
+    /// De quem ele lembra (carinho, arremesso, saudade).
+    memory: crate::memory::Memory,
     /// Quando salvou a fome, o sono e a alegria pela última vez.
     life_saved: u64,
+    /// Teclado (só a contagem), som e janela da frente.
+    feel: super::feel::Feel,
+    /// Quando aparece a próxima coisinha para a coleção.
+    item_at: u64,
 }
 
 enum UpdateMsg {
@@ -526,7 +552,7 @@ const CLASS: &str = "ClawdDesktop";
 fn clawd_window() -> HWND {
     unsafe {
         CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES,
             wide(CLASS).as_ptr(),
             wide("Clawd").as_ptr(),
             WS_POPUP,
@@ -620,6 +646,7 @@ pub fn run() {
         let lan_id = (seed ^ ((std::process::id() as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         let online = cfg.online;
 
+        let memory = crate::memory::Memory::load(&cfg.memory);
         let app = App {
             tray,
             icon,
@@ -674,7 +701,10 @@ pub fn run() {
             panel_tab: Tab::Look,
             season_day: 0,
             toys: Vec::new(),
+            memory,
             life_saved: 0,
+            feel: super::feel::Feel::new(),
+            item_at: 0,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -842,6 +872,12 @@ impl App {
             }
         }
         self.auto_visit(now);
+        let unix = unix_now() as i64;
+        let in_meeting = self.cfg.meetings && self.agenda.list.iter().any(|m| m.start <= unix && unix < m.end && m.end - m.start <= 4 * 3600);
+        let senses = self.feel.sense(in_meeting, now);
+        for b in self.bodies_mut() {
+            b.sim.senses = senses;
+        }
         self.home.sim.tick(&self.desk, now);
         if let Some(flight) = self.home.sim.take_exit() {
             self.throw_away(flight, now);
@@ -877,11 +913,14 @@ impl App {
             }
         }
 
+        self.drop_item(now);
         self.run_toys(now);
 
         self.home.draw(&self.desk, &mut self.text);
+        self.home.layer();
         for g in self.guests.iter_mut() {
             g.draw(&self.desk, &mut self.text);
+            g.layer();
         }
         for t in self.toys.iter_mut() {
             t.draw();
@@ -990,6 +1029,7 @@ impl App {
             match released {
                 Released::Pet => g.pets += 1,
                 Released::Whip => g.whips += 1,
+                Released::Thrown => g.throws += 1,
                 _ => {}
             }
         }
@@ -1871,7 +1911,7 @@ impl App {
 
     fn send_guest_home(&mut self, body: &Body, flight: Flight, now: u64) {
         let (Some(g), Some(lan)) = (&body.guest, self.lan.as_mut()) else { return };
-        lan.send_back(g.from, flight, g.pets, g.whips, g.won, now);
+        lan.send_back(g.from, flight, g.pets, g.whips, g.throws, g.won, now);
     }
 
     fn guest_mut(&mut self, from: u64) -> Option<&mut Body> {
@@ -1911,7 +1951,7 @@ impl App {
                 if self.guests.len() >= MAX_GUESTS || self.cfg.paused || self.fullscreen {
                     // tela cheia de visitantes (ou pausado): devolve na hora
                     if let Some(lan) = self.lan.as_mut() {
-                        lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, None, now);
+                        lan.send_back(from.id, Flight { side: flight.side.opposite(), ..flight }, 0, 0, 0, None, now);
                     }
                     return;
                 }
@@ -1938,7 +1978,7 @@ impl App {
                     sim.note(&format!("{name} diz: {text}"), now);
                 }
                 sim.tag = Some(name);
-                let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0, challenge: battle, won: None }));
+                let mut body = Body::new(hwnd, sim, Some(Guest { from: from.id, pets: 0, whips: 0, throws: 0, challenge: battle, won: None }));
                 body.size = Some(size);
                 self.guests.push(body);
                 if battle {
@@ -1951,11 +1991,13 @@ impl App {
                 }
                 self.sync_own();
             }
-            Event::Returned { from, flight, pets, whips, won } => {
+            Event::Returned { from, flight, pets, whips, throws, won } => {
                 let away = self.away.take();
                 if away.is_some() || self.home.sim.is_away() {
                     self.home.sim.enter(&self.desk, flight, now);
-                    let line = net::trip_line(&from.name, pets, whips);
+                    let remark = self.memory.trip(&from.name, pets, throws, whips);
+                    self.cfg.memory = self.memory.to_json();
+                    let line = remark.unwrap_or_else(|| net::trip_line(&from.name, pets, whips));
                     if let Some(won) = won {
                         let line = if won { format!("venci a batalha contra {}!", from.name) } else { format!("perdi a batalha pra {}… revanche!", from.name) };
                         self.home.sim.say(&line, now);
@@ -1985,7 +2027,7 @@ impl App {
                 // não está aqui (sumiu, ou nunca chegou): avisa para ele voltar lá
                 None => {
                     if let Some(lan) = self.lan.as_mut() {
-                        lan.send_back(from.id, PLAIN_EXIT, 0, 0, None, now);
+                        lan.send_back(from.id, PLAIN_EXIT, 0, 0, 0, None, now);
                     }
                 }
             },
@@ -2481,6 +2523,8 @@ impl App {
             hoop: self.toys.iter().any(|t| t.toy.kind == crate::toys::Kind::Hoop),
             hoop_best: self.cfg.hoop_best,
             baskets: self.cfg.baskets,
+            collection: self.cfg.collection,
+            best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }
 
@@ -2500,8 +2544,23 @@ impl App {
                 self.home.sim.chat(line, now);
             }
         }
+        // colegas online: quem sumiu há dias e voltou ganha festa; quem sumiu dá saudade
+        let names: Vec<String> = self.lan.as_ref().map(|l| l.peers().iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+        let stamp = unix_now();
+        for name in &names {
+            if let Some(line) = self.memory.seen(name, stamp) {
+                self.home.sim.say(&line, now);
+            }
+        }
+        if self.lan.is_some() && self.desk.idle_ms() < 60_000 {
+            let online: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Some(line) = self.memory.miss(&online, stamp) {
+                self.home.sim.chat(&line, now);
+            }
+        }
         if now.saturating_sub(self.life_saved) >= 60_000 {
             self.life_saved = now;
+            self.cfg.memory = self.memory.to_json();
             self.cfg.life = self.home.sim.life.save();
             self.cfg.life_at = unix_now();
             self.cfg.save();
@@ -2555,6 +2614,28 @@ impl App {
         self.home.sim.chat("me arremessa na cesta! 🏀", now);
     }
 
+    /// De vez em quando (25 a 45 min) cai uma coisinha pela tela, às vezes em cima de uma janela.
+    fn drop_item(&mut self, now: u64) {
+        if self.item_at == 0 {
+            self.item_at = now + 10 * 60_000 + (self.rng.next() * 20.0 * 60_000.0) as u64;
+            return;
+        }
+        if now < self.item_at {
+            return;
+        }
+        self.item_at = now + 25 * 60_000 + (self.rng.next() * 20.0 * 60_000.0) as u64;
+        let busy = self.duel.is_some() || self.fight.is_some() || self.home.sim.is_away() || self.home.sim.senses.meeting;
+        let has_item = self.toys.iter().any(|t| matches!(t.toy.kind, crate::toys::Kind::Item(_)));
+        if busy || has_item || self.desk.idle_ms() > 5 * 60_000 {
+            return;
+        }
+        let (_, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.center(), self.home.sim.feet - h / 2.0);
+        let x = work.left + 40.0 + self.rng.next() * (work.width() - 120.0).max(1.0);
+        let kind = crate::toys::Kind::Item(crate::toys::pick_item(self.rng.next()));
+        self.new_toy(kind, x, work.top + 20.0, now);
+    }
+
     /// Física dos brinquedos e o que ele faz com eles.
     fn run_toys(&mut self, now: u64) {
         if self.toys.is_empty() {
@@ -2586,7 +2667,20 @@ impl App {
                 self.home.sim.say(&line, now);
                 save = true;
             }
-            t.toy.feed(&mut self.home.sim, &self.desk, now);
+            match t.toy.feed(&mut self.home.sim, &self.desk, now) {
+                Some(crate::toys::Event::Found(i)) => {
+                    let i = (i as usize).min(crate::toys::ITEMS.len() - 1);
+                    let (name, emoji, _) = crate::toys::ITEMS[i];
+                    let first = self.cfg.collection[i] == 0;
+                    self.cfg.collection[i] += 1;
+                    let a = if name.split(' ').next().is_some_and(|w| w.ends_with('a')) { "uma" } else { "um" };
+                    let line = if first { format!("achei {a} {name}! {emoji} é nova na coleção!") } else { format!("achei {a} {name}! {emoji} guardei na coleção") };
+                    self.home.sim.say(&line, now);
+                    save = true;
+                }
+                Some(crate::toys::Event::Knocked) => self.home.sim.chat("ops… caiu 😼", now),
+                _ => {}
+            }
         }
         if save {
             self.cfg.save();
@@ -3317,6 +3411,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_RBUTTONUP => {
             show_menu();
+            return 0;
+        }
+        WM_DROPFILES => {
+            // arrastou um arquivo até ele: só o nome, ele não abre nada
+            let drop = wp as HDROP;
+            let mut buf = [0u16; 520];
+            let n = DragQueryFileW(drop, 0, buf.as_mut_ptr(), buf.len() as u32) as usize;
+            DragFinish(drop);
+            let path = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+            let name = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
+            if !name.is_empty() {
+                with_app(|a| {
+                    let now = a.now();
+                    if let Some(b) = a.body_mut(hwnd) {
+                        b.sim.look_at_file(&name, now);
+                    }
+                });
+            }
             return 0;
         }
         WM_TRAY => {

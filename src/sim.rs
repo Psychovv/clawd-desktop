@@ -112,6 +112,8 @@ pub fn together(a: &mut Sim, b: &mut Sim, d: &impl Desktop, now: u64) -> Bump {
     let bump = if a.mount.is_some() || b.mount.is_some() { Bump::None } else { bump_into(a, b, now, true) };
     social(a, b, d, now);
     social(b, a, d, now);
+    a.catch_yawn(b, now);
+    b.catch_yawn(a, now);
     bump
 }
 
@@ -506,6 +508,10 @@ pub struct Frame<'a> {
     /// Cara de agora (cansado, triste, emburrado) e se é noite (touca de dormir).
     pub face: crate::life::Face,
     pub night: bool,
+    /// Em reunião: gravata.
+    pub tie: bool,
+    /// Sonho no balão de pensamento (dormindo).
+    pub dream: u8,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -545,6 +551,12 @@ const OTHER_MONITOR_CHANCE: f32 = 0.3;
 
 /// Subida do balão, em pixels do sprite por ms.
 const BALLOON_RISE: f32 = 0.012;
+/// Subindo pela lateral de uma janela (px por ms, por pixel do sprite / 3).
+const CLIMB_SPEED: f32 = 0.04;
+/// Longe do PC por tanto tempo: quando você volta, ele comemora.
+const BACK_AFTER_MS: u64 = 20 * 60_000;
+/// Cursor mais rápido que isso (px/ms, no tamanho 3) passando por cima dele: foge.
+const FLEE_SPEED: f32 = 3.0;
 const BUBBLE_MS: u64 = 3200;
 /// Recado de um colega: fica mais tempo no balão.
 const NOTE_MS: u64 = 10_000;
@@ -648,6 +660,28 @@ pub struct Sim {
     juggle_new_best: bool,
     /// Olhando para um brinquedo no ar (até quando).
     toy_look: Option<(f32, f32, u64)>,
+    /// O que ele percebe (digitação, som, vídeo, reunião); o app preenche.
+    pub senses: crate::senses::Senses,
+    /// Última batida que ele dançou e se já falou da pipoca neste vídeo.
+    beat_seen: u64,
+    popcorn_said: bool,
+    /// Cursor no passo anterior (posição e hora) e a velocidade dele (px/ms).
+    cursor_prev: (f32, f32, u64),
+    cursor_speed: f32,
+    /// Próxima vez que pode fugir do cursor.
+    flee_at: u64,
+    /// Espiando: de que lado sai da tela (-1 esquerda, 1 direita) ou atrás de qual janela.
+    peek_side: i8,
+    pub peek_behind: Option<u64>,
+    /// Escalada combinada (janela, retângulo) e escalada em andamento.
+    climb_plan: Option<(u64, Rect)>,
+    climb: Option<(u64, Rect)>,
+    /// Pendurado: onde estava em cima da janela, para voltar.
+    hang_from: Option<f32>,
+    /// Você ficou longe muito tempo (para comemorar quando voltar).
+    away_long: bool,
+    /// Com o que está sonhando (0 = nada, 1 biscoito, 2 bola, 3 amigo, 4 coração, 5 estrela).
+    dream: u8,
     /// Enfeite da época do ano (o app escolhe pela data).
     pub season: crate::season::Season,
     /// Fome, sono, alegria, personalidade e a hora do dia.
@@ -736,6 +770,19 @@ impl Sim {
             juggle_best: 0,
             juggle_new_best: false,
             toy_look: None,
+            senses: Default::default(),
+            beat_seen: 0,
+            popcorn_said: false,
+            cursor_prev: (0.0, 0.0, 0),
+            cursor_speed: 0.0,
+            flee_at: 0,
+            peek_side: 0,
+            peek_behind: None,
+            climb_plan: None,
+            climb: None,
+            hang_from: None,
+            away_long: false,
+            dream: 0,
             season: crate::season::Season::None,
             life: crate::life::Life::new(crate::life::Personality::Curious, now),
             host_try_at: 0,
@@ -786,9 +833,11 @@ impl Sim {
         if self.facing < 0 {
             ex = -ex;
         }
+        // pendurado: o corpo fica para baixo da borda, só as mãos em cima
+        let hang = if self.action == Action::Hang { h * 0.8 } else { 0.0 };
         Frame {
             x: self.x,
-            feet: self.feet,
+            feet: self.feet + hang,
             action: self.action,
             t: (self.clock - self.clock_started).max(0.0) as u64,
             flip: self.facing < 0,
@@ -806,7 +855,199 @@ impl Sim {
             clock: self.now,
             face: if self.fight { crate::life::Face::Normal } else { self.life.face() },
             night: !self.fight && self.life.clock.night(),
+            tie: !self.fight && self.senses.meeting,
+            dream: if self.action == Action::Sleep { self.dream } else { 0 },
         }
+    }
+
+    /* ---------- O que está em volta ---------- */
+
+    /// Repara no cursor (rápido para cima dele: foge) e em você voltando depois de muito tempo.
+    fn notice(&mut self, d: &impl Desktop, now: u64) {
+        let (w, h) = self.size();
+        let c = d.cursor();
+        let (px, py, pt) = self.cursor_prev;
+        let dt = now.saturating_sub(pt) as f32;
+        if dt > 0.0 && pt > 0 {
+            let v = ((c.0 - px).powi(2) + (c.1 - py).powi(2)).sqrt() / dt;
+            self.cursor_speed = self.cursor_speed * 0.6 + v * 0.4;
+        }
+        self.cursor_prev = (c.0, c.1, now);
+        if self.fight || self.puppet || self.away {
+            return;
+        }
+        // você voltou depois de um tempão (almoço, reunião longa): corre até perto do cursor
+        let idle = d.idle_ms();
+        if idle >= BACK_AFTER_MS {
+            self.away_long = true;
+        } else if self.away_long && idle < 1500 {
+            self.away_long = false;
+            if self.can_fetch() && self.place == Place::Ground && !self.reduced_motion {
+                let x = c.0 - w / 2.0;
+                let facing = if c.0 > self.center() { 1 } else { -1 };
+                self.run_to(d, x, facing, Action::Celebrate, Some("você voltou! 🥳".to_string()), now);
+                return;
+            }
+        }
+        // o cursor vem voando para cima dele: sai correndo
+        let calm = matches!(self.action, Action::Idle | Action::Walk | Action::Look | Action::Inspect | Action::Coin | Action::Checklist);
+        let close = (c.0 - self.center()).abs() < w * 1.6 && c.1 > self.feet - h * 2.5 && c.1 < self.feet + h * 0.5;
+        let fast = self.cursor_speed > FLEE_SPEED * self.scale / 3.0;
+        if calm && close && fast && now >= self.flee_at && self.place == Place::Ground && !self.reduced_motion && self.then.is_none() && matches!(self.mood(), Mood::Idle) {
+            self.flee_at = now + 25_000;
+            self.flee_from(d, c.0, now);
+            let line = if self.kind == crate::sprite::Kind::Cat { "fsssst! 🙀" } else { "aaah! 😱" };
+            self.chat(line, now);
+        }
+    }
+
+    /// Dá um jeito de fazer algo do que está em volta (vídeo, música, digitação, relógio, borda
+    /// da tela, janelas, cursor). Devolve se começou alguma coisa.
+    fn surroundings(&mut self, d: &impl Desktop, now: u64) -> bool {
+        let (w, h) = self.size();
+        self.peek_side = 0;
+        self.peek_behind = None;
+        self.climb_plan = None;
+        let senses = self.senses;
+        if senses.meeting {
+            // reunião: quietinho, de gravata
+            let quiet = [Action::Idle, Action::Read, Action::Checklist, Action::Look];
+            let a = quiet[(now / 13 % quiet.len() as u64) as usize];
+            self.start(if Some(a) == self.prev { Action::Idle } else { a }, now);
+            return true;
+        }
+        if senses.video && self.place == Place::Ground {
+            self.start(Action::Popcorn, now);
+            if !std::mem::replace(&mut self.popcorn_said, true) {
+                self.chat("sessão pipoca! 🍿", now);
+            }
+            return true;
+        }
+        if !senses.video {
+            self.popcorn_said = false;
+        }
+        if senses.music() && !self.reduced_motion {
+            self.start(Action::Dance, now);
+            if self.rng.chance(0.15) {
+                self.chat("essa música é boa! 🎶", now);
+            }
+            return true;
+        }
+        if senses.typing_fast() && self.rng.chance(0.6) {
+            self.start(Action::Computer, now);
+            if self.rng.chance(0.2) {
+                self.chat("digitando junto! ⌨️", now);
+            }
+            return true;
+        }
+        if self.reduced_motion {
+            return false;
+        }
+        let work = self.work(d);
+        let cat = self.kind == crate::sprite::Kind::Cat;
+        let roll = self.rng.next();
+        let c = d.cursor();
+        match self.place {
+            Place::Ground => {
+                // o cursor perto do chão dele: corre atrás e dá o bote
+                let near_floor = c.1 > self.feet - h * 3.0 && c.1 < self.feet + 40.0 && (c.0 - self.center()).abs() < 600.0;
+                if near_floor && roll < if cat { 0.18 } else { 0.06 } {
+                    let facing = if c.0 > self.center() { 1 } else { -1 };
+                    let x = c.0 - w / 2.0 - facing as f32 * w * 0.6;
+                    let line = if cat { "o laser! 🔴" } else { "vou te pegar!" };
+                    self.run_to(d, x, facing, Action::Pounce, Some(line.to_string()), now);
+                    return true;
+                }
+                let roll = self.rng.next();
+                if cat && roll < 0.05 {
+                    self.start(Action::ChaseTail, now);
+                    self.chat("cadê meu rabo?! 🌀", now);
+                    return true;
+                }
+                if roll < 0.10 {
+                    // sentar no relógio da barra de tarefas
+                    let m = self.life.clock.minute;
+                    let line = format!("já são {:02}:{:02}! ⏰", m / 60, m % 60);
+                    self.approach(d, work.right - w, -1, Action::Sit, Some(line), now);
+                    return true;
+                }
+                let screen = screen_bounds(&d.monitors());
+                let side: i8 = if self.center() < work.left + work.width() / 2.0 { -1 } else { 1 };
+                let outer = if side < 0 { work.left <= screen.left + 1.0 } else { work.right >= screen.right - 1.0 };
+                if roll < 0.15 && outer {
+                    // espiar da borda da tela mais perto (só a borda de fora, não a entre monitores)
+                    let edge = if side < 0 { work.left } else { work.right - w };
+                    self.peek_side = side;
+                    self.approach(d, edge, -side, Action::Peek, None, now);
+                    return true;
+                }
+                // janelas que chegam até o chão: esconder atrás e espiar, ou escalar a lateral
+                let tall: Vec<Win> = d
+                    .windows()
+                    .iter()
+                    .filter(|win| win.rect.bottom >= work.bottom - 6.0 && win.rect.top > work.top + h * 2.0 && win.rect.width() > w * 3.0 && win.rect.left > work.left && win.rect.right < work.right)
+                    .copied()
+                    .collect();
+                if tall.is_empty() {
+                    return false;
+                }
+                let win = tall[((self.rng.next() * tall.len() as f32) as usize).min(tall.len() - 1)];
+                let left_side = (win.rect.left - self.center()).abs() < (win.rect.right - self.center()).abs();
+                if roll < 0.20 {
+                    // atrás da janela, metade para fora, espiando
+                    let x = if left_side { win.rect.left - w * 0.45 } else { win.rect.right - w * 0.55 };
+                    self.peek_behind = Some(win.id);
+                    self.approach(d, x, if left_side { -1 } else { 1 }, Action::Peek, Some("me acha! 🙈".to_string()), now);
+                    return true;
+                }
+                if roll < 0.26 && d.is_spot_clear(win.id, win.rect.left + w, win.rect.top + 2.0) {
+                    // escala pela lateral
+                    let x = if left_side { win.rect.left - w * 0.7 } else { win.rect.right - w * 0.3 };
+                    self.climb_plan = Some((win.id, win.rect));
+                    self.approach(d, x, if left_side { 1 } else { -1 }, Action::Climb, None, now);
+                    return true;
+                }
+                false
+            }
+            Place::Perch { rect, .. } => {
+                // perto da quina: pendura um pouco
+                if roll < 0.08 {
+                    let right = self.center() > rect.left + rect.width() / 2.0;
+                    self.hang_from = Some(self.x);
+                    self.x = if right { rect.right - w * 0.25 } else { rect.left - w * 0.75 };
+                    self.facing = if right { -1 } else { 1 };
+                    self.start(Action::Hang, now);
+                    let mut r = || self.rng.next();
+                    if let Some(line) = behavior::phrase(Action::Hang, &mut r) {
+                        self.chat(line, now);
+                    }
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    /// Bocejo pega: o outro, perto, boceja também.
+    pub fn catch_yawn(&mut self, other: &Sim, now: u64) {
+        if other.action == Action::Yawn && now.saturating_sub(other.started) < 60 && self.free() && self.action != Action::Yawn {
+            let close = (self.center() - other.center()).abs() < self.size().0 * 5.0;
+            if close && self.rng.chance(0.6) {
+                self.start(Action::Yawn, now);
+                self.chat("aaahh… (bocejo pega!)", now);
+            }
+        }
+    }
+
+    /// Você arrastou um arquivo até ele: pega, olha com a lupa e comenta o nome.
+    pub fn look_at_file(&mut self, name: &str, now: u64) {
+        if self.fight || self.puppet || self.away {
+            return;
+        }
+        self.then = None;
+        self.start(Action::Inspect, now);
+        let line = crate::senses::file_remark(name, self.rng.next());
+        self.say(&line, now);
     }
 
     /* ---------- Brinquedos ---------- */
@@ -869,6 +1110,20 @@ impl Sim {
         self.juggle_live = true;
     }
 
+    /// Achou uma coisinha: pega e olha com a lupa.
+    pub fn pick_up(&mut self, now: u64) {
+        self.then = None;
+        self.start(Action::Inspect, now);
+        self.life.play(now);
+    }
+
+    /// Gatinho: dá uma patada no que está do lado.
+    pub fn swat(&mut self, now: u64) {
+        self.then = None;
+        self.start(Action::Pounce, now);
+        self.say("ops 😼", now);
+    }
+
     /// Chegou um biscoito até ele: come, todo feliz.
     pub fn eat(&mut self, now: u64) {
         let line = self.life.feed(now);
@@ -901,7 +1156,7 @@ impl Sim {
 
     /// Fala por conta própria (o silencioso cala isto).
     pub fn chat(&mut self, text: &str, now: u64) {
-        if !self.silent {
+        if !self.silent && !self.senses.meeting {
             self.say(text, now);
         }
     }
@@ -960,6 +1215,24 @@ impl Sim {
     fn start(&mut self, action: Action, now: u64) {
         if action != self.action {
             self.prev = Some(self.action);
+        }
+        if self.action == Action::Peek && action != Action::Peek {
+            self.peek_side = 0;
+            self.peek_behind = None;
+        }
+        if action == Action::Climb {
+            self.climb = self.climb_plan.take();
+        } else if self.action == Action::Climb {
+            self.climb = None;
+        }
+        if action == Action::Sleep && self.action != Action::Sleep {
+            self.dream = if self.life.needs.food < 0.5 {
+                1
+            } else if self.friend.is_some() {
+                3
+            } else {
+                [2, 4, 5][(now / 7 % 3) as usize]
+            };
         }
         self.action = action;
         self.started = now;
@@ -1617,9 +1890,19 @@ impl Sim {
             return;
         }
 
+        self.notice(d, now);
+
         // A janela embaixo dele mexeu, fechou ou ficou coberta: cai.
         if let Place::Perch { id, rect } = self.place {
-            if self.action != Action::Leap {
+            if self.action == Action::Hang {
+                // pendurado na quina: só confere se a janela continua lá
+                if d.window_rect(id) != Some(rect) {
+                    if let Some(x) = self.hang_from.take() {
+                        self.x = x;
+                    }
+                    self.fall(now);
+                }
+            } else if self.action != Action::Leap {
                 match d.window_rect(id) {
                     Some(r) if (r.top - rect.top).abs() < 1.0 && (r.left - rect.left).abs() < 1.0 => {
                         if r.right != rect.right {
@@ -1643,7 +1926,12 @@ impl Sim {
                 self.fall(now);
             } else {
                 self.feet = work.bottom;
-                self.x = clamp(self.x, work.left, (work.right - w).max(work.left));
+                if self.action == Action::Peek && self.peek_side != 0 {
+                    // metade para fora da tela, espiando
+                    self.x = if self.peek_side < 0 { work.left - w * 0.55 } else { work.right - w * 0.45 };
+                } else {
+                    self.x = clamp(self.x, work.left, (work.right - w).max(work.left));
+                }
             }
         }
 
@@ -1746,6 +2034,21 @@ impl Sim {
                     }
                 }
             }
+            Action::Climb => match self.climb {
+                Some((id, rect)) if d.window_rect(id) == Some(rect) => {
+                    self.feet -= CLIMB_SPEED * self.scale * dt * self.speed();
+                    if self.feet <= rect.top {
+                        // chegou em cima: sobe na janela
+                        self.feet = rect.top;
+                        let inside = if self.center() < rect.left + rect.width() / 2.0 { rect.left + 2.0 } else { rect.right - w - 2.0 };
+                        self.x = inside;
+                        self.climb = None;
+                        self.place = Place::Perch { id, rect };
+                        self.touch_down(now);
+                    }
+                }
+                _ => self.fall(now),
+            },
             Action::Balloon => {
                 let top = self.work(d).top + h + 8.0;
                 if self.place != Place::Ground {
@@ -1762,6 +2065,16 @@ impl Sim {
             }
         }
 
+        // dançando com música: cada batida recomeça o passinho (dança no ritmo)
+        if self.action == Action::Dance && self.senses.beat_at > self.beat_seen {
+            self.beat_seen = self.senses.beat_at;
+            self.clock_started = self.clock;
+        }
+        if self.ends.is_some_and(|end| now >= end) && self.action == Action::Hang {
+            if let Some(x) = self.hang_from.take() {
+                self.x = x;
+            }
+        }
         if self.ends.map_or(false, |end| now >= end) {
             if self.action == Action::Ouch {
                 match self.resume.take() {
@@ -1824,6 +2137,9 @@ impl Sim {
                     can_leap,
                     weights: Some(self.life.weights()),
                 };
+                if d.idle_ms() < behavior::DROWSY_AFTER_MS && !self.fight && self.surroundings(d, now) {
+                    return;
+                }
                 // a vida pede antes (fome, emburrado, espirro…); dormindo de sono não
                 if d.idle_ms() < behavior::DROWSY_AFTER_MS && !self.fight {
                     if let Some(urge) = self.life.urge(&mut self.rng, now) {
@@ -2044,6 +2360,133 @@ mod tests {
             sim.tick(d, t);
         }
         t
+    }
+
+    /// Um Clawd parado no chão em `x` (sem agente trabalhando, nada no caminho).
+    fn calm(d: &Fake, x: f32, seed: u64) -> (Sim, u64) {
+        let mut sim = Sim::new(d, 3.0, seed, 0);
+        let t = run(&mut sim, d, 0, 400);
+        sim.place = Place::Ground;
+        sim.feet = 1040.0;
+        sim.x = x;
+        sim.then = None;
+        sim.start(Action::Idle, t);
+        (sim, t)
+    }
+
+    #[test]
+    fn climbs_up_the_side_of_a_window_and_stands_on_top() {
+        let mut d = desk();
+        d.wins = vec![Win { id: 9, rect: Rect::new(600.0, 500.0, 1200.0, 1040.0), host: 0 }];
+        let (mut sim, t) = calm(&d, 500.0, 3);
+        let w = sim.size().0;
+        sim.climb_plan = Some((9, d.wins[0].rect));
+        sim.approach(&d, 600.0 - w * 0.7, 1, Action::Climb, None, t);
+        let mut t = t;
+        let mut climbed = false;
+        for _ in 0..600 {
+            t += 33;
+            sim.tick(&d, t);
+            climbed |= sim.action() == Action::Climb && sim.feet < 1000.0;
+            if sim.perched() {
+                break;
+            }
+        }
+        assert!(climbed, "subiu pela lateral");
+        assert!(sim.perched() && sim.feet == 500.0, "feet={} {:?}", sim.feet, sim.action());
+        assert!(sim.center() > 600.0 && sim.center() < 1200.0);
+    }
+
+    #[test]
+    fn hangs_from_the_corner_and_comes_back_up() {
+        let mut d = desk();
+        d.wins = vec![Win { id: 9, rect: Rect::new(600.0, 500.0, 1200.0, 900.0), host: 0 }];
+        let (mut sim, t) = calm(&d, 1100.0, 3);
+        sim.place = Place::Perch { id: 9, rect: d.wins[0].rect };
+        sim.feet = 500.0;
+        let before = sim.x;
+        sim.hang_from = Some(sim.x);
+        sim.x = 1200.0 - sim.size().0 * 0.25;
+        sim.start(Action::Hang, t);
+        let f = sim.frame(&d);
+        assert!(f.feet > 500.0, "o corpo fica para baixo da borda");
+        let mut t = t;
+        for _ in 0..30 {
+            t += 33;
+            sim.tick(&d, t);
+            assert!(sim.perched(), "não cai pendurado");
+        }
+        let end = t + 8000;
+        while sim.action() == Action::Hang && t < end {
+            t += 33;
+            sim.tick(&d, t);
+        }
+        assert_eq!(sim.x, before, "voltou para cima da janela");
+    }
+
+    #[test]
+    fn peeks_from_the_edge_half_off_screen() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut sim, t) = calm(&d, 1700.0, 3);
+        let w = sim.size().0;
+        sim.peek_side = 1;
+        sim.approach(&d, 1920.0 - w, -1, Action::Peek, None, t);
+        let mut t = t;
+        let mut out = false;
+        for _ in 0..300 {
+            t += 33;
+            sim.tick(&d, t);
+            out |= sim.action() == Action::Peek && sim.x + w > 1920.0 + w * 0.3;
+        }
+        assert!(out, "metade para fora");
+        assert!(sim.x + w <= 1920.0 + 0.5 || sim.action() == Action::Peek);
+    }
+
+    #[test]
+    fn music_makes_him_dance_and_meetings_make_him_quiet() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut sim, mut t) = calm(&d, 800.0, 3);
+        sim.senses.sound = 0.3;
+        sim.ends = Some(t);
+        t += 33;
+        sim.tick(&d, t);
+        assert_eq!(sim.action(), Action::Dance);
+        sim.senses.meeting = true;
+        sim.ends = Some(t);
+        t += 33;
+        sim.tick(&d, t);
+        assert!(matches!(sim.action(), Action::Idle | Action::Read | Action::Checklist | Action::Look), "{:?}", sim.action());
+        assert!(sim.frame(&d).tie, "gravata");
+        sim.hush();
+        sim.chat("oi", t);
+        assert!(sim.frame(&d).bubble.is_none(), "quieto na reunião");
+    }
+
+    #[test]
+    fn coming_back_after_a_long_time_he_runs_to_you() {
+        let mut d = desk();
+        d.wins.clear();
+        let (mut sim, t) = calm(&d, 300.0, 3);
+        d.idle = 30 * 60_000;
+        let mut t = run(&mut sim, &d, t, 200);
+        d.idle = 0;
+        d.cursor.set((1500.0, 1000.0));
+        t += 33;
+        sim.tick(&d, t);
+        assert!(matches!(sim.action(), Action::Run | Action::Walk), "{:?}", sim.action());
+        let end = t + 15_000;
+        let mut cheered = None;
+        while t < end && cheered.is_none() {
+            t += 33;
+            sim.tick(&d, t);
+            if sim.action() == Action::Celebrate {
+                cheered = Some(sim.center());
+            }
+        }
+        let at = cheered.expect("comemorou");
+        assert!((at - 1500.0).abs() < 100.0, "{at}");
     }
 
     #[test]
@@ -2300,11 +2743,13 @@ mod tests {
         sim.life.personality = crate::life::Personality::Curious;
         let mut t = 0;
         let mut visited = false;
-        for _ in 0..30_000 {
+        for _ in 0..60_000 {
             t += 33;
             sim.tick(&d, t);
             let (w, h) = sim.size();
-            assert!(sim.x >= -1.0 && sim.x + w <= 3201.0, "x={} {:?}", sim.x, sim.action());
+            // espiando, metade dele fica para fora da tela de propósito
+            let peek = if sim.action() == Action::Peek { w * 0.6 } else { 0.0 };
+            assert!(sim.x >= -1.0 - peek && sim.x + w <= 3201.0 + peek, "x={} {:?}", sim.x, sim.action());
             assert!(sim.feet - h >= -1.0 && sim.feet <= 1040.5, "feet={} {:?}", sim.feet, sim.action());
             visited |= sim.x >= 1920.0 && sim.action() != Action::Leap;
         }
@@ -2712,13 +3157,28 @@ mod tests {
             let mut b = Sim::new(&d, 3.0, seed * 17 + 2, 0);
             let t = run(&mut a, &d, 0, 2000);
             run(&mut b, &d, 0, 2000);
+            for s in [&mut a, &mut b] {
+                s.feet = 1040.0;
+                s.place = Place::Ground;
+            }
             b.start(Action::Idle, t);
             b.x = 900.0;
             a.x = 800.0;
             a.walk_to = 1300.0;
             a.start(Action::Walk, t);
-            let (_, bumps) = run_pair(&mut a, &mut b, &d, t, 2500);
-            if bumps.contains(&Bump::Vault) {
+            // até o pula-sela; depois, até ele pousar do outro lado
+            let mut t = t;
+            let mut vaulted = false;
+            for _ in 0..160 {
+                t += 16;
+                a.tick(&d, t);
+                b.tick(&d, t);
+                vaulted |= together(&mut a, &mut b, &d, t) == Bump::Vault;
+                if vaulted && a.action() != Action::Vault {
+                    break;
+                }
+            }
+            if vaulted {
                 vaults += 1;
                 assert!(a.x > b.x, "passou para o outro lado");
                 assert_eq!(a.feet, 1040.0);

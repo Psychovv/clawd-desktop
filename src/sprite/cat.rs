@@ -69,6 +69,12 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Hungry => Tail::Up { h: 3, lean: sway(2000, 0.4), curl: false },
         Sneeze => Tail::Up { h: 4, lean: -0.5, curl: false },
         Trip => Tail::Flat,
+        Popcorn | Sit => Tail::Down { wrap: false },
+        Peek => Tail::Up { h: 4, lean: sway(1800, 0.8), curl: true },
+        Climb => Tail::Hang { swing: sway(900, 0.6) },
+        Hang => Tail::Hang { swing: (t as f32 / 1400.0 * std::f32::consts::TAU).sin() },
+        Pounce => Tail::Up { h: 3, lean: sway(160, 1.0), curl: false },
+        ChaseTail => Tail::Back { wave: sway(200, 1.0) },
         // briga e brincadeira: rabo em pé, a ponta chicoteando
         Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
         | LowKick | Fireball | Super => {
@@ -166,6 +172,9 @@ pub(super) fn body(pt: &mut Painter, p: &Pose, action: Action, t: u64, fur: u32)
         }
     }
     super::wear_head(pt, t, 3.0);
+    if pt.tie {
+        super::wear_tie(pt, 9.0);
+    }
     if action == Read {
         book(pt, t);
     }

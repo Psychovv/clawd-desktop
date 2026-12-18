@@ -53,13 +53,14 @@ pub enum Tab {
     Look,
     Behavior,
     Fun,
+    Collection,
     Reminders,
     Online,
     Duel,
     System,
 }
 
-pub const TABS: [Tab; 7] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Reminders, Tab::Online, Tab::Duel, Tab::System];
+pub const TABS: [Tab; 8] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Collection, Tab::Reminders, Tab::Online, Tab::Duel, Tab::System];
 
 impl Tab {
     pub fn name(self) -> &'static str {
@@ -67,6 +68,7 @@ impl Tab {
             Tab::Look => "Aparência",
             Tab::Behavior => "Comportamento",
             Tab::Fun => "Diversão",
+            Tab::Collection => "Coleção",
             Tab::Reminders => "Lembretes",
             Tab::Online => "Online",
             Tab::Duel => "Duelo",
@@ -79,6 +81,7 @@ impl Tab {
             Tab::Look => "O bichinho, a cor, o tamanho e as skins que você liberou.",
             Tab::Behavior => "Como o Clawd se mexe e fala pela tela.",
             Tab::Fun => "Brincadeiras, enfeites de época e seus recordes.",
+            Tab::Collection => "Coisinhas que ele achou pela tela.",
             Tab::Reminders => "Avisos de ponto, água e reuniões.",
             Tab::Online => "Colegas na mesma rede: visitas, batalhas e duelos.",
             Tab::Duel => "Seu placar, o treino e os controles da luta.",
@@ -194,6 +197,10 @@ pub struct State {
     pub hoop: bool,
     pub hoop_best: u32,
     pub baskets: u32,
+    /// Quantas de cada coisinha (`toys::ITEMS`) ele já achou.
+    pub collection: [u32; 10],
+    /// Com quem ele mais brinca (memória dos colegas).
+    pub best_friend: String,
 }
 
 impl State {
@@ -547,6 +554,7 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, 
         Tab::Look => look(&mut cx, st),
         Tab::Behavior => behavior(&mut cx, st),
         Tab::Fun => fun(&mut cx, st),
+        Tab::Collection => collection(&mut cx, st),
         Tab::Reminders => reminders(&mut cx, st),
         Tab::Online => online(&mut cx, st),
         Tab::Duel => duel(&mut cx, st),
@@ -751,6 +759,10 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let y = TOP + n as f32 * ROW + 20.0;
     let ys = cx.card(y, &[76.0, ROW]);
     let about = if st.personality.is_empty() { String::new() } else { format!("Jeito: {}", st.personality) };
+    if !st.best_friend.is_empty() {
+        let friend: String = st.best_friend.chars().take(14).collect();
+        cx.write(&format!("Amigo: {friend}"), CX + 18.0, ys[0] + 54.0, 12.0, FAINT, false, None);
+    }
     cx.write("Como ele está", CX + 18.0, ys[0] + 14.0, 14.0, TEXT, true, None);
     cx.write(&about, CX + 18.0, ys[0] + 36.0, 12.0, MUTED, false, None);
     let (food, rest, joy) = st.needs;
@@ -795,6 +807,45 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         let w = cx.measure(&t, 12.0, false).0;
         cx.write(&t, CX + CW - 18.0 - w, ys[0] + 34.0, 12.0, FAINT, false, None);
     }
+}
+
+fn collection<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    let items = crate::toys::ITEMS;
+    let (cols, gap, ch) = (5usize, 10.0, 112.0);
+    let cw = (CW - gap * (cols - 1) as f32) / cols as f32;
+    for (i, (name, emoji, _)) in items.iter().enumerate() {
+        let n = st.collection.get(i).copied().unwrap_or(0);
+        let x = CX + (i % cols) as f32 * (cw + gap);
+        let y = TOP + (i / cols) as f32 * (ch + gap);
+        cx.framed(x, y, cw, ch, 12.0, CARD, BORDER);
+        if n == 0 {
+            // ainda não achou: só o contorno
+            let qw = cx.measure("?", 26.0, true).0;
+            cx.write_mid("?", x + (cw - qw) / 2.0, y + 38.0, 26.0, FAINT, true);
+            let qw = cx.measure("???", 12.0, false).0;
+            cx.write_mid("???", x + (cw - qw) / 2.0, y + 78.0, 12.0, FAINT, false);
+            continue;
+        }
+        let ew = cx.measure(emoji, 26.0, false).0;
+        cx.write(emoji, x + (cw - ew) / 2.0, y + 18.0, 26.0, TEXT, false, None);
+        let label: String = name.chars().take(12).collect();
+        let lw = cx.measure(&label, 12.0, false).0;
+        cx.write(&label, x + (cw - lw) / 2.0, y + 64.0, 12.0, TEXT, false, None);
+        let count = format!("×{n}");
+        let nw = cx.measure(&count, 13.0, true).0;
+        cx.write(&count, x + (cw - nw) / 2.0, y + 84.0, 13.0, ACCENT, true, None);
+    }
+    let found = st.collection.iter().filter(|&&n| n > 0).count();
+    let total: u32 = st.collection.iter().sum();
+    let y = TOP + 2.0 * (ch + gap) + 14.0;
+    let line = if total == 0 {
+        "De vez em quando aparece uma coisinha pela tela: ele vai lá e guarda aqui.".to_string()
+    } else if found == items.len() {
+        format!("Coleção completa! 🏆 {} no total.", plural(total, "coisinha", "coisinhas"))
+    } else {
+        format!("{found} de {} tipos achados · {} no total. O trevo e o diamante são raros!", items.len(), plural(total, "coisinha", "coisinhas"))
+    };
+    cx.write(&line, CX + 2.0, y, 13.0, MUTED, false, Some(CW));
 }
 
 fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {

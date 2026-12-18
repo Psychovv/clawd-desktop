@@ -78,7 +78,7 @@ pub enum Msg {
     /// `battle`: veio desafiar para uma batalha.
     Throw { id: u64, seq: u64, name: String, flight: Flight, note: Option<String>, look: Option<Look>, battle: bool },
     /// `won`: resultado da batalha lá (se teve).
-    Back { id: u64, seq: u64, flight: Flight, pets: u32, whips: u32, won: Option<bool> },
+    Back { id: u64, seq: u64, flight: Flight, pets: u32, whips: u32, throws: u32, won: Option<bool> },
     Say { id: u64, text: String },
     /// Recado direto (o seu Clawd não pôde levar), com confirmação.
     Note { id: u64, seq: u64, text: String },
@@ -311,8 +311,8 @@ pub fn encode(m: &Msg) -> String {
             }
             v
         }
-        Msg::Back { id, seq, flight, pets, whips, won } => {
-            let mut v = json!({ "t": "back", "id": id_str(id), "seq": seq, "f": flight_json(flight), "pets": pets, "whips": whips });
+        Msg::Back { id, seq, flight, pets, whips, throws, won } => {
+            let mut v = json!({ "t": "back", "id": id_str(id), "seq": seq, "f": flight_json(flight), "pets": pets, "whips": whips, "throws": throws });
             if let Some(w) = won {
                 v["won"] = json!(w);
             }
@@ -382,6 +382,7 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             flight: flight_from(v.get("f")?)?,
             pets: count("pets"),
             whips: count("whips"),
+            throws: count("throws"),
             won: v.get("won").and_then(Value::as_bool),
         },
         "say" => Msg::Say { id, text: text("text", MAX_TEXT).filter(|t| !t.is_empty())? },
@@ -448,7 +449,7 @@ pub enum Event {
     /// O Clawd de um colega chegou na sua tela.
     Arrive { from: Peer, name: String, flight: Flight, note: Option<String>, look: Option<Look>, battle: bool },
     /// O seu Clawd voltou da tela de um colega.
-    Returned { from: Peer, flight: Flight, pets: u32, whips: u32, won: Option<bool> },
+    Returned { from: Peer, flight: Flight, pets: u32, whips: u32, throws: u32, won: Option<bool> },
     Say { from: Peer, text: String },
     /// Recado de um colega.
     Note { from: Peer, text: String },
@@ -598,9 +599,10 @@ impl Lan {
     }
 
     /// Devolve o Clawd do colega para ele.
-    pub fn send_back(&mut self, to: u64, flight: Flight, pets: u32, whips: u32, won: Option<bool>, now: u64) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_back(&mut self, to: u64, flight: Flight, pets: u32, whips: u32, throws: u32, won: Option<bool>, now: u64) -> bool {
         let id = self.id;
-        self.send_reliable(to, Kind::Back, |seq| Msg::Back { id, seq, flight, pets, whips, won }, now)
+        self.send_reliable(to, Kind::Back, |seq| Msg::Back { id, seq, flight, pets, whips, throws, won }, now)
     }
 
     /// Chama o colega para um duelo.
@@ -779,9 +781,9 @@ impl Lan {
                     events.push(Event::Note { from: peer, text });
                 }
             }
-            Msg::Back { seq, flight, pets, whips, won, .. } => {
+            Msg::Back { seq, flight, pets, whips, throws, won, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::Returned { from: peer, flight, pets, whips, won });
+                    events.push(Event::Returned { from: peer, flight, pets, whips, throws, won });
                 }
             }
             Msg::DuelAsk { seq, look, rounds, v, .. } => {
@@ -824,8 +826,8 @@ mod tests {
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
             Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31 }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
-            Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, won: None },
-            Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, won: Some(true) },
+            Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, throws: 3, won: None },
+            Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, throws: 0, won: Some(true) },
             Msg::Throw { id: 7, seq: 7, name: "Vini".into(), flight: F, note: None, look: None, battle: true },
             Msg::Say { id: 2, text: "o Claude do Vini terminou!".into() },
             Msg::Recall { id: 9 },
@@ -1013,7 +1015,7 @@ mod tests {
         assert!(!ea.iter().any(|e| matches!(e, Event::Undelivered { .. })));
         assert!(a.pending.is_empty(), "a confirmação chegou");
 
-        assert!(b.send_back(1, F, 1, 3, Some(false), now));
+        assert!(b.send_back(1, F, 1, 3, 2, Some(false), now));
         let (ea, _) = settle(&mut a, &mut b, &mut now);
         assert!(ea.iter().any(|e| matches!(e, Event::Returned { pets: 1, whips: 3, won: Some(false), .. })), "{ea:?}");
 
@@ -1092,7 +1094,7 @@ mod tests {
         let ana = b.peers.remove(0);
         b.remember_gone(&[ana]);
         assert!(b.peer(1).is_none());
-        assert!(b.send_back(1, F, 0, 0, None, now));
+        assert!(b.send_back(1, F, 0, 0, 0, None, now));
         let (ea, _) = settle(&mut a, &mut b, &mut now);
         assert!(ea.iter().any(|e| matches!(e, Event::Returned { .. })), "{ea:?}");
     }

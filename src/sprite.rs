@@ -167,12 +167,16 @@ pub struct Painter<'a> {
     pub face: Face,
     /// Noite: touca de dormir (quando não tem outro chapéu).
     pub night: bool,
+    /// Em reunião: gravata.
+    pub tie: bool,
+    /// Sonho dormindo (0 = nenhum).
+    pub dream: u8,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, face: Face::Normal, night: false, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, face: Face::Normal, night: false, tie: false, dream: 0, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -838,6 +842,69 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
                 p.arm_r.1 = -3.0;
             }
         }
+        Popcorn => {
+            // sentadinho, olhando a tela, de vez em quando leva pipoca à boca
+            p.torso.1 = 2.0;
+            p.eyes = (1.0, -1.0);
+            let q = ph(t, 2600, 0);
+            let k = lin(q, &[(0.0, 0.0), (0.6, 0.0), (0.7, 1.0), (0.85, 1.0), (0.95, 0.0)]);
+            p.arm_l = (5.0 * k, -2.0 * k);
+            p.mouth = if (0.7..0.85).contains(&q) { Some(1.0) } else { None };
+        }
+        Peek => {
+            let q = ph(t, 2400, 0);
+            p.whole.0 = lin(q, &[(0.0, 0.0), (0.3, 1.5), (0.6, 1.5), (0.8, 0.0)]);
+            p.eyes = (1.0, 0.0);
+            p.eye_sy = if (0.35..0.55).contains(&q) { 1.0 } else { blink };
+            p.arm_r = (0.0, -1.0);
+        }
+        Sit => {
+            p.torso.1 = 2.0;
+            p.leg_a = st(ph(t, 900, 0), &[(0.0, -1.0), (0.5, 0.0)]);
+            p.leg_b = st(ph(t, 900, -450), &[(0.0, -1.0), (0.5, 0.0)]);
+            p.eyes = st(ph(t, 5000, 0), &[(0.0, (1.0, 1.0)), (0.5, (0.0, 0.0))]);
+        }
+        Climb => {
+            let q = ph(t, 500, 0);
+            p.arm_l.1 = st(q, &[(0.0, -4.0), (0.5, -2.0)]);
+            p.arm_r.1 = st(q, &[(0.0, -2.0), (0.5, -4.0)]);
+            p.leg_a = st(q, &[(0.0, -1.0), (0.5, 0.0)]);
+            p.leg_b = st(q, &[(0.0, 0.0), (0.5, -1.0)]);
+            p.eyes = (0.0, -1.0);
+        }
+        Hang => {
+            p.arm_l.1 = -5.0;
+            p.arm_r.1 = -5.0;
+            p.whole.0 = (t as f32 / 1400.0 * std::f32::consts::TAU).sin() * 1.2;
+            p.leg_a = step(700, 0);
+            p.leg_b = step(700, -350);
+            p.eyes = (0.0, 1.0);
+            p.mouth = Some(0.6);
+        }
+        Pounce => {
+            let q = (t as f32 / behavior::POUNCE_MS as f32).min(1.0);
+            if q < 0.55 {
+                // agacha e rebola
+                let wiggle = st(ph(t, 160, 0), &[(0.0, -0.5), (0.5, 0.5)]);
+                p.whole = (wiggle, 0.0, 1.15, 0.8);
+                p.eyes = (1.0, 0.0);
+                p.eye_sy = 1.0;
+            } else {
+                p.whole = hop((q - 0.55) / 0.45);
+                p.whole.0 = 2.0 * (q - 0.55) / 0.45;
+                p.arm_l.1 = -3.0;
+                p.arm_r.1 = -3.0;
+                p.mouth = Some(1.0);
+            }
+        }
+        ChaseTail => {
+            let q = ph(t, 700, 0);
+            p.whole.0 = (q * std::f32::consts::TAU).sin() * 2.0;
+            p.whole.2 = 1.0 - 0.15 * (q * std::f32::consts::TAU).cos().abs();
+            p.eyes = (if q < 0.5 { -1.0 } else { 1.0 }, 0.0);
+            p.leg_a = step(200, 0);
+            p.leg_b = step(200, -100);
+        }
     }
     p
 }
@@ -1045,6 +1112,23 @@ fn season_hat(pt: &mut Painter, t: u64, up: f32) {
     }
 }
 
+/// Balde de pipoca do lado dele, com uma pipoquinha pulando de vez em quando.
+fn popcorn(pt: &mut Painter, t: u64) {
+    let (red, white, corn) = (0xffef4444, 0xfffafafa, 0xfffde68a);
+    let (x, y) = (15.0, 11.0);
+    pt.rect(x, y, 4.0, 5.0, white);
+    pt.rect(x + 0.5, y, 1.0, 5.0, red);
+    pt.rect(x + 2.5, y, 1.0, 5.0, red);
+    pt.rect(x - 0.5, y - 1.0, 5.0, 1.2, corn);
+    pt.rect(x + 0.5, y - 1.8, 1.2, 1.0, white);
+    pt.rect(x + 2.4, y - 1.6, 1.2, 1.0, corn);
+    let q = ph(t, 3100, 0);
+    if q < 0.3 {
+        let k = q / 0.3;
+        pt.rect(x + 1.5 - 2.0 * k, y - 2.0 - 4.0 * k * (1.0 - k) * 2.0, 1.0, 1.0, white);
+    }
+}
+
 /// A cor um pouco mais escura (braços cruzados na frente do corpo).
 fn shade(c: u32) -> u32 {
     let ch = |sh: u32| (((c >> sh) & 0xff) * 4 / 5) << sh;
@@ -1072,6 +1156,65 @@ fn held(pt: &mut Painter, action: Action, t: u64) {
         Coin => coin(pt, t),
         Eat => cookie_bitten(pt, t),
         _ => {}
+    }
+}
+
+/// Gravata de reunião: colarinho, nó e a gravata pendurada (`top`: onde fica o nó).
+fn wear_tie(pt: &mut Painter, top: f32) {
+    let (red, dark, white) = (0xff1e3a8a, 0xff172554, 0xfff8fafc);
+    pt.rect(8.2, top - 0.2, 1.3, 0.6, white);
+    pt.rect(10.5, top - 0.2, 1.3, 0.6, white);
+    pt.rect(9.4, top, 1.2, 0.9, dark);
+    pt.rect(9.3, top + 0.8, 1.4, 2.2, red);
+    pt.rect(9.6, top + 3.0, 0.8, 0.5, red);
+}
+
+/// Balão de pensamento com o sonho (biscoito, bola, amigo, coração, estrela).
+fn dream_bubble(pt: &mut Painter, dream: u8, t: u64) {
+    let q = ph(t, 6000, 0);
+    if q < 0.25 {
+        return;
+    }
+    let a = lin(q, &[(0.25, 0.0), (0.35, 1.0), (0.9, 1.0), (1.0, 0.0)]);
+    let cloud = 0xfff1f0f7;
+    pt.rect_alpha(4.0, 3.0, 1.0, 1.0, cloud, a);
+    pt.rect_alpha(2.5, 1.0, 1.5, 1.5, cloud, a);
+    pt.rect_alpha(-5.0, -6.0, 8.0, 6.0, cloud, a);
+    pt.rect_alpha(-4.0, -7.0, 6.0, 8.0, cloud, a);
+    let (x, y) = (-2.5, -4.5);
+    match dream {
+        1 => {
+            pt.rect_alpha(x, y, 3.0, 3.0, 0xffd9a05b, a);
+            pt.rect_alpha(x + 0.5, y + 0.5, 0.8, 0.8, 0xff5b3a1e, a);
+            pt.rect_alpha(x + 1.8, y + 1.6, 0.8, 0.8, 0xff5b3a1e, a);
+        }
+        2 => {
+            pt.rect_alpha(x, y, 3.0, 3.0, 0xfff97316, a);
+            pt.rect_alpha(x + 1.3, y, 0.4, 3.0, 0xff7c2d12, a);
+            pt.rect_alpha(x, y + 1.3, 3.0, 0.4, 0xff7c2d12, a);
+        }
+        3 => {
+            // outro Clawd, azulzinho
+            pt.rect_alpha(x - 0.5, y + 0.5, 4.0, 2.0, PALETTE[0], a);
+            pt.rect_alpha(x, y + 2.5, 0.5, 1.0, PALETTE[0], a);
+            pt.rect_alpha(x + 2.5, y + 2.5, 0.5, 1.0, PALETTE[0], a);
+            pt.rect_alpha(x + 0.3, y + 1.0, 0.5, 0.6, EYE, a);
+            pt.rect_alpha(x + 2.2, y + 1.0, 0.5, 0.6, EYE, a);
+        }
+        4 => {
+            let red = 0xffef4444;
+            pt.rect_alpha(x, y, 1.2, 1.2, red, a);
+            pt.rect_alpha(x + 1.8, y, 1.2, 1.2, red, a);
+            pt.rect_alpha(x, y + 1.0, 3.0, 1.0, red, a);
+            pt.rect_alpha(x + 0.6, y + 2.0, 1.8, 0.8, red, a);
+            pt.rect_alpha(x + 1.1, y + 2.6, 0.8, 0.6, red, a);
+        }
+        _ => {
+            let gold = 0xfffacc15;
+            pt.rect_alpha(x + 1.1, y - 0.5, 0.8, 4.0, gold, a);
+            pt.rect_alpha(x - 0.5, y + 1.0, 4.0, 0.8, gold, a);
+            pt.rect_alpha(x + 0.5, y + 0.5, 2.0, 2.0, gold, a);
+        }
     }
 }
 
@@ -1133,6 +1276,9 @@ fn clawd(pt: &mut Painter, p: &Pose, action: Action, t: u64, body: u32) {
         pt.rect(8.0, 11.0, 4.0, m, EYE);
     }
     wear_head(pt, t, 0.0);
+    if pt.tie {
+        wear_tie(pt, 12.0);
+    }
     if action == Read {
         book(pt, t);
     }
@@ -1214,6 +1360,14 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
                 dust(pt, t);
             }
         }
+        Popcorn => popcorn(pt, t),
+        ChaseTail => dust(pt, t),
+        Pounce => {
+            let q = t as f32 / behavior::POUNCE_MS as f32;
+            if q > 0.9 {
+                dust(pt, t);
+            }
+        }
         Pet => {
             // (sobe só um pouquinho: o coração já vai até o topo da janela)
             pt.push(0.0, -up / 3.0);
@@ -1224,6 +1378,10 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
         Sleep => {
             pt.push(up / 3.0, -up);
             zzz(pt, t);
+            if pt.dream > 0 {
+                let dream = pt.dream;
+                dream_bubble(pt, dream, t);
+            }
             pt.pop();
         }
         Ouch => whip_crack(pt, t),
@@ -1745,7 +1903,7 @@ const NEW: [Action; 14] = [Run, Flee, Dash, Duck, Grab, Throw, Carry, Ride, Taun
 
 /// Humor, coisas de bicho e o resto da vida dele.
 #[cfg(test)]
-const LIFE: [Action; 6] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip];
+const LIFE: [Action; 13] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Peek, Sit, Climb, Hang, Pounce, ChaseTail];
 
 /// Animações do duelo (jogo de luta).
 #[cfg(test)]
@@ -1937,7 +2095,8 @@ fn anim_sheet() {
         LowBlock => "defesa baixa", LowPunch => "soco agachado", LowKick => "chute baixo",
         Uppercut => "gancho", Sweep => "rasteira", Fireball => "bola de laser", Super => "super",
         Floored => "derrubado", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
-        Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção",
+        Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção", Popcorn => "pipoca", Peek => "espiar",
+        Sit => "sentar", Climb => "escalar", Hang => "pendurar", Pounce => "bote", ChaseTail => "rabo",
     };
     let actions: Vec<Action> = BRAIN
         .iter()
