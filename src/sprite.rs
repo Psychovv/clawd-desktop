@@ -4,6 +4,7 @@
 
 mod cat;
 
+use crate::season::Season;
 use crate::behavior::{self, Action::{self, *}};
 use crate::canvas::Canvas;
 
@@ -159,12 +160,14 @@ pub struct Painter<'a> {
     pub kind: Kind,
     /// Visual liberado vencendo duelos.
     pub skin: Skin,
+    /// Enfeite da época (gorro de Natal…). Some quando a skin já usa a cabeça.
+    pub season: Season,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -881,6 +884,71 @@ fn wear_head(pt: &mut Painter, t: u64, up: f32) {
             }
         }
         _ => {}
+    }
+    if pt.skin.above_head() == 0.0 {
+        season_hat(pt, t, up);
+    }
+}
+
+/// Enfeite da época do ano em cima da cabeça.
+fn season_hat(pt: &mut Painter, t: u64, up: f32) {
+    let y = |v: f32| v - up;
+    match pt.season {
+        Season::None => {}
+        Season::Christmas => {
+            let (red, dark, white) = (0xffdc2626, 0xffb91c1c, 0xfff8fafc);
+            let swing = st(ph(t, 1400, 0), &[(0.0, 0.0), (0.5, 0.5)]);
+            pt.rect(6.0, y(3.5), 8.0, 1.5, red);
+            pt.rect(7.5, y(2.5), 5.5, 1.0, red);
+            pt.rect(10.0, y(1.5), 4.0, 1.0, dark);
+            pt.rect(13.0 + swing, y(1.0), 1.5, 1.5, dark);
+            pt.rect(14.0 + swing, y(1.5), 1.6, 1.6, white);
+            pt.rect(4.5, y(5.0), 11.0, 1.5, white);
+        }
+        Season::NewYear => {
+            let (a, b) = (0xff7c3aed, 0xfffacc15);
+            pt.rect(7.5, y(5.0), 5.0, 1.0, a);
+            pt.rect(8.0, y(4.0), 4.0, 1.0, b);
+            pt.rect(8.5, y(3.0), 3.0, 1.0, a);
+            pt.rect(9.0, y(2.0), 2.0, 1.0, b);
+            let pop = if ph(t, 900, 0) < 0.5 { 0xfff472b6 } else { 0xff38bdf8 };
+            pt.rect(9.25, y(1.0), 1.5, 1.2, pop);
+        }
+        Season::Carnival => {
+            let sway = st(ph(t, 700, 0), &[(0.0, 0.0), (0.5, 0.4)]);
+            pt.rect(4.5, y(5.0), 11.0, 1.0, GOLD);
+            for (i, (x, top, c)) in [(6.5, 2.0, 0xffec4899), (9.5, 1.0, 0xff22d3ee), (12.5, 2.0, 0xff4ade80)].into_iter().enumerate() {
+                let dx = if i == 1 { 0.0 } else { sway };
+                pt.rect(x + dx, y(top), 1.0, 5.0 - top, c);
+                pt.rect(x + dx - 0.25, y(top), 1.5, 1.0, c);
+            }
+            pt.rect(9.5, y(5.0), 1.0, 1.0, 0xffef4444);
+        }
+        Season::Easter => {
+            let (white, pink) = (0xfff8fafc, 0xfff9a8d4);
+            let flop = st(ph(t, 2200, 0), &[(0.0, 0.0), (0.8, 0.0), (0.9, 1.0)]);
+            pt.rect(6.0, y(1.0), 2.0, 5.0, white);
+            pt.rect(6.5, y(2.0), 1.0, 3.0, pink);
+            pt.rect(12.0 + flop, y(1.0 + flop), 2.0, 5.0 - flop, white);
+            pt.rect(12.5 + flop, y(2.0 + flop), 1.0, 3.0 - flop, pink);
+        }
+        Season::June => {
+            let (straw, shade, band) = (0xffe9c46a, 0xffc79a3c, 0xffdc2626);
+            pt.rect(3.0, y(5.0), 14.0, 1.0, straw);
+            pt.rect(6.0, y(3.0), 8.0, 2.0, straw);
+            pt.rect(6.0, y(4.2), 8.0, 0.8, band);
+            pt.rect(7.0, y(3.0), 1.0, 1.0, shade);
+            pt.rect(11.0, y(3.5), 1.0, 1.0, shade);
+        }
+        Season::Halloween => {
+            let (hat, band) = (0xff2e1065, 0xfff97316);
+            pt.rect(3.0, y(5.0), 14.0, 1.0, hat);
+            pt.rect(6.0, y(3.0), 8.0, 2.0, hat);
+            pt.rect(6.0, y(4.0), 8.0, 0.8, band);
+            pt.rect(7.5, y(1.5), 5.0, 1.5, hat);
+            pt.rect(9.0, y(0.5), 2.5, 1.0, hat);
+            pt.rect(11.0, y(1.0), 2.0, 0.8, hat);
+        }
     }
 }
 

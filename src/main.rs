@@ -24,6 +24,7 @@ mod render;
 mod ring;
 mod rng;
 mod saude;
+mod season;
 mod setup;
 mod sim;
 mod skins;

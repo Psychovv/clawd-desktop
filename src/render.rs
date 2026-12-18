@@ -3,6 +3,7 @@
 
 use crate::canvas::{Canvas, Mask};
 use crate::geom::Rect;
+use crate::season::Fall;
 use crate::sim::Frame;
 use crate::sprite::{self, Painter};
 
@@ -33,6 +34,38 @@ const HP_BACK: u32 = 0xe0201a2e;
 const CATCH_PAD: f32 = 10.0;
 const CATCH_COLOR: u32 = 0x01000000;
 
+/// Neve ou confete caindo devagar em volta dele (pouquinho, para não atrapalhar), dentro da
+/// janela dele. Cada floco tem o seu lugar e a sua velocidade, e balança de leve.
+fn falling(canvas: &mut Canvas, kind: Fall, clock: u64, s: f32) {
+    const CONFETTI: [u32; 5] = [0xffec4899, 0xff22d3ee, 0xfffacc15, 0xff4ade80, 0xffa78bfa];
+    let (w, h) = (canvas.w as f32, canvas.h as f32);
+    let size = (s * 0.8).round().max(2.0) as i32;
+    for i in 0..9u64 {
+        let seed = i.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
+        let speed = 0.012 + (seed % 7) as f32 * 0.002; // pixels do sprite por ms
+        let fx = (seed % 997) as f32 / 997.0;
+        let span = h + 4.0 * s;
+        let y = ((clock as f32 * speed * s / 3.0 + (seed % 389) as f32 * 7.0) % span) - 2.0 * s;
+        let sway = ((clock as f32 / 900.0 + i as f32).sin()) * s;
+        let x = fx * (w - 2.0 * s) + s + sway;
+        // some de leve perto do chão
+        let a = ((h - y) / (6.0 * s)).clamp(0.0, 1.0);
+        let color = match kind {
+            Fall::Snow => 0xffffffff,
+            Fall::Confetti => CONFETTI[i as usize % CONFETTI.len()],
+        };
+        let alpha = (a * if kind == Fall::Snow { 0.85 } else { 1.0 } * 255.0) as u32;
+        let c = (color & 0x00ff_ffff) | (alpha << 24);
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        if kind == Fall::Snow {
+            canvas.fill_round(x as f32, y as f32, (x + size) as f32, (y + size) as f32, size as f32 / 2.0, c);
+        } else {
+            let tall = if (clock / 250 + i).is_multiple_of(2) { size } else { size / 2 };
+            canvas.fill(x, y, x + size, y + tall.max(1), c);
+        }
+    }
+}
+
 pub struct Placed {
     /// Canto de cima/esquerdo da janela na tela e o tamanho dela.
     pub left: i32,
@@ -62,7 +95,8 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
     let ox = (w as f32 / 2.0 - sprite_w / 2.0).round();
     // O bico do balão aponta para logo acima da cabeça (y = 6 no sprite); na batalha, acima da
     // barra de vida.
-    let crown = frame.kind.head_top() - frame.skin.above_head();
+    let hat = if frame.skin.above_head() == 0.0 { frame.season.above_head() } else { 0.0 };
+    let crown = frame.kind.head_top() - frame.skin.above_head() - hat;
     let head = if frame.hp.is_some() { crown - 5.0 } else { crown - 2.0 };
     let tip = |oy: f32| (oy + head * s).round() as i32;
     let mut oy = (ABOVE * s).round();
@@ -93,10 +127,17 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         p.body = frame.body;
         p.kind = frame.kind;
         p.skin = frame.skin;
+        p.season = frame.season;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
         sprite::draw(&mut p, frame.action, frame.t, frame.eyes);
+    }
+
+    if frame.fall {
+        if let Some(kind) = frame.season.fall() {
+            falling(canvas, kind, frame.clock, s);
+        }
     }
 
     // plaquinha com o nome do dono (visitante), quando não está falando
@@ -166,10 +207,42 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false, season: crate::season::Season::None, fall: false, clock: 0 }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+
+    #[test]
+    fn holiday_hats_lift_the_bubble_and_snow_falls_around_him() {
+        use crate::season::Season;
+        let s = 3.0;
+        let mut c = Canvas::new(1, 1);
+        let plain = frame(500.0, Some("oi"));
+        let p0 = render(&mut c, &plain, s, &WORK, &mut Blocks);
+        let lit = |c: &Canvas| c.px.iter().filter(|p| *p >> 24 > 0).count();
+        let mut xmas = frame(500.0, Some("oi"));
+        xmas.season = Season::Christmas;
+        let p1 = render(&mut c, &xmas, s, &WORK, &mut Blocks);
+        assert!(p1.bubble.unwrap().3 <= p0.bubble.unwrap().3, "o balão sobe com o gorro");
+        xmas.bubble = None;
+        render(&mut c, &xmas, s, &WORK, &mut Blocks);
+        let hat = lit(&c);
+        xmas.fall = true;
+        xmas.clock = 5_000;
+        render(&mut c, &xmas, s, &WORK, &mut Blocks);
+        assert!(lit(&c) > hat, "neve em volta");
+        // os enfeites cabem na janela de todos os bichinhos
+        for season in [Season::Christmas, Season::NewYear, Season::Carnival, Season::Easter, Season::June, Season::Halloween] {
+            for (_, kind) in crate::sprite::KINDS {
+                let mut f = frame(500.0, None);
+                f.season = season;
+                f.kind = kind;
+                render(&mut c, &f, s, &WORK, &mut Blocks);
+                let top = (0..c.h).find(|&y| c.px[y * c.w..(y + 1) * c.w].iter().any(|p| *p >> 24 > 0)).unwrap();
+                assert!(top > 0, "{season:?} {kind:?} passa do topo");
+            }
+        }
+    }
 
     #[test]
     fn in_the_air_an_invisible_pad_makes_him_easier_to_catch() {

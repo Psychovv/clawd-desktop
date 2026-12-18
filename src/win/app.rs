@@ -443,6 +443,8 @@ struct App {
     /// Painel de configurações, quando aberto, e a última aba vista.
     panel: Option<PanelWin>,
     panel_tab: Tab,
+    /// Dia (AAAAMMDD) em que escolheu o enfeite e falou a frase da data.
+    season_day: u32,
 }
 
 enum UpdateMsg {
@@ -656,6 +658,7 @@ pub fn run() {
             newer: None,
             panel: None,
             panel_tab: Tab::Look,
+            season_day: 0,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -763,6 +766,7 @@ impl App {
                 }
             }
             self.calendar(now);
+            self.seasons(now, true);
             if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
                 let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
                 if let Some((text, action)) = self.saude.tick(local_now(), away) {
@@ -2419,7 +2423,29 @@ impl App {
             update_busy: self.update_busy,
             newer: self.newer.as_ref().map(|r| r.tag.clone()),
             juggle_best: self.cfg.record.juggle_best,
+            seasons: self.cfg.seasons,
+            season_now: if self.cfg.seasons { crate::season::of(local_now().day).name() } else { "" },
         }
+    }
+
+    /// Enfeite da época do ano em todos os Clawds daqui; uma vez por dia, a frase da data.
+    fn seasons(&mut self, now: u64, greet: bool) {
+        let day = local_now().day;
+        let season = if self.cfg.seasons { crate::season::of(day) } else { crate::season::Season::None };
+        // todo segundo: visitante que acabou de chegar também entra no clima
+        for b in self.bodies_mut() {
+            b.sim.season = season;
+        }
+        if day == self.season_day {
+            return;
+        }
+        self.season_day = day;
+        if greet && self.cfg.seasons {
+            if let Some(line) = crate::season::greeting(day) {
+                self.home.sim.chat(line, now);
+            }
+        }
+        self.redraw_panel(false);
     }
 
     /// Abre o painel (ou traz para a frente, se já estiver aberto).
@@ -2846,6 +2872,14 @@ fn panel_act(act: Act) {
             Switch::Saude => run_command(cmd::SAUDE),
             Switch::AutoVisit => run_command(cmd::AUTO_VISIT),
             Switch::Battle => run_command(cmd::BATTLE_MODE),
+            Switch::Seasons => {
+                with_app(|a| {
+                    a.cfg.seasons = !a.cfg.seasons;
+                    a.cfg.save();
+                    a.season_day = 0;
+                    a.seasons(a.now(), false);
+                });
+            }
         },
         Act::Practice(n) => run_command(match n {
             3 => cmd::PRACTICE3,

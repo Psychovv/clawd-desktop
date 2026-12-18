@@ -52,19 +52,21 @@ pub enum Tab {
     #[default]
     Look,
     Behavior,
+    Fun,
     Reminders,
     Online,
     Duel,
     System,
 }
 
-pub const TABS: [Tab; 6] = [Tab::Look, Tab::Behavior, Tab::Reminders, Tab::Online, Tab::Duel, Tab::System];
+pub const TABS: [Tab; 7] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Reminders, Tab::Online, Tab::Duel, Tab::System];
 
 impl Tab {
     pub fn name(self) -> &'static str {
         match self {
             Tab::Look => "Aparência",
             Tab::Behavior => "Comportamento",
+            Tab::Fun => "Diversão",
             Tab::Reminders => "Lembretes",
             Tab::Online => "Online",
             Tab::Duel => "Duelo",
@@ -76,6 +78,7 @@ impl Tab {
         match self {
             Tab::Look => "O bichinho, a cor, o tamanho e as skins que você liberou.",
             Tab::Behavior => "Como o Clawd se mexe e fala pela tela.",
+            Tab::Fun => "Brincadeiras, enfeites de época e seus recordes.",
             Tab::Reminders => "Avisos de ponto, água e reuniões.",
             Tab::Online => "Colegas na mesma rede: visitas, batalhas e duelos.",
             Tab::Duel => "Seu placar, o treino e os controles da luta.",
@@ -100,6 +103,7 @@ pub enum Switch {
     AutoVisit,
     Battle,
     Autostart,
+    Seasons,
 }
 
 /// O que um clique faz.
@@ -175,6 +179,9 @@ pub struct State {
     pub newer: Option<String>,
     /// Recorde de embaixadinhas.
     pub juggle_best: u32,
+    /// Enfeites de datas comemorativas e o de agora ("" quando não tem).
+    pub seasons: bool,
+    pub season_now: &'static str,
 }
 
 impl State {
@@ -193,6 +200,7 @@ impl State {
             Switch::AutoVisit => self.auto_visit,
             Switch::Battle => self.battle,
             Switch::Autostart => self.autostart,
+            Switch::Seasons => self.seasons,
         }
     }
 
@@ -526,6 +534,7 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, 
     match tab {
         Tab::Look => look(&mut cx, st),
         Tab::Behavior => behavior(&mut cx, st),
+        Tab::Fun => fun(&mut cx, st),
         Tab::Reminders => reminders(&mut cx, st),
         Tab::Online => online(&mut cx, st),
         Tab::Duel => duel(&mut cx, st),
@@ -715,8 +724,18 @@ fn behavior<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     for ((title, about, sw), y) in rows.into_iter().zip(ys) {
         cx.switch_row(y, ROW, title, about, sw, st.on(sw));
     }
-    let y = TOP + 6.0 * ROW + 24.0;
-    let ys = cx.card(y, &[ROW]);
+}
+
+fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    let season = if st.season_now.is_empty() { "Gorro no Natal, coelho na Páscoa, chapéu de palha em junho…".to_string() } else { format!("Agora: {}. Também tem Páscoa, festa junina, Halloween…", st.season_now) };
+    let rows = [("Datas comemorativas", season, Switch::Seasons)];
+    let ys = cx.card(TOP, &[ROW; 1]);
+    for ((title, about, sw), y) in rows.into_iter().zip(ys) {
+        cx.switch_row(y, ROW, title, &about, sw, st.on(sw));
+    }
+    let y = TOP + ROW + 26.0;
+    cx.section(y, "Recordes");
+    let ys = cx.card(y + 24.0, &[ROW]);
     let best = if st.juggle_best == 0 { "Ainda nenhuma".to_string() } else { plural(st.juggle_best, "seguida", "seguidas") };
     cx.label(ys[0], ROW, "Embaixadinhas", "Jogue ele para cima e pegue no ar antes de cair no chão.", CW - 160.0);
     let w = cx.measure(&best, 14.0, true).0;
@@ -928,6 +947,8 @@ mod tests {
             people: (0..5).map(|i| Peer { name: format!("Pessoa {i}"), detail: "192.168.0.2".into(), id: (i != 4).then_some(i) }).collect(),
             can_duel: true,
             record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0 },
+            seasons: true,
+            season_now: "Natal",
             newer: Some("2.0".into()),
             ..State::default()
         }
@@ -990,6 +1011,7 @@ mod tests {
         for sw in [Switch::Paused, Switch::Still, Switch::Monitors, Switch::Silent, Switch::Whip, Switch::React] {
             assert!(behavior.contains(&Act::Toggle(sw)));
         }
+        assert!(acts(Tab::Fun).contains(&Act::Toggle(Switch::Seasons)));
         let reminders = acts(Tab::Reminders);
         for sw in [Switch::Ponto, Switch::Saude, Switch::Meetings] {
             assert!(reminders.contains(&Act::Toggle(sw)));

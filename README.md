@@ -67,6 +67,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | --- | --- |
 | **Aparência** | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
 | **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes |
+| **Diversão** | enfeites de datas comemorativas, brincadeiras e os seus recordes (embaixadinhas…) |
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) |
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Duelo** | seu placar, o título, o treino contra o computador e os controles |
@@ -99,7 +100,7 @@ nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só
   Cada pegada conta ("1!", "2!", "3! embaixadinha!"); com 5 seguidas saem risquinhos de velocidade e,
   quando ele cai, conta quantas fez. Recorde novo ou 5 seguidas: ele comemora; 10 ou mais: dança. No ar
   ele fica mais fácil de pegar (dá para clicar um pouco em volta dele). O recorde aparece no painel,
-  aba **Comportamento**, e 15 seguidas liberam a skin **Moicano**.
+  aba **Diversão**, e 15 seguidas liberam a skin **Moicano**.
 - **Botão direito** abre o menu rápido (o resto fica no painel, clicando no ícone).
 - **Silencioso**: ele para de falar sozinho e de comentar o que os agentes fazem. Ainda responde quando
   você mexe nele e avisa quando o agente precisa de você.
@@ -119,6 +120,23 @@ nem biblioteca de interface, então o `clawd.exe` continua pequeno. A janela só
 - **Chicote** (de brincadeira): o cursor vira um chicotinho em cima dele e o clique dá uma chicotada.
   Ele leva um susto, reclama ("ai! vou mais rápido!") e volta ao que fazia bem mais rápido por uns
   12 segundos, com risquinhos de velocidade.
+
+### Datas comemorativas 🎄
+
+Ligado por padrão (painel, aba **Diversão**). Ele se enfeita conforme a época:
+
+| Quando | Enfeite |
+| --- | --- |
+| Dezembro | gorro de Papai Noel e neve caindo de leve em volta dele |
+| 31/12 e 1º/1 | chapéu de festa e confete |
+| Carnaval (sábado até a Quarta de Cinzas) | plumas e confete |
+| Semana da Páscoa | orelhas de coelho |
+| Junho | chapéu de palha de festa junina |
+| Última semana de outubro | chapéu de bruxa |
+
+Nos dias especiais (véspera de Natal, Natal, Réveillon, Ano Novo, Páscoa, Carnaval, São João, Halloween)
+ele fala uma frase quando o dia começa. A coroa e o moicano ficam no lugar do chapéu. Com **Ficar parado**
+ligado não cai neve nem confete.
 
 Com mais de um monitor, de vez em quando ele dá um pulão para o monitor do lado. Dá para desligar em
 **Pular entre monitores**.
@@ -372,8 +390,9 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre dois Clawds: pega-pega, pedra-papel-tesoura e pula-sela |
-| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py` | Gera os GIFs deste README a partir da simulação |
+| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
+| `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |
 | `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |

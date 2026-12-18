@@ -12,7 +12,7 @@ use crate::canvas::{Canvas, Mask};
 use crate::geom::Rect;
 use crate::play::{Game, Play};
 use crate::render::{self, TextRaster};
-use crate::sim::{self, Desktop, Sim, Win};
+use crate::sim::{self, Desktop, Frame, Sim, Win};
 use crate::sprite;
 
 const SCALE: f32 = 3.0;
@@ -505,6 +505,9 @@ fn duel_preview() {
                 tag: None,
                 hp: Some(f.hp),
                 catch_pad: false,
+                season: crate::season::Season::None,
+                fall: false,
+                clock: t,
             };
             let mut fc = Canvas::new(1, 1);
             let work = Rect::new(0.0, 0.0, w as f32, floor);
@@ -574,11 +577,14 @@ fn panel_preview() {
         can_duel: true,
         autostart: true,
         juggle_best: 11,
+        seasons: true,
+        season_now: "Natal 🎄",
         ..State::default()
     };
     let hover = [
         (Tab::Look, Some(Act::Skin(3))),
         (Tab::Behavior, Some(Act::Toggle(Switch::Silent))),
+        (Tab::Fun, None),
         (Tab::Reminders, None),
         (Tab::Online, Some(Act::Duel(1))),
         (Tab::Duel, Some(Act::Practice(3))),
@@ -618,4 +624,75 @@ fn panel_preview() {
     std::fs::write(format!("{dir}/panel.json"), serde_json::json!({"w": w, "h": h, "tabs": names}).to_string()).unwrap();
     let bin: Vec<u8> = shots.into_iter().flat_map(|(_, b)| b).collect();
     std::fs::write(format!("{dir}/panel.bin"), bin).unwrap();
+}
+
+/* ---------- Folha de visuais (enfeites, acessórios) ---------- */
+
+/// Desenha várias versões do Clawd lado a lado numa imagem só (sem texto), para conferir os
+/// enfeites: `CLAWD_SHEET=arquivo.rgba cargo test sheet_preview -- --ignored`, e depois
+/// `python3 tools/sheet_png.py arquivo.rgba saída.png`.
+#[test]
+#[ignore]
+fn sheet_preview() {
+    use crate::season::Season;
+    let Ok(out) = std::env::var("CLAWD_SHEET") else { return };
+    let scale = 6.0;
+    let mut looks: Vec<Frame> = Vec::new();
+    let base = |kind, action, t| Frame {
+        x: 0.0,
+        feet: 0.0,
+        action,
+        t,
+        flip: false,
+        eyes: (0.0, 0.0),
+        bubble: None,
+        turbo: false,
+        body: sprite::ORANGE,
+        kind,
+        skin: sprite::Skin::None,
+        tag: None,
+        hp: None,
+        catch_pad: false,
+        season: Season::None,
+        fall: false,
+        clock: 0,
+    };
+    for kind in [sprite::Kind::Clawd, sprite::Kind::Cat] {
+        for (i, season) in [Season::Christmas, Season::NewYear, Season::Carnival, Season::Easter, Season::June, Season::Halloween].into_iter().enumerate() {
+            let mut f = base(kind, Action::Idle, 400 * i as u64);
+            f.season = season;
+            f.fall = season.fall().is_some();
+            f.clock = 3000 + 700 * i as u64;
+            looks.push(f);
+        }
+    }
+    sheet(&out, &looks, scale, 6);
+}
+
+/// Junta os quadros numa grade e grava `largura, altura` (u32) seguidos dos pixels ARGB.
+fn sheet(out: &str, frames: &[Frame], scale: f32, cols: usize) {
+    let work = Rect::new(-2000.0, -2000.0, 2000.0, 2000.0);
+    let shots: Vec<Canvas> = frames
+        .iter()
+        .map(|f| {
+            let mut c = Canvas::new(1, 1);
+            render::render(&mut c, f, scale, &work, &mut NoText);
+            c
+        })
+        .collect();
+    let (cw, ch) = (shots.iter().map(|c| c.w).max().unwrap_or(1) + 16, shots.iter().map(|c| c.h).max().unwrap_or(1) + 16);
+    let rows = frames.len().div_ceil(cols);
+    let mut all = Canvas::new(cw * cols, ch * rows);
+    all.px.fill(0xff2a2540);
+    for (i, c) in shots.iter().enumerate() {
+        let (x, y) = ((i % cols) * cw + (cw - c.w) / 2, (i / cols) * ch + (ch - c.h) - 8);
+        all.draw_over(c, x as i32, y as i32);
+    }
+    let mut bytes = Vec::with_capacity(8 + all.px.len() * 4);
+    bytes.extend_from_slice(&(all.w as u32).to_le_bytes());
+    bytes.extend_from_slice(&(all.h as u32).to_le_bytes());
+    for p in &all.px {
+        bytes.extend_from_slice(&p.to_le_bytes());
+    }
+    std::fs::write(out, bytes).unwrap();
 }

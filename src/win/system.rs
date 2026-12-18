@@ -48,6 +48,8 @@ pub struct Config {
     pub skin: crate::sprite::Skin,
     /// Vitórias e derrotas nos duelos.
     pub record: crate::skins::Record,
+    /// Enfeites de datas comemorativas (gorro no Natal…).
+    pub seasons: bool,
 }
 
 impl Config {
@@ -81,6 +83,7 @@ impl Config {
             color: v["color"].as_u64().filter(|&c| (c as usize) < crate::sprite::COLORS.len()).unwrap_or(0) as u8,
             kind: crate::sprite::Kind::from_id(v["pet"].as_str().unwrap_or("")),
             battle: v["battle"].as_bool().unwrap_or(false),
+            seasons: v["seasons"].as_bool().unwrap_or(true),
             record: {
                 let n = |k: &str| v["duels"][k].as_u64().unwrap_or(0).min(1_000_000) as u32;
                 let juggle_best = v["juggle_best"].as_u64().unwrap_or(0).min(1_000_000) as u32;
@@ -97,7 +100,7 @@ impl Config {
         let _ = std::fs::create_dir_all(crate::app_dir());
         let r = &self.record;
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak });
-        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best });
+        let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons });
         let _ = std::fs::write(Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default());
     }
 }

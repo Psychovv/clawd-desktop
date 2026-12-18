@@ -498,6 +498,11 @@ pub struct Frame<'a> {
     pub hp: Option<f32>,
     /// Voando depois de um arremesso: área de pegar maior em volta dele (invisível).
     pub catch_pad: bool,
+    /// Enfeite da época do ano e se cai neve/confete em volta dele.
+    pub season: crate::season::Season,
+    pub fall: bool,
+    /// Relógio que não volta a zero a cada ação (ms), para o que cai em volta.
+    pub clock: u64,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -638,6 +643,8 @@ pub struct Sim {
     /// Melhor sequência de embaixadinhas (o app guarda no config) e se acabou de mudar.
     pub juggle_best: u32,
     juggle_new_best: bool,
+    /// Enfeite da época do ano (o app escolhe pela data).
+    pub season: crate::season::Season,
     host_try_at: u64,
     /// Ir para o terminal do agente assim que der (janela nova do Claude, sessão começando).
     seek_host: bool,
@@ -721,6 +728,7 @@ impl Sim {
             land_cheer: None,
             juggle_best: 0,
             juggle_new_best: false,
+            season: crate::season::Season::None,
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
@@ -781,6 +789,9 @@ impl Sim {
             tag: self.tag.as_deref(),
             hp: self.hp,
             catch_pad: self.action == Action::Fall && self.drag.is_none() && !self.fight,
+            season: self.season,
+            fall: !self.reduced_motion && !self.fight && self.season.fall().is_some(),
+            clock: self.now,
         }
     }
 
