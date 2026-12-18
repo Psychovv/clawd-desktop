@@ -86,10 +86,12 @@ pub enum Skin {
     Crown,
     /// O corpo inteiro dourado e brilhando.
     Gold,
+    /// Louros e medalha: só para quem ganhou um torneio.
+    Champion,
 }
 
 /// Todas, na ordem em que vão sendo liberadas.
-pub const SKINS: [Skin; 7] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Mohawk, Skin::Crown, Skin::Gold];
+pub const SKINS: [Skin; 8] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Mohawk, Skin::Crown, Skin::Gold, Skin::Champion];
 
 /// Dourado das skins.
 const GOLD: u32 = 0xffe8b923;
@@ -106,6 +108,7 @@ impl Skin {
             Skin::Mohawk => "moicano",
             Skin::Crown => "coroa",
             Skin::Gold => "dourado",
+            Skin::Champion => "campeao",
         }
     }
 
@@ -123,6 +126,7 @@ impl Skin {
             Skin::Mohawk => "Moicano",
             Skin::Crown => "Coroa",
             Skin::Gold => "Dourado",
+            Skin::Champion => "Campeão",
         }
     }
 
@@ -1077,6 +1081,21 @@ fn wear_head(pt: &mut Painter, t: u64, up: f32) {
             pt.rect(9.6, y(4.4), 0.8, 0.8, 0xffef4444);
             if ph(t, 1600, 0) < 0.12 {
                 pt.rect(13.0, y(2.0), 1.0, 1.0, 0xffffffff);
+            }
+        }
+        Skin::Champion => {
+            // coroa de louros dos lados da cabeça e a medalha no peito
+            let (leaf, dark) = (0xff65a30d, 0xff3f6212);
+            for (x, yy) in [(4.0, 6.0), (3.5, 7.5), (4.5, 4.8), (15.0, 6.0), (15.5, 7.5), (14.5, 4.8)] {
+                pt.rect(x, y(yy), 1.2, 1.0, leaf);
+            }
+            pt.rect(5.5, y(4.2), 1.0, 0.8, dark);
+            pt.rect(13.5, y(4.2), 1.0, 0.8, dark);
+            pt.rect(8.6, 9.5, 0.8, 1.2, 0xff2563eb);
+            pt.rect(10.6, 9.5, 0.8, 1.2, 0xffdc2626);
+            pt.rect(9.0, 10.6, 2.0, 1.8, GOLD);
+            if ph(t, 1800, 0) < 0.12 {
+                pt.rect(10.4, 10.8, 0.6, 0.6, 0xffffffff);
             }
         }
         _ => {}

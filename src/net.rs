@@ -95,6 +95,22 @@ pub enum Msg {
     DuelInput { id: u64, n: u32, input: Input },
     /// A luta como está agora, de quem convidou para o outro (sem confirmação).
     DuelState { id: u64, n: u32, view: View },
+    /// Placar para o ranking da equipe e, se estiver duelando como anfitrião, contra quem.
+    Board { id: u64, board: Board, duel: Option<(u64, u64)> },
+    /// Quero assistir ao seu duelo (repete enquanto assiste).
+    Watch { id: u64 },
+    /// Quem está lutando (para quem assiste): nomes e visual.
+    DuelInfo { id: u64, names: [String; 2], looks: [Option<Look>; 2] },
+}
+
+/// Recordes de cada um, para o ranking da equipe.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Board {
+    pub wins: u32,
+    pub juggle: u32,
+    pub hoop: u32,
+    pub duo: u32,
+    pub titles: u32,
 }
 
 /// Nome que dá para mostrar: sem caracteres de controle, curto.
@@ -348,6 +364,21 @@ pub fn encode(m: &Msg) -> String {
             v["n"] = json!(n);
             v
         }
+        Msg::Board { id, board: b, duel } => {
+            let mut v = json!({ "t": "board", "id": id_str(id), "s": [b.wins, b.juggle, b.hoop, b.duo, b.titles] });
+            if let Some((x, y)) = duel {
+                v["d"] = json!([id_str(x), id_str(y)]);
+            }
+            v
+        }
+        Msg::Watch { id } => json!({ "t": "watch", "id": id_str(id) }),
+        Msg::DuelInfo { id, names, looks } => {
+            let mut a = json!({ "name": names[0] });
+            let mut b = json!({ "name": names[1] });
+            look_into(&mut a, &looks[0]);
+            look_into(&mut b, &looks[1]);
+            json!({ "t": "duel-info", "id": id_str(id), "a": a, "b": b })
+        }
     };
     v.to_string()
 }
@@ -402,6 +433,22 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
         "duel-quit" => Msg::DuelQuit { id, seq: seq()? },
         "di" => Msg::DuelInput { id, n: v.get("n")?.as_u64()? as u32, input: input_from(&v)? },
         "ds" => Msg::DuelState { id, n: v.get("n")?.as_u64()? as u32, view: view_from(&v)? },
+        "board" => {
+            let s = v.get("s")?.as_array()?;
+            let n = |i: usize| s.get(i).and_then(Value::as_u64).unwrap_or(0).min(1_000_000) as u32;
+            let duel = v.get("d").and_then(Value::as_array).and_then(|d| Some((d.first()?.as_str()?.parse().ok()?, d.get(1)?.as_str()?.parse().ok()?)));
+            Msg::Board { id, board: Board { wins: n(0), juggle: n(1), hoop: n(2), duo: n(3), titles: n(4) }, duel }
+        }
+        "watch" => Msg::Watch { id },
+        "duel-info" => {
+            let side = |k: &str| -> Option<(String, Option<Look>)> {
+                let x = v.get(k)?;
+                Some((clean(x.get("name")?.as_str()?, MAX_NAME), look_from(x)))
+            };
+            let (a, la) = side("a")?;
+            let (b, lb) = side("b")?;
+            Msg::DuelInfo { id, names: [a, b], looks: [la, lb] }
+        }
         _ => return None,
     })
 }
@@ -432,6 +479,9 @@ pub struct Peer {
     /// De quem são os Clawds visitando esse colega (pelo último "oi"), e quando chegou.
     pub hosting: Option<Vec<u64>>,
     pub hosting_at: u64,
+    /// Recordes (para o ranking) e o duelo que está rodando lá (anfitrião, convidado).
+    pub board: Option<Board>,
+    pub duel: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -462,6 +512,10 @@ pub enum Event {
     DuelQuit { from: Peer },
     DuelInput { from: Peer, n: u32, input: Input },
     DuelState { from: Peer, n: u32, view: View },
+    /// Um colega quer assistir ao seu duelo.
+    Watch { from: Peer },
+    /// Quem está lutando no duelo que você assiste.
+    DuelInfo { from: Peer, names: [String; 2], looks: [Option<Look>; 2] },
 }
 
 struct Pending {
@@ -493,6 +547,9 @@ pub struct Lan {
     pending: Vec<Pending>,
     seen: Vec<(u64, u64)>,
     hello_at: u64,
+    /// Seus recordes e o duelo que você está hospedando (vão junto com o "oi").
+    pub board: Board,
+    pub dueling: Option<(u64, u64)>,
 }
 
 impl Lan {
@@ -515,6 +572,8 @@ impl Lan {
             pending: Vec::new(),
             seen: Vec::new(),
             hello_at: 0,
+            board: Board::default(),
+            dueling: None,
         })
     }
 
@@ -634,6 +693,19 @@ impl Lan {
         }
     }
 
+    /// Pede para assistir ao duelo de `to` (repita a cada 2 s enquanto assiste).
+    pub fn watch(&self, to: u64) {
+        if let Some(p) = self.peer(to) {
+            self.send_to(p.addr, &Msg::Watch { id: self.id });
+        }
+    }
+
+    pub fn send_duel_info(&self, to: u64, names: [String; 2], looks: [Option<Look>; 2]) {
+        if let Some(p) = self.peer(to) {
+            self.send_to(p.addr, &Msg::DuelInfo { id: self.id, names, looks });
+        }
+    }
+
     pub fn say(&self, to: u64, text: &str) {
         if let Some(p) = self.peer(to) {
             self.send_to(p.addr, &Msg::Say { id: self.id, text: clean(text, MAX_TEXT) });
@@ -666,6 +738,10 @@ impl Lan {
             targets.dedup();
             for addr in targets {
                 self.send_to(addr, &hi);
+            }
+            let board = Msg::Board { id: self.id, board: self.board, duel: self.dueling };
+            for p in &self.peers {
+                self.send_to(p.addr, &board);
             }
         }
 
@@ -713,7 +789,10 @@ impl Lan {
             | Msg::DuelReply { id, .. }
             | Msg::DuelQuit { id, .. }
             | Msg::DuelInput { id, .. }
-            | Msg::DuelState { id, .. } => *id,
+            | Msg::DuelState { id, .. }
+            | Msg::Board { id, .. }
+            | Msg::Watch { id }
+            | Msg::DuelInfo { id, .. } => *id,
         };
         if id == self.id {
             return;
@@ -738,6 +817,10 @@ impl Lan {
                         p.hosting_at = now;
                     }
                 }
+                if let Msg::Board { board, duel, .. } = &msg {
+                    p.board = Some(*board);
+                    p.duel = *duel;
+                }
                 p.clone()
             }
             None => {
@@ -750,7 +833,7 @@ impl Lan {
                     _ => None,
                 };
                 let hosting_at = if hosting.is_some() { now } else { 0 };
-                let p = Peer { id, name, addr: src, last_seen: now, hosting, hosting_at };
+                let p = Peer { id, name, addr: src, last_seen: now, hosting, hosting_at, board: None, duel: None };
                 self.gone.retain(|g| g.id != id);
                 self.peers.push(p.clone());
                 events.push(Event::PeerUp(p.clone()));
@@ -806,7 +889,9 @@ impl Lan {
             Msg::Say { text, .. } => events.push(Event::Say { from: peer, text }),
             Msg::Recall { .. } => events.push(Event::Recall { from: peer }),
             Msg::Ack { seq, .. } => self.pending.retain(|p| !(p.to == id && p.seq == seq)),
-            Msg::Hi { .. } | Msg::Bye { .. } => {}
+            Msg::Watch { .. } => events.push(Event::Watch { from: peer }),
+            Msg::DuelInfo { names, looks, .. } => events.push(Event::DuelInfo { from: peer, names, looks }),
+            Msg::Hi { .. } | Msg::Bye { .. } | Msg::Board { .. } => {}
         }
     }
 }
@@ -823,6 +908,10 @@ mod tests {
             Msg::Hi { id: 1, name: "Vini".into(), hosting: None },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![u64::MAX, 7]) },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![]) },
+            Msg::Board { id: 3, board: Board { wins: 4, juggle: 15, hoop: 3, duo: 9, titles: 1 }, duel: Some((3, u64::MAX)) },
+            Msg::Board { id: 3, board: Board::default(), duel: None },
+            Msg::Watch { id: 8 },
+            Msg::DuelInfo { id: 8, names: ["Ana".into(), "Bruno".into()], looks: [None, Some(Look { color: 0xff5b8def, size: 3, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Champion, wins: 2 })] },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
             Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31 }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },

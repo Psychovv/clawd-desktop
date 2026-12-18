@@ -19,6 +19,8 @@ pub struct Record {
     pub best_streak: u32,
     /// Recorde de embaixadinhas (pegar o Clawd no ar seguidas vezes).
     pub juggle_best: u32,
+    /// Torneios ganhos.
+    pub titles: u32,
 }
 
 /// Como acabou um duelo, do seu lado.
@@ -37,6 +39,8 @@ pub enum Need {
     Streak(u32),
     /// Embaixadinhas seguidas.
     Juggles(u32),
+    /// Torneios ganhos.
+    Titles(u32),
 }
 
 pub fn need(skin: Skin) -> Option<Need> {
@@ -49,6 +53,7 @@ pub fn need(skin: Skin) -> Option<Need> {
         Skin::Mohawk => Need::Juggles(15),
         Skin::Crown => Need::Wins(25),
         Skin::Gold => Need::Wins(50),
+        Skin::Champion => Need::Titles(1),
     })
 }
 
@@ -60,6 +65,7 @@ impl Record {
             Some(Need::Wins(n)) => self.wins >= n,
             Some(Need::Streak(n)) => self.best_streak >= n,
             Some(Need::Juggles(n)) => self.juggle_best >= n,
+            Some(Need::Titles(n)) => self.titles >= n,
         }
     }
 
@@ -93,6 +99,7 @@ impl Record {
             Need::Wins(k) => (self.wins, k, "vitórias"),
             Need::Streak(k) => (self.streak, k, "seguidas"),
             Need::Juggles(k) => (self.juggle_best, k, "no ar"),
+            Need::Titles(k) => (self.titles, k, "torneio"),
         })
     }
 }

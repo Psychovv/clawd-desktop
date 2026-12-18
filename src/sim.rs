@@ -955,9 +955,9 @@ impl Sim {
         self.peek_behind = None;
         self.climb_plan = None;
         let senses = self.senses;
-        if senses.meeting {
-            // reunião: quietinho, de gravata
-            let quiet = [Action::Idle, Action::Read, Action::Checklist, Action::Look];
+        if senses.meeting || senses.quiet {
+            // reunião (de gravata) ou modo foco: quietinho
+            let quiet = if senses.meeting { [Action::Idle, Action::Read, Action::Checklist, Action::Look] } else { [Action::Computer, Action::Read, Action::Computer, Action::Checklist] };
             let a = quiet[(now / 13 % quiet.len() as u64) as usize];
             self.start(if Some(a) == self.prev { Action::Idle } else { a }, now);
             return true;
@@ -1091,7 +1091,7 @@ impl Sim {
     /// janela que você está usando (só tampar um pedaço, quando você não está digitando), nem em
     /// reunião, nem com você longe.
     fn mischief(&mut self, d: &impl Desktop, now: u64) -> bool {
-        if !self.troll || now < self.troll_at || self.senses.meeting || d.idle_ms() > 60_000 || self.reduced_motion || self.then.is_some() {
+        if !self.troll || now < self.troll_at || self.senses.meeting || self.senses.quiet || d.idle_ms() > 60_000 || self.reduced_motion || self.then.is_some() {
             return false;
         }
         self.troll_at = now + 5 * 60_000 + (self.rng.next() * 7.0 * 60_000.0) as u64;
@@ -1354,7 +1354,7 @@ impl Sim {
 
     /// Fala por conta própria (o silencioso cala isto).
     pub fn chat(&mut self, text: &str, now: u64) {
-        if !self.silent && !self.senses.meeting {
+        if !self.silent && !self.senses.meeting && !self.senses.quiet {
             self.say(text, now);
         }
     }
@@ -1448,7 +1448,7 @@ impl Sim {
     }
 
     /// Livre para reagir a outro Clawd (tirar satisfação, ajudar, fugir).
-    fn free(&self) -> bool {
+    pub fn free(&self) -> bool {
         !self.fight
             && !self.away
             && self.drag.is_none()
@@ -1961,7 +1961,6 @@ impl Sim {
     }
 
     /// Embaixadinhas seguidas agora (0 fora de uma sequência).
-    #[cfg(test)]
     pub fn juggles(&self) -> u32 {
         self.juggles
     }

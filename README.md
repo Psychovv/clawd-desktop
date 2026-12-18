@@ -66,12 +66,15 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | Aba | O que tem |
 | --- | --- |
 | **Aparência** | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
-| **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes |
+| **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
 | **Diversão** | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
-| **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) |
+| **Coleção** | as coisinhas que ele achou pela tela |
+| **Conquistas** | as 18 medalhas, ganhas e por ganhar |
+| **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) e o modo foco (pomodoro) |
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
-| **Duelo** | seu placar, o título, o treino contra o computador e os controles |
-| **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização e fechar o Clawd |
+| **Equipe** | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
+| **Duelo** | seu placar, o título, o treino contra o computador, o torneio e os controles |
+| **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
 
 ![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
 
@@ -80,7 +83,9 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 
 ![Aba Comportamento](docs/painel-comportamento.png)
 ![Aba Lembretes](docs/painel-lembretes.png)
+![Aba Conquistas](docs/painel-conquistas.png)
 ![Aba Online](docs/painel-online.png)
+![Aba Equipe](docs/painel-equipe.png)
 ![Aba Duelo](docs/painel-duelo.png)
 ![Aba Sistema](docs/painel-sistema.png)
 
@@ -208,6 +213,25 @@ Regras: nunca fecha nada, nunca clica dentro de app, nunca mexe na janela que vo
 tampa um pedaço), nunca em reunião nem com app em tela cheia, nem com botão do mouse apertado.
 **Clicar nele desfaz tudo**: as janelas minimizadas voltam e as empurradas voltam para o lugar
 (desligar o modo troll também desfaz).
+
+### Conquistas 🏅
+
+Dezoito medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
+vezes, 10 recados, 10 visitas, 20 biscoitos, primeiro duelo, 50 vitórias, 15 embaixadinhas, 5 cestas
+seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros…
+Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Conquistas**.
+
+### Sons 🔊
+
+**Desligados por padrão** (painel, aba **Comportamento**). Ligados, tocam barulhinhos curtos: cada
+toque da embaixadinha (mais agudo a cada toque), cesta, golpe no duelo e recorde batido. Os sons são
+gerados pelo próprio Clawd, sem arquivos.
+
+### Modo foco 🍅
+
+No painel, aba **Lembretes**, **Começar**: 25 minutos em que ele fica quietinho trabalhando junto (no
+computador ou lendo), sem balões nem travessuras. Depois chama para a pausa ("pausa! ☕ 5
+minutinhos") e, 5 minutos depois, para voltar. **Parar** desliga quando quiser.
 
 ### Datas comemorativas 🎄
 
@@ -392,6 +416,7 @@ com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na
 | Moicano | fazer 15 embaixadinhas seguidas (veja em **Mexendo com ele**) |
 | Coroa | vencer 25 duelos |
 | Dourado | vencer 50 duelos |
+| Campeão (louros e medalha) | ganhar um torneio (veja **Equipe e torneio**) |
 
 As vitórias contra colegas também dão um título que aparece no placar do duelo: **Novato** (1), **Briguento** (3),
 **Lutador** (10), **Faixa preta** (25) e **Lenda** (50). O placar fica salvo junto com as outras
@@ -418,6 +443,23 @@ Mais coisas:
   em poucos segundos. **Chamar meu Clawd de volta** também traz ele em no máximo 6 segundos.
 - Usa a porta UDP 47474. Só funciona na mesma rede local, nada passa pela internet. Desligado por padrão.
 
+### Equipe e torneio 🏆
+
+Com o modo online ligado, a aba **Equipe** mostra o placar de todo mundo na rede: vitórias no duelo,
+recorde de embaixadinhas e de cestas seguidas (🏆 para quem já ganhou torneio). Quando um colega bate
+o seu recorde de embaixadinhas, o seu Clawd conta ("Ana bateu seu recorde de embaixadinhas: 18!").
+
+**Torneio** (aba **Duelo**, 4 ou 8 lutadores): mata-mata com os colegas online, completado com robôs
+quando falta gente. As suas lutas são em melhor de 3: contra um colega, ele recebe o convite (se não
+aceitar em 30 s, é **W.O.**); contra um robô, é um treino. As lutas entre os outros são sorteadas
+(quem tem mais vitórias tem mais chance). Ganhou o torneio: título no placar e a skin **Campeão**.
+
+### Assistir a um duelo 🍿
+
+Se dois colegas estão duelando, aparece **Assistir** ao lado do nome na aba **Equipe**. O ringue
+abre na sua tela com a luta ao vivo (vinda do PC de quem convidou) e o seu Clawd pega a pipoca.
+**Esc** no ringue ou **Parar de assistir** fecha. Quem está lutando vê "fulano está assistindo! 🍿".
+
 ## Agentes de IA
 
 | Agente | O que o Clawd mostra |
@@ -425,6 +467,9 @@ Mais coisas:
 | Claude Code | Vai para cima do terminal (ou do app Claude) e trabalha junto: computador para comandos e edições, lupa para leitura, telescópio para pesquisa na web, malabares para subagentes, prancheta para a lista de tarefas. Acena e chama quando o Claude precisa da sua permissão e comemora quando termina. |
 | Cursor | Programa no computador enquanto o agente edita arquivos e comemora quando ele termina. |
 | Codex | Comemora quando o Codex termina um turno. |
+
+**Resumo do dia**: às 18h ele conta quanto o agente trabalhou hoje ("resumo do dia: o agente trabalhou
+3h20, 7 tarefas, pediu permissão 4 vezes 📊"). O resumo também fica na aba **Sistema**.
 
 ### O que o "Conectar agentes" faz
 
@@ -501,9 +546,13 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/memory.rs` | De quem ele lembra: carinhos, arremessos, visitas, saudade e o melhor amigo |
 | `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |
 | `src/skins.rs` | As skins do duelo: o placar de vitórias, o que libera cada uma e os títulos |
+| `src/tourney.rs` | O torneio: chaveamento com colegas e robôs, resultados e campeão |
+| `src/achievements.rs` | As conquistas: o que vale cada medalha |
+| `src/summary.rs` | O resumo do dia do agente: tempo trabalhando, tarefas e pedidos de permissão |
+| `src/sound.rs` | Os sons, gerados na hora (WAV) |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
-| `src/net.rs` | Modo online: colegas na rede, visitas, recados e as mensagens do duelo |
+| `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
 | `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |

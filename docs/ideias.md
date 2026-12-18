@@ -99,17 +99,17 @@ aniversários, tchau ao desligar.
   - **Extensão do navegador**: o mais preciso, mas precisa instalar.
 - **Empurrar janelas** de leve ao andar contra elas (só se você ligar).
 
-## Com os colegas
+## Com os colegas (feito ✅)
 
 - **Ranking da equipe**: vitórias no duelo e recorde de embaixadinhas de todo mundo, e aviso quando
   alguém bate o seu recorde.
 - **Torneio de duelo** (chaveamento de 4 ou 8) com skin exclusiva para o campeão.
 - **Espectador**: assistir ao duelo de dois colegas.
 
-## Outras
+## Outras (feito ✅)
 
-- **Conquistas**: medalhas no painel ("100 carinhos", "primeiro duelo", "10 recados"); algumas
-  liberam skins.
+- **Conquistas**: medalhas no painel ("100 carinhos", "primeiro duelo", "10 recados"); o torneio
+  libera a skin Campeão.
 - **Sons opcionais** (desligados por padrão): embaixadinha, soco, recorde.
 - **Modo foco (pomodoro)**: trabalha junto em silêncio por 25 minutos e chama para a pausa.
 - **Resumo do dia do agente**: quanto o Claude Code trabalhou e quantas vezes pediu permissão.

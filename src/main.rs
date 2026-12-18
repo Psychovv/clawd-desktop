@@ -6,6 +6,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod achievements;
 mod agents;
 mod battle;
 mod agenda;
@@ -31,8 +32,11 @@ mod senses;
 mod setup;
 mod sim;
 mod skins;
+mod sound;
 mod sprite;
+mod summary;
 mod toys;
+mod tourney;
 mod teams;
 mod update;
 #[cfg(windows)]

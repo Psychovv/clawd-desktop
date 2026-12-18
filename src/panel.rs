@@ -57,10 +57,12 @@ pub enum Tab {
     Reminders,
     Online,
     Duel,
+    Team,
+    Medals,
     System,
 }
 
-pub const TABS: [Tab; 8] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Collection, Tab::Reminders, Tab::Online, Tab::Duel, Tab::System];
+pub const TABS: [Tab; 10] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Collection, Tab::Medals, Tab::Reminders, Tab::Online, Tab::Team, Tab::Duel, Tab::System];
 
 impl Tab {
     pub fn name(self) -> &'static str {
@@ -72,6 +74,8 @@ impl Tab {
             Tab::Reminders => "Lembretes",
             Tab::Online => "Online",
             Tab::Duel => "Duelo",
+            Tab::Team => "Equipe",
+            Tab::Medals => "Conquistas",
             Tab::System => "Sistema",
         }
     }
@@ -84,7 +88,9 @@ impl Tab {
             Tab::Collection => "Coisinhas que ele achou pela tela.",
             Tab::Reminders => "Avisos de ponto, água e reuniões.",
             Tab::Online => "Colegas na mesma rede: visitas, batalhas e duelos.",
-            Tab::Duel => "Seu placar, o treino e os controles da luta.",
+            Tab::Duel => "Seu placar, o treino, o torneio e os controles da luta.",
+            Tab::Team => "O placar dos colegas na rede. Dá para assistir aos duelos deles.",
+            Tab::Medals => "Medalhas pelas coisas que vocês fazem juntos.",
             Tab::System => "Agentes de IA, inicialização e atualizações.",
         }
     }
@@ -109,6 +115,7 @@ pub enum Switch {
     Seasons,
     Castle,
     Troll,
+    Sounds,
 }
 
 /// O que um clique faz.
@@ -141,6 +148,26 @@ pub enum Act {
     Cookie,
     /// Pôr ou tirar a cesta de basquete.
     Hoop,
+    /// Torneio de 4 ou 8 (0 = sair do torneio).
+    Tourney(u8),
+    /// Assistir ao duelo de um colega (0 = parar de assistir).
+    Watch(u64),
+    /// Começar ou parar o modo foco (pomodoro).
+    Focus,
+}
+
+/// Uma linha do placar da equipe.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TeamRow {
+    pub name: String,
+    pub wins: u32,
+    pub juggle: u32,
+    pub hoop: u32,
+    pub titles: u32,
+    /// É você.
+    pub me: bool,
+    /// Está num duelo que dá para assistir (id de quem roda o duelo).
+    pub watch: Option<u64>,
 }
 
 /// Um colega na lista do painel.
@@ -209,6 +236,20 @@ pub struct State {
     pub castle: bool,
     pub castle_level: u8,
     pub troll: bool,
+    pub sounds: bool,
+    /// Placar da equipe (você incluído), do mais vitorioso para o menos.
+    pub team: Vec<TeamRow>,
+    /// Assistindo a um duelo agora.
+    pub watching: bool,
+    /// Como está o torneio ("" sem torneio) e se ainda está rolando.
+    pub tourney: String,
+    pub tourney_on: bool,
+    /// Conquistas ganhas (ids de `achievements::ALL`).
+    pub achieved: Vec<String>,
+    /// Modo foco: trabalhando (true) ou na pausa, e segundos que faltam.
+    pub focus: Option<(bool, u64)>,
+    /// Resumo do dia dos agentes ("" sem nada ainda).
+    pub agent_line: String,
 }
 
 impl State {
@@ -230,6 +271,7 @@ impl State {
             Switch::Seasons => self.seasons,
             Switch::Castle => self.castle,
             Switch::Troll => self.troll,
+            Switch::Sounds => self.sounds,
         }
     }
 
@@ -568,6 +610,8 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, 
         Tab::Reminders => reminders(&mut cx, st),
         Tab::Online => online(&mut cx, st),
         Tab::Duel => duel(&mut cx, st),
+        Tab::Team => team(&mut cx, st),
+        Tab::Medals => medals(&mut cx, st),
         Tab::System => system(&mut cx, st),
     }
     cx.hits
@@ -688,7 +732,7 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     );
     cx.write(&summary, CX + 2.0, sy + 22.0, 12.0, MUTED, false, Some(CW));
 
-    let (cols, gap) = (4usize, 10.0);
+    let (cols, gap) = (5usize, 8.0);
     let tw = (CW - gap * (cols as f32 - 1.0)) / cols as f32;
     let th = 92.0;
     let top = sy + 44.0;
@@ -737,7 +781,7 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     }
 }
 
-fn plural(n: u32, one: &str, many: &str) -> String {
+pub fn plural(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -749,8 +793,9 @@ fn behavior<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         ("Silencioso", "Sem balões de fala.", Switch::Silent),
         ("Chicote", "Clique nele para ele ir mais rápido.", Switch::Whip),
         ("Reagir aos agentes de IA", "Trabalha junto com o Claude Code, o Cursor e o Codex.", Switch::React),
+        ("Sons", "Barulhinhos na embaixadinha, na cesta, nos golpes e nos recordes.", Switch::Sounds),
     ];
-    let ys = cx.card(TOP, &[ROW; 6]);
+    let ys = cx.card(TOP, &[ROW; 7]);
     for ((title, about, sw), y) in rows.into_iter().zip(ys) {
         cx.switch_row(y, ROW, title, about, sw, st.on(sw));
     }
@@ -876,18 +921,28 @@ fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         ("Água e alongar", "De hora em hora, no horário de trabalho.", Switch::Saude),
         ("Reuniões do Teams", "Avisa 5 min antes e na hora (lê o app do Teams).", Switch::Meetings),
     ];
-    let ys = cx.card(TOP, &[ROW; 3]);
-    for ((title, about, sw), y) in rows.into_iter().zip(ys) {
+    let ys = cx.card(TOP, &[ROW; 4]);
+    for ((title, about, sw), y) in rows.into_iter().zip(ys.iter().copied()) {
         cx.switch_row(y, ROW, title, about, sw, st.on(sw));
     }
-    let y = TOP + 3.0 * ROW + 26.0;
+    let clock = |secs: u64| format!("{}:{:02}", secs / 60, secs % 60);
+    let (about, label) = match st.focus {
+        None => ("25 min quietinho focando com você, depois 5 de pausa.".to_string(), "Começar".to_string()),
+        Some((true, left)) => (format!("Focando… faltam {}.", clock(left)), "Parar".to_string()),
+        Some((false, left)) => (format!("Pausa! ☕ Volta em {}.", clock(left)), "Parar".to_string()),
+    };
+    let w = cx.button_w(&label);
+    cx.label(ys[3], ROW, "Modo foco (pomodoro) 🍅", &about, CW - w - 60.0);
+    let look = if st.focus.is_some() { Look::Secondary } else { Look::Primary };
+    cx.button(CX + CW - 18.0 - w, ys[3] + (ROW - 32.0) / 2.0, &label, look, Act::Focus, true);
+    let y = TOP + 4.0 * ROW + 26.0;
     cx.section(y, "Próximas reuniões");
     let lines: Vec<String> = if !st.meetings {
         vec!["Ligue os avisos de reuniões para ver a agenda aqui.".into()]
     } else if st.cal_lines.is_empty() {
         vec!["Nenhuma reunião por enquanto.".into()]
     } else {
-        st.cal_lines.iter().take(6).cloned().collect()
+        st.cal_lines.iter().take(4).cloned().collect()
     };
     let n = lines.len();
     let ys = cx.card(y + 24.0, &vec![40.0; n]);
@@ -970,22 +1025,38 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.write(&line, CX + 2.0, TOP + 86.0, 12.0, MUTED, false, Some(CW));
 
     let y = TOP + 116.0;
-    let ys = cx.card(y, &[100.0]);
+    let ys = cx.card(y, &[96.0]);
     if st.dueling {
-        cx.label(ys[0], 56.0, "Duelo acontecendo", "Esc no ringue também sai.", CW - 40.0);
-        cx.button(CX + 18.0, ys[0] + 52.0, "Sair do duelo", Look::Danger, Act::QuitDuel, true);
+        cx.label(ys[0], 52.0, "Duelo acontecendo", "Esc no ringue também sai.", CW - 40.0);
+        cx.button(CX + 18.0, ys[0] + 50.0, "Sair do duelo", Look::Danger, Act::QuitDuel, true);
     } else {
-        cx.label(ys[0], 56.0, "Treinar contra o computador", "Vencer 5 treinos libera a Faixa de lutador.", CW - 40.0);
+        cx.label(ys[0], 52.0, "Treinar contra o computador", "Vencer 5 treinos libera a Faixa de lutador.", CW - 40.0);
         let mut x = CX + 18.0;
         for (label, n) in [("Luta única", 1u8), ("Melhor de 3", 3), ("Melhor de 5", 5)] {
-            x += cx.button(x, ys[0] + 52.0, label, if n == 1 { Look::Primary } else { Look::Secondary }, Act::Practice(n), st.can_duel) + 8.0;
+            x += cx.button(x, ys[0] + 50.0, label, if n == 1 { Look::Primary } else { Look::Secondary }, Act::Practice(n), st.can_duel) + 8.0;
         }
     }
 
-    let y = y + 100.0 + 22.0;
+    // torneio: chave com os colegas (e robôs para completar)
+    let y = y + 96.0 + 10.0;
+    let ys = cx.card(y, &[56.0]);
+    if st.tourney_on {
+        let w = cx.button_w("Sair");
+        cx.label(ys[0], 56.0, "Torneio 🏆", &st.tourney, CW - w - 60.0);
+        cx.button(CX + CW - 18.0 - w, ys[0] + 12.0, "Sair", Look::Secondary, Act::Tourney(0), true);
+    } else {
+        let about = if st.tourney.is_empty() { "Mata-mata com os colegas. Quem vence ganha skin.".to_string() } else { st.tourney.clone() };
+        let (w4, w8) = (cx.button_w("4 lutadores"), cx.button_w("8 lutadores"));
+        cx.label(ys[0], 56.0, "Torneio 🏆", &about, CW - w4 - w8 - 68.0);
+        let bx = CX + CW - 18.0 - w8;
+        cx.button(bx, ys[0] + 12.0, "8 lutadores", Look::Secondary, Act::Tourney(8), st.can_duel);
+        cx.button(bx - 8.0 - w4, ys[0] + 12.0, "4 lutadores", Look::Primary, Act::Tourney(4), st.can_duel);
+    }
+
+    let y = y + 56.0 + 16.0;
     cx.section(y, "Controles");
-    let ys = cx.card(y + 24.0, &[172.0]);
-    let top = ys[0] + 22.0;
+    let ys = cx.card(y + 24.0, &[148.0]);
+    let top = ys[0] + 18.0;
     let col = CW / 2.0;
     let left: [(&[&str], &str); 5] = [
         (&["A", "D"], "andar · para trás defende"),
@@ -1003,7 +1074,7 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     ];
     for (c, list) in [left, right].iter().enumerate() {
         for (i, (keys, what)) in list.iter().enumerate() {
-            let cy = top + i as f32 * 32.0;
+            let cy = top + i as f32 * 27.0;
             let mut x = CX + 18.0 + c as f32 * col;
             for k in keys.iter() {
                 x += cx.key(x, cy, k) + 4.0;
@@ -1043,9 +1114,84 @@ fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.label(ys[3], rh, "Fechar o Clawd", "Sai do app (ele volta quando você abrir de novo).", CW - w - 60.0);
     cx.button(CX + CW - 18.0 - w, ys[3] + (rh - 32.0) / 2.0, "Fechar", Look::Danger, Act::Quit, true);
 
-    let y = TOP + 4.0 * rh + 24.0;
+    let mut y = TOP + 4.0 * rh + 24.0;
+    if !st.agent_line.is_empty() {
+        cx.write(&st.agent_line, CX + 2.0, y, 13.0, TEXT, false, Some(CW));
+        y += 30.0;
+    }
     cx.write("Dica: clique no ícone do Clawd perto do relógio para abrir este painel; com o botão", CX + 2.0, y, 12.0, FAINT, false, Some(CW));
     cx.write("direito sai o menu rápido (pausar, treinar, colegas).", CX + 2.0, y + 18.0, 12.0, FAINT, false, Some(CW));
+}
+
+fn team<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    if !st.online {
+        cx.write("Ligue o modo online (aba Online) para ver o placar dos colegas.", CX + 2.0, TOP, 13.0, MUTED, false, Some(CW));
+        return;
+    }
+    if st.watching {
+        let ys = cx.card(TOP, &[ROW]);
+        let w = cx.button_w("Parar de assistir");
+        cx.label(ys[0], ROW, "Assistindo a um duelo 🍿", "Ele pega a pipoca e vocês torcem juntos.", CW - w - 60.0);
+        cx.button(CX + CW - 18.0 - w, ys[0] + (ROW - 32.0) / 2.0, "Parar de assistir", Look::Secondary, Act::Watch(0), true);
+    }
+    let top = if st.watching { TOP + ROW + 16.0 } else { TOP };
+    // cabeçalho das colunas
+    let cols = [("vitórias", CX + CW - 250.0), ("embaixadinhas", CX + CW - 180.0), ("cestas", CX + CW - 80.0)];
+    for (label, x) in cols {
+        cx.write(label, x, top, 11.5, FAINT, false, None);
+    }
+    let rh = 46.0;
+    let max = if st.watching { 6 } else { 7 };
+    let rows: Vec<&TeamRow> = st.team.iter().take(max).collect();
+    if rows.len() <= 1 {
+        cx.write("Ninguém na rede ainda. Quando um colega abrir o Clawd, ele aparece aqui.", CX + 2.0, top + 24.0, 13.0, MUTED, false, Some(CW));
+    }
+    let ys = cx.card(top + 22.0, &vec![rh; rows.len()]);
+    for (i, (row, y)) in rows.iter().zip(ys).enumerate() {
+        let medal = match i {
+            0 => "🥇",
+            1 => "🥈",
+            2 => "🥉",
+            _ => "",
+        };
+        let place = if medal.is_empty() { format!("{}.", i + 1) } else { medal.to_string() };
+        cx.write_mid(&place, CX + 16.0, y + rh / 2.0, 13.0, MUTED, false);
+        let mut name = if row.me { format!("{} (você)", row.name) } else { row.name.clone() };
+        if row.titles > 0 {
+            name.push_str(&" 🏆".repeat(row.titles.min(3) as usize));
+        }
+        let name: String = name.chars().take(26).collect();
+        let nw = cx.measure(&name, 13.0, row.me).0;
+        cx.write_mid(&name, CX + 46.0, y + rh / 2.0, 13.0, if row.me { ACCENT } else { TEXT }, row.me);
+        if let Some(host) = row.watch {
+            let bx = CX + 54.0 + nw;
+            if bx + 70.0 < cols[0].1 {
+                cx.button(bx, y + 7.0, "Assistir", Look::Secondary, Act::Watch(host), !st.watching && !st.dueling);
+            }
+        }
+        for (n, (_, x)) in [row.wins, row.juggle, row.hoop].into_iter().zip(cols) {
+            cx.write_mid(&n.to_string(), x, y + rh / 2.0, 13.0, TEXT, true);
+        }
+    }
+}
+
+fn medals<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    let all = &crate::achievements::ALL;
+    let (cols, gap, ch) = (3usize, 8.0, 64.0);
+    let cw = (CW - gap * (cols - 1) as f32) / cols as f32;
+    for (i, a) in all.iter().enumerate() {
+        let got = st.achieved.iter().any(|id| id == a.id);
+        let x = CX + (i % cols) as f32 * (cw + gap);
+        let y = TOP + (i / cols) as f32 * (ch + gap);
+        cx.framed(x, y, cw, ch, 12.0, CARD, if got { ACCENT } else { BORDER });
+        let emoji = if got { a.emoji } else { "🔒" };
+        cx.write(emoji, x + 12.0, y + 18.0, 20.0, if got { TEXT } else { FAINT }, false, None);
+        cx.write(a.name, x + 46.0, y + 13.0, 12.5, if got { TEXT } else { MUTED }, true, Some(cw - 54.0));
+        cx.write(a.about, x + 46.0, y + 35.0, 11.0, if got { MUTED } else { FAINT }, false, Some(cw - 54.0));
+    }
+    let n = all.iter().filter(|a| st.achieved.iter().any(|id| id == a.id)).count();
+    let y = TOP + (all.len().div_ceil(cols)) as f32 * (ch + gap) + 6.0;
+    cx.write(&format!("{n} de {} conquistas", all.len()), CX + 2.0, y, 13.0, MUTED, false, Some(CW));
 }
 
 #[cfg(test)]
@@ -1074,7 +1220,14 @@ mod tests {
             name: "Vini".into(),
             people: (0..5).map(|i| Peer { name: format!("Pessoa {i}"), detail: "192.168.0.2".into(), id: (i != 4).then_some(i) }).collect(),
             can_duel: true,
-            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0 },
+            team: vec![
+                TeamRow { name: "Ana".into(), wins: 20, juggle: 9, hoop: 3, titles: 1, me: false, watch: Some(7) },
+                TeamRow { name: "Vini".into(), wins: 12, juggle: 4, hoop: 2, titles: 0, me: true, watch: None },
+                TeamRow { name: "Bruno".into(), wins: 1, juggle: 0, hoop: 0, titles: 0, me: false, watch: None },
+            ],
+            achieved: vec!["carinho".into(), "duelo".into()],
+            agent_line: "Resumo do dia: o agente trabalhou 2h10".into(),
+            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0, titles: 0 },
             seasons: true,
             season_now: "Natal",
             newer: Some("2.0".into()),
@@ -1118,6 +1271,24 @@ mod tests {
         // 1366 × 768 com a barra de tarefas, a 100%
         let (w, h) = size(1.0);
         assert!(w <= 1366 && h <= 720, "{w} × {h}");
+    }
+
+    #[test]
+    fn the_new_tabs_offer_their_buttons() {
+        let st = busy_state();
+        let acts = |st: &State, tab| render(st, &Ui { tab, hover: None, t: 0 }, 1.0).1.into_iter().map(|h| h.act).collect::<Vec<_>>();
+        assert!(acts(&st, Tab::Team).contains(&Act::Watch(7)), "assistir quem está duelando");
+        let watching = State { watching: true, ..st.clone() };
+        let team = acts(&watching, Tab::Team);
+        assert!(team.contains(&Act::Watch(0)) && !team.contains(&Act::Watch(7)));
+        let duel = acts(&st, Tab::Duel);
+        assert!(duel.contains(&Act::Tourney(4)) && duel.contains(&Act::Tourney(8)));
+        let on = State { tourney_on: true, tourney: "Semifinal: você x Ana".into(), ..st.clone() };
+        assert!(acts(&on, Tab::Duel).contains(&Act::Tourney(0)));
+        assert!(acts(&st, Tab::Reminders).contains(&Act::Focus));
+        assert!(acts(&st, Tab::Behavior).contains(&Act::Toggle(Switch::Sounds)));
+        let focusing = State { focus: Some((true, 1499)), ..st.clone() };
+        assert_ne!(render(&focusing, &Ui { tab: Tab::Reminders, hover: None, t: 0 }, 1.0).0.fingerprint(), render(&st, &Ui { tab: Tab::Reminders, hover: None, t: 0 }, 1.0).0.fingerprint());
     }
 
     #[test]

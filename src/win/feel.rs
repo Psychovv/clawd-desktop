@@ -144,7 +144,7 @@ impl Feel {
             self.call = is_meeting(&title);
         }
 
-        Senses { typing: self.keys.rate(now), sound: self.level, beat_at: self.beat_at, video: self.video, meeting: self.call || agenda_meeting, focus: self.focus }
+        Senses { typing: self.keys.rate(now), sound: self.level, beat_at: self.beat_at, video: self.video, meeting: self.call || agenda_meeting, focus: self.focus, quiet: false }
     }
 }
 

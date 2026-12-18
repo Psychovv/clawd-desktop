@@ -18,6 +18,8 @@ pub struct Senses {
     pub meeting: bool,
     /// Janela da frente (a que você está usando): o modo troll nunca mexe nela.
     pub focus: u64,
+    /// Modo foco (pomodoro): quietinho trabalhando junto, sem falar.
+    pub quiet: bool,
 }
 
 /// Acima disso é música (ou vídeo) tocando de verdade.

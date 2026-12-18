@@ -568,7 +568,7 @@ fn panel_preview() {
         color: 0,
         kind: sprite::Kind::Clawd,
         skin: sprite::Skin::Mohawk,
-        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15 },
+        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15, titles: 0 },
         online: true,
         online_line: "Online: Ana, Bruno, Carla".into(),
         name: "Vini".into(),
@@ -589,6 +589,15 @@ fn panel_preview() {
         hoop: true,
         hoop_best: 4,
         baskets: 23,
+        team: vec![
+            panel::TeamRow { name: "Ana".into(), wins: 21, juggle: 18, hoop: 6, titles: 1, me: false, watch: Some(1) },
+            panel::TeamRow { name: "Vini".into(), wins: 12, juggle: 15, hoop: 4, titles: 0, me: true, watch: None },
+            panel::TeamRow { name: "Bruno".into(), wins: 7, juggle: 6, hoop: 9, titles: 0, me: false, watch: None },
+            panel::TeamRow { name: "Carla".into(), wins: 2, juggle: 3, hoop: 1, titles: 0, me: false, watch: None },
+        ],
+        achieved: ["carinho", "arremesso", "biscoito", "duelo", "treino", "embaixadinha", "cesta", "castelo", "foco"].map(String::from).to_vec(),
+        focus: Some((true, 17 * 60 + 42)),
+        agent_line: "Resumo do dia: o agente trabalhou 3h20, 7 tarefas, pediu permissão 4 vezes 📊".into(),
         ..State::default()
     };
     let hover = [

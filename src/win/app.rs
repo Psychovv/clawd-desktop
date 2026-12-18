@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime, GetTickCount64};
@@ -22,7 +23,7 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::desktop::WinDesktop;
-use super::system::{self, Config};
+use super::system::{self, count, Config};
 use super::panel_win::{self, PanelWin};
 use super::ring_win::RingWin;
 use super::text::GdiText;
@@ -241,6 +242,8 @@ struct DuelRun {
     notice: Option<String>,
     /// Os Clawds já foram postos por cima do ringue.
     stacked: bool,
+    /// Vida de cada um no último quadro (para o som do golpe).
+    hp: [f32; 2],
 }
 
 impl Drop for DuelRun {
@@ -487,6 +490,59 @@ struct App {
     castle_at: u64,
     castle_built: u64,
     bird_at: u64,
+    /// Quem está assistindo ao seu duelo: (colega, até quando).
+    watchers: Vec<(u64, u64)>,
+    /// Você assistindo ao duelo de um colega.
+    watch: Option<WatchRun>,
+    /// Torneio, quando começa a próxima luta (0 = esperando a atual) e contra quem é a luta
+    /// de agora (`Some(0)`: um robô).
+    tourney: Option<crate::tourney::Tourney>,
+    tourney_at: u64,
+    tourney_match: Option<u64>,
+    /// Recordes dos colegas que já avisou: (colega, embaixadinhas).
+    beaten: Vec<(u64, u32)>,
+    /// Modo foco: trabalhando (true) ou na pausa, e até quando.
+    focus: Option<(bool, u64)>,
+    /// Resumo do dia dos agentes.
+    agent_day: crate::summary::Day,
+    /// Som tocando agora (o Windows lê daqui) e o próximo a tocar.
+    sound: Vec<u8>,
+    sfx: Option<crate::sound::Sound>,
+    /// Embaixadinhas da sequência de agora (para o som de cada toque).
+    juggles: u32,
+    /// Quando conferiu as conquistas pela última vez.
+    medals_at: u64,
+}
+
+/// Assistindo ao duelo de um colega: o ringue e os dois lutadores, tudo vindo da rede.
+struct WatchRun {
+    host: u64,
+    ring: RingWin,
+    bodies: [Body; 2],
+    names: [String; 2],
+    colors: [u32; 2],
+    titles: [&'static str; 2],
+    view: View,
+    got: u32,
+    heard_at: u64,
+    asked_at: u64,
+    scale: f32,
+    ring_left: i32,
+    arena_left: f32,
+    floor: f32,
+    said: [u32; 2],
+    over_at: Option<u64>,
+    notice: Option<String>,
+    stacked: bool,
+    hp: [f32; 2],
+}
+
+impl Drop for WatchRun {
+    fn drop(&mut self) {
+        for b in &self.bodies {
+            unsafe { DestroyWindow(b.hwnd) };
+        }
+    }
 }
 
 enum UpdateMsg {
@@ -655,6 +711,7 @@ pub fn run() {
         let online = cfg.online;
 
         let memory = crate::memory::Memory::load(&cfg.memory);
+        let agent_day = crate::summary::Day::load(&cfg.agent_day);
         let app = App {
             tray,
             icon,
@@ -718,6 +775,18 @@ pub fn run() {
             castle_at: 2 * 60_000,
             castle_built: 0,
             bird_at: 8 * 60_000,
+            watchers: Vec::new(),
+            watch: None,
+            tourney: None,
+            tourney_at: 0,
+            tourney_match: None,
+            beaten: Vec::new(),
+            focus: None,
+            agent_day,
+            sound: Vec::new(),
+            sfx: None,
+            juggles: 0,
+            medals_at: 0,
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -747,6 +816,502 @@ pub fn run() {
         remove_tray(tray);
         APP.with(|c| c.borrow_mut().take());
     }
+}
+
+/// Modo foco: trabalho e pausa.
+const FOCUS_WORK_MS: u64 = 25 * 60_000;
+const FOCUS_BREAK_MS: u64 = 5 * 60_000;
+/// Quem assiste pede de novo a cada tanto; sem pedido por `WATCH_KEEP_MS`, para de mandar.
+const WATCH_ASK_MS: u64 = 2000;
+const WATCH_KEEP_MS: u64 = 5000;
+
+impl App {
+    /* ---------- Equipe: placar, assistir, torneio ---------- */
+
+    /// O que os colegas veem de você no placar, e se você está num duelo que dá para assistir.
+    fn sync_board(&mut self) {
+        let board = net::Board {
+            wins: self.cfg.record.wins,
+            juggle: self.cfg.record.juggle_best,
+            hoop: self.cfg.hoop_best,
+            duo: self.cfg.duo_best,
+            titles: self.cfg.record.titles,
+        };
+        let dueling = self.duel.as_ref().and_then(|d| match d.role {
+            Role::Host(foe) => Some((self.lan_id, foe)),
+            Role::Guest(host) => Some((host, self.lan_id)),
+            Role::Practice => None,
+        });
+        let Some(lan) = self.lan.as_mut() else { return };
+        lan.board = board;
+        lan.dueling = dueling;
+    }
+
+    /// Placar da equipe para o painel (você incluído), do mais vitorioso para o menos.
+    fn team_rows(&self) -> Vec<panel::TeamRow> {
+        let mut rows = vec![panel::TeamRow {
+            name: self.cfg.name.clone(),
+            wins: self.cfg.record.wins,
+            juggle: self.cfg.record.juggle_best,
+            hoop: self.cfg.hoop_best,
+            titles: self.cfg.record.titles,
+            me: true,
+            watch: None,
+        }];
+        if let Some(lan) = &self.lan {
+            for p in lan.peers() {
+                let b = p.board.unwrap_or_default();
+                rows.push(panel::TeamRow {
+                    name: p.name.clone(),
+                    wins: b.wins,
+                    juggle: b.juggle,
+                    hoop: b.hoop,
+                    titles: b.titles,
+                    me: false,
+                    // não dá para assistir a um duelo seu
+                    watch: p.duel.map(|(host, _)| host).filter(|&h| h != self.lan_id),
+                });
+            }
+        }
+        rows.sort_by(|a, b| b.wins.cmp(&a.wins).then(b.juggle.cmp(&a.juggle)).then(b.me.cmp(&a.me)));
+        rows
+    }
+
+    /// Colega bateu o seu recorde de embaixadinhas: avisa (uma vez por recorde).
+    fn check_beaten(&mut self, now: u64) {
+        let mine = self.cfg.record.juggle_best;
+        let Some(lan) = &self.lan else { return };
+        let mut line = None;
+        for p in lan.peers() {
+            let theirs = p.board.map_or(0, |b| b.juggle);
+            if theirs <= mine || theirs < 3 {
+                continue;
+            }
+            match self.beaten.iter_mut().find(|(id, _)| *id == p.id) {
+                Some((_, seen)) if *seen >= theirs => {}
+                Some((_, seen)) => {
+                    *seen = theirs;
+                    line = Some(format!("{} bateu seu recorde de embaixadinhas: {theirs}! bora treinar? ⚽", p.name));
+                }
+                None => {
+                    // a primeira vez que vê o colega não é "bateu": só guarda
+                    self.beaten.push((p.id, theirs));
+                }
+            }
+        }
+        if let Some(line) = line {
+            self.home.sim.chat(&line, now);
+        }
+    }
+
+    /// Um colega quer assistir ao seu duelo: manda quem está lutando e passa a mandar os quadros.
+    fn watch_asked(&mut self, from: u64, now: u64) {
+        let Some(d) = self.duel.as_ref().filter(|d| matches!(d.role, Role::Host(_))) else { return };
+        let mine = self.cfg.look();
+        let foe = net::Look { color: d.foe.sim.body, size: self.cfg.size, kind: d.foe.sim.kind, skin: d.foe.sim.skin, wins: 0 };
+        let names = d.names.clone();
+        let new = !self.watchers.iter().any(|(id, _)| *id == from);
+        self.watchers.retain(|(id, _)| *id != from);
+        self.watchers.push((from, now + WATCH_KEEP_MS));
+        if let Some(lan) = &self.lan {
+            lan.send_duel_info(from, names, [Some(mine), Some(foe)]);
+        }
+        if new {
+            let line = format!("{} está assistindo! 🍿", self.peer_name(from));
+            self.home.sim.say(&line, now);
+        }
+    }
+
+    /// Painel: assistir ao duelo de um colega (`host`: quem roda o duelo).
+    fn start_watch(&mut self, host: u64) {
+        let now = self.now();
+        if self.watch.is_some() {
+            return;
+        }
+        if let Some(why) = self.duel_busy() {
+            self.home.sim.say(why, now);
+            return;
+        }
+        let Some(ring) = RingWin::new(CLASS) else { return };
+        let hwnds = [clawd_window(), clawd_window()];
+        if hwnds.iter().any(|h| h.is_null()) {
+            for h in hwnds.into_iter().filter(|h| !h.is_null()) {
+                unsafe { DestroyWindow(h) };
+            }
+            return;
+        }
+        let (w, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.x + w / 2.0, self.home.sim.feet - h / 2.0);
+        let fit = ((work.width() - 16.0) / ring::layout(1.0).w as f32).floor().max(1.0);
+        let scale = (self.cfg.size as f32).min(fit).max(1.0);
+        let layout = ring::layout(scale);
+        let ring_left = (work.left + (work.width() - layout.w as f32) / 2.0).round() as i32;
+        let names = ["…".to_string(), "…".to_string()];
+        let looks = [foe_look(host, None), foe_look(host.rotate_left(7), None)];
+        let bodies = hwnds.map(|hwnd| {
+            let mut sim = Sim::new(&self.desk, scale, now ^ hwnd as u64, now);
+            sim.set_puppet(true, now);
+            sim.hush();
+            sim.silent = self.cfg.silent;
+            Body::new(hwnd, sim, None)
+        });
+        let view = Duel::with_rules(Rules::new(3), now).view();
+        let mut run = WatchRun {
+            host,
+            ring,
+            bodies,
+            names,
+            colors: [looks[0].color, looks[1].color],
+            titles: ["", ""],
+            hp: [view.fighters[0].hp, view.fighters[1].hp],
+            view,
+            got: 0,
+            heard_at: now,
+            asked_at: now,
+            scale,
+            ring_left,
+            arena_left: ring_left as f32 + layout.arena_x as f32,
+            floor: work.bottom,
+            said: [0; 2],
+            over_at: None,
+            notice: Some("conectando…".to_string()),
+            stacked: false,
+        };
+        for (b, look) in run.bodies.iter_mut().zip(looks) {
+            b.sim.body = look.color;
+            b.sim.kind = look.kind;
+        }
+        if let Some(lan) = &self.lan {
+            lan.watch(host);
+        }
+        self.watch = Some(run);
+        self.sync_own();
+        self.home.sim.act(Action::Popcorn, now);
+        self.home.sim.say(&format!("bora assistir {}! 🍿", self.peer_name(host)), now);
+        self.set_timer(16);
+    }
+
+    /// Chegou quem está lutando no duelo que você assiste.
+    fn watch_info(&mut self, from: u64, names: [String; 2], looks: [Option<net::Look>; 2]) {
+        let Some(w) = self.watch.as_mut().filter(|w| w.host == from) else { return };
+        for i in 0..2 {
+            let look = foe_look(from.rotate_left(i as u32 * 7), looks[i]);
+            let gold = look.skin == sprite::Skin::Gold;
+            w.colors[i] = if gold { 0xffe8b923 } else { look.color };
+            w.titles[i] = skins::title(look.wins);
+            let b = &mut w.bodies[i].sim;
+            b.body = look.color;
+            b.kind = look.kind;
+            b.skin = look.skin;
+            b.tag = Some(names[i].clone());
+        }
+        w.names = names;
+    }
+
+    fn end_watch(&mut self, line: Option<String>, now: u64) {
+        if self.watch.take().is_none() {
+            return;
+        }
+        self.sync_own();
+        self.last_slow = 0;
+        if let Some(line) = line {
+            self.home.sim.say(&line, now);
+        }
+    }
+
+    /// Um passo de quem assiste: pede de novo, põe os lutadores onde o duelo diz, acaba no fim.
+    fn run_watch(&mut self, now: u64) {
+        let Some(w) = self.watch.as_mut() else { return };
+        if now.saturating_sub(w.asked_at) >= WATCH_ASK_MS {
+            w.asked_at = now;
+            if let Some(lan) = &self.lan {
+                lan.watch(w.host);
+            }
+        }
+        if now.saturating_sub(w.heard_at) > DUEL_SILENCE_MS + if w.got == 0 { 4000 } else { 0 } {
+            let line = if w.got == 0 { "o duelo já tinha acabado…" } else { "a transmissão caiu…" };
+            self.end_watch(Some(line.into()), now);
+            return;
+        }
+        for i in 0..2 {
+            let f = &w.view.fighters[i];
+            let body = &mut w.bodies[i];
+            let x = w.arena_left + (f.x + w.view.shake) * w.scale;
+            let feet = w.floor - f.y * w.scale;
+            body.sim.pose(x, feet, f.facing, f.action, f.t, Some(f.hp), now);
+            if f.hp < w.hp[i] - 0.001 {
+                self.sfx = Some(crate::sound::Sound::Hit);
+            }
+            w.hp[i] = f.hp;
+            if f.say_n != w.said[i] {
+                w.said[i] = f.say_n;
+                if !f.say.is_empty() {
+                    body.sim.say(&f.say, now);
+                }
+            }
+        }
+        // o seu Clawd fica de pipoca na mão, torcendo
+        if self.home.sim.free() && self.home.sim.action() != Action::Popcorn {
+            self.home.sim.act(Action::Popcorn, now);
+        }
+        if w.view.stage == Stage::Over {
+            let over_at = *w.over_at.get_or_insert(now);
+            if now >= over_at + 2500 {
+                let line = match w.view.outcome {
+                    Some(Outcome::Winner(i)) => format!("{} venceu! que luta! 👏", w.names[i]),
+                    Some(Outcome::Draw) => "empate! que luta! 👏".to_string(),
+                    None => "acabou!".to_string(),
+                };
+                self.end_watch(Some(line), now);
+            }
+        }
+    }
+
+    fn draw_watch(&mut self) {
+        let Some(w) = self.watch.as_mut() else { return };
+        for b in w.bodies.iter_mut() {
+            b.draw(&self.desk, &mut self.text);
+        }
+        let names = [w.names[0].as_str(), w.names[1].as_str()];
+        // me = 2: nenhum dos dois é você
+        let info = ring::Info { names, colors: w.colors, titles: w.titles, me: 2, focused: true, notice: w.notice.as_deref() };
+        let shake = (w.view.shake * w.scale).round() as i32;
+        w.ring.draw(w.scale, &w.view, &info, &mut self.text, w.ring_left + shake, w.floor.round() as i32);
+        if !w.stacked {
+            w.stacked = true;
+            for b in &w.bodies {
+                b.keep_on_top();
+            }
+        }
+    }
+
+    /// Painel: começa um torneio de 4 ou 8 (0 = sai do torneio).
+    fn start_tourney(&mut self, size: u8) {
+        let now = self.now();
+        if size == 0 {
+            if self.tourney.take().is_some() {
+                self.tourney_match = None;
+                self.home.sim.say("saí do torneio…", now);
+            }
+            return;
+        }
+        if let Some(why) = self.duel_busy() {
+            self.home.sim.say(why, now);
+            return;
+        }
+        let colleagues: Vec<(u64, String, u32)> =
+            self.lan.as_ref().map(|l| l.peers().iter().map(|p| (p.id, p.name.clone(), p.board.map_or(0, |b| b.wins))).collect()).unwrap_or_default();
+        let t = crate::tourney::Tourney::new(&self.cfg.name, self.cfg.record.wins, &colleagues, size as usize, now ^ self.lan_id);
+        let people = t.players.iter().filter(|p| p.peer.is_some()).count();
+        let line = if people == 0 { format!("torneio de {size}! hoje é contra os robôs 🤖") } else { format!("torneio de {size} com {}! 🏆", panel::plural(people as u32, "colega", "colegas")) };
+        self.home.sim.say(&line, now);
+        self.tourney = Some(t);
+        self.tourney_match = None;
+        self.tourney_at = now + 4000;
+    }
+
+    /// Hora da próxima luta do torneio: chama o colega (ou o robô).
+    fn tourney_tick(&mut self, now: u64) {
+        let Some(t) = self.tourney.as_ref() else { return };
+        if t.over() || self.tourney_at == 0 || now < self.tourney_at {
+            return;
+        }
+        if self.duel_busy().is_some() || self.duel_out.is_some() || self.duel_in.is_some() || self.watch.is_some() {
+            return;
+        }
+        let Some(next) = t.next() else { return };
+        self.tourney_at = 0;
+        let round = t.round();
+        match next {
+            crate::tourney::Next::Bot { name } => {
+                self.home.sim.say(&format!("{round}: contra o {name}!"), now);
+                self.tourney_match = Some(0);
+                self.practice_named(3, &name);
+                if self.duel.is_none() {
+                    self.tourney_match = None;
+                    self.tourney_at = now + 5000;
+                }
+            }
+            crate::tourney::Next::Peer { id, name } => {
+                let online = self.lan.as_ref().is_some_and(|l| l.peer(id).is_some());
+                if !online {
+                    self.tourney_match = Some(id);
+                    self.tourney_result(true, Some(format!("{name} saiu da rede: W.O.!")), now);
+                    return;
+                }
+                self.tourney_match = Some(id);
+                self.invite_duel(id, 3);
+                if self.duel_out.is_none() {
+                    self.tourney_result(true, Some(format!("{name} não deu para chamar: W.O.!")), now);
+                } else {
+                    self.home.sim.say(&format!("{round} do torneio: chamei {name}! (melhor de 3)"), now);
+                }
+            }
+        }
+    }
+
+    /// Resultado da sua luta do torneio (`why`: W.O., quando não teve luta).
+    fn tourney_result(&mut self, won: bool, why: Option<String>, now: u64) {
+        self.tourney_match = None;
+        let Some(t) = self.tourney.as_mut() else { return };
+        let mut lines = t.report(won);
+        if let Some(why) = why {
+            lines.insert(0, why);
+        }
+        let state = t.state.clone();
+        let summary = t.summary();
+        match state {
+            crate::tourney::State::Champion => {
+                self.cfg.record.titles += 1;
+                self.cfg.save();
+                self.sync_look();
+                self.sfx = Some(crate::sound::Sound::Record);
+                let skin = if self.cfg.record.titles == 1 { " liberei a skin Campeão! (painel → Aparência)" } else { "" };
+                self.home.sim.say(&format!("🏆 CAMPEÃO DO TORNEIO!{skin}"), now);
+                self.home.sim.act(Action::Celebrate, now);
+            }
+            crate::tourney::State::Out { .. } => {
+                lines.push(summary);
+                self.home.sim.say(&lines.join(" · "), now);
+            }
+            crate::tourney::State::Waiting => {
+                lines.push(format!("próxima: {summary}"));
+                self.home.sim.say(&lines.join(" · "), now);
+                self.tourney_at = now + 6000;
+            }
+        }
+        self.redraw_panel(false);
+    }
+
+    /* ---------- Conquistas, sons, foco, resumo do dia ---------- */
+
+    fn medal_stats(&self) -> crate::achievements::Stats {
+        let c = &self.cfg.counts;
+        let r = &self.cfg.record;
+        crate::achievements::Stats {
+            pets: self.home.sim.life.pets.max(c[count::PETS]),
+            throws: c[count::THROWS],
+            notes: c[count::NOTES],
+            visits: c[count::VISITS],
+            cookies: self.home.sim.life.cookies.max(c[count::COOKIES]),
+            wins: r.wins,
+            practice_wins: r.practice_wins,
+            juggle_best: r.juggle_best,
+            duo_best: self.cfg.duo_best,
+            baskets: self.cfg.baskets,
+            hoop_best: self.cfg.hoop_best,
+            found: self.cfg.collection.iter().filter(|&&n| n > 0).count() as u32,
+            castles: c[count::CASTLES],
+            titles: r.titles,
+            friendship: self.memory.friends.iter().map(|f| self.memory.friendship(&f.name)).max().unwrap_or(0),
+            focus: c[count::FOCUS],
+        }
+    }
+
+    /// Ganhou conquista nova? Guarda e conta.
+    fn check_medals(&mut self, now: u64) {
+        let new: Vec<(&str, &str, &str)> = crate::achievements::new_ones(&self.medal_stats(), &self.cfg.achieved).into_iter().map(|a| (a.id, a.emoji, a.name)).collect();
+        if new.is_empty() {
+            return;
+        }
+        for (id, _, _) in &new {
+            self.cfg.achieved.push(id.to_string());
+        }
+        self.cfg.counts[count::PETS] = self.home.sim.life.pets.max(self.cfg.counts[count::PETS]);
+        self.cfg.counts[count::COOKIES] = self.home.sim.life.cookies.max(self.cfg.counts[count::COOKIES]);
+        self.cfg.save();
+        let line = match new.as_slice() {
+            [(_, emoji, name)] => format!("🏅 conquista: {emoji} {name}!"),
+            many => format!("🏅 {} conquistas novas! (painel → Conquistas)", many.len()),
+        };
+        if self.duel.is_none() {
+            self.home.sim.say(&line, now);
+        }
+        self.redraw_panel(false);
+    }
+
+    /// Toca um som (se os sons estiverem ligados). Para o anterior antes de trocar o buffer.
+    fn play(&mut self, s: crate::sound::Sound) {
+        if !self.cfg.sounds || self.cfg.paused || self.fullscreen {
+            return;
+        }
+        unsafe {
+            PlaySoundW(null(), null_mut(), 0);
+        }
+        self.sound = crate::sound::wav(s);
+        unsafe {
+            PlaySoundW(self.sound.as_ptr() as *const u16, null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        }
+    }
+
+    /// Painel: começa ou para o modo foco.
+    fn toggle_focus(&mut self) {
+        let now = self.now();
+        if self.focus.take().is_some() {
+            self.home.sim.say("modo foco desligado", now);
+        } else {
+            self.focus = Some((true, now + FOCUS_WORK_MS));
+            self.home.sim.say("modo foco! 25 minutos quietinho 🍅", now);
+            self.home.sim.act(Action::Computer, now);
+        }
+        self.redraw_panel(false);
+    }
+
+    fn focus_tick(&mut self, now: u64) {
+        let Some((work, until)) = self.focus else { return };
+        if now < until {
+            return;
+        }
+        if work {
+            self.cfg.counts[count::FOCUS] += 1;
+            self.cfg.save();
+            self.focus = Some((false, now + FOCUS_BREAK_MS));
+            self.home.sim.remind("pausa! ☕ 5 minutinhos", now);
+        } else {
+            self.focus = None;
+            self.home.sim.remind("bora voltar? 🍅 (painel → Lembretes)", now);
+        }
+        self.redraw_panel(false);
+    }
+
+    /// Às 18h, uma vez por dia: quanto o agente trabalhou hoje.
+    fn summary_tick(&mut self, now: u64) {
+        let l = local_now();
+        if l.minute < 18 * 60 || self.agent_day.day != l.day || self.agent_day.told || self.duel.is_some() {
+            return;
+        }
+        if let Some(line) = self.agent_day.line() {
+            self.agent_day.told = true;
+            self.cfg.agent_day = self.agent_day.save();
+            self.cfg.save();
+            self.home.sim.say(&line, now);
+        }
+    }
+
+    fn agent_line(&self) -> String {
+        if self.agent_day.day != local_now().day {
+            return String::new();
+        }
+        self.agent_day.line().map(|l| capitalize(&l)).unwrap_or_default()
+    }
+
+    /// A cada segundo: placar, torneio, conquistas, foco e resumo.
+    fn team_tick(&mut self, now: u64) {
+        self.sync_board();
+        self.check_beaten(now);
+        self.tourney_tick(now);
+        self.focus_tick(now);
+        self.summary_tick(now);
+        if now >= self.medals_at {
+            self.medals_at = now + 5000;
+            self.check_medals(now);
+        }
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 fn scale_for(size: u8, x: f32, y: f32) -> f32 {
@@ -802,12 +1367,23 @@ impl App {
 
     fn sync_own(&mut self) {
         let duel = self.duel.as_ref().map(|d| [d.foe.hwnd, d.ring.hwnd]);
-        self.desk.own = std::iter::once(self.home.hwnd).chain(self.guests.iter().map(|g| g.hwnd)).chain(duel.into_iter().flatten()).collect();
+        let watch = self.watch.as_ref().map(|w| [w.bodies[0].hwnd, w.bodies[1].hwnd, w.ring.hwnd]);
+        self.desk.own = std::iter::once(self.home.hwnd)
+            .chain(self.guests.iter().map(|g| g.hwnd))
+            .chain(duel.into_iter().flatten())
+            .chain(watch.into_iter().flatten())
+            .collect();
     }
 
     fn tick(&mut self) {
         let now = self.now();
+        let juggles = self.home.sim.juggles();
+        if juggles > self.juggles {
+            self.sfx = Some(crate::sound::Sound::Juggle(juggles));
+        }
+        self.juggles = juggles;
         if let Some(best) = self.home.sim.take_juggle_best() {
+            self.sfx = Some(crate::sound::Sound::Record);
             let before = self.cfg.record;
             self.cfg.record.juggle_best = best;
             self.cfg.save();
@@ -819,6 +1395,12 @@ impl App {
             self.last_inbox = now;
             for line in crate::inbox::drain(&self.inbox) {
                 if let Some(ev) = parse_event(&line) {
+                    let before = self.agent_day.clone();
+                    self.agent_day.event(&ev.signal, local_now().day, now);
+                    if self.agent_day.prompts != before.prompts || self.agent_day.done != before.done || self.agent_day.day != before.day {
+                        self.cfg.agent_day = self.agent_day.save();
+                        self.cfg.save();
+                    }
                     self.home.sim.agent_event(&ev, now);
                     self.forward_agent(&ev);
                 }
@@ -839,6 +1421,7 @@ impl App {
             self.calendar(now);
             self.seasons(now, true);
             self.life_tick(now);
+            self.team_tick(now);
             if !self.cfg.paused && !self.fullscreen {
                 self.castle_tick(now);
                 self.bird_tick(now);
@@ -864,6 +1447,9 @@ impl App {
         let visible = !self.cfg.paused && !self.fullscreen;
         if !visible && self.duel.is_some() {
             self.quit_duel(true, now);
+        }
+        if !visible && self.watch.is_some() {
+            self.end_watch(None, now);
         }
         if !visible {
             // escondido (pausa, tela cheia): visitantes não ficam presos aqui, voltam para casa
@@ -903,7 +1489,8 @@ impl App {
         self.auto_visit(now);
         let unix = unix_now() as i64;
         let in_meeting = self.cfg.meetings && self.agenda.list.iter().any(|m| m.start <= unix && unix < m.end && m.end - m.start <= 4 * 3600);
-        let senses = self.feel.sense(in_meeting, now);
+        let mut senses = self.feel.sense(in_meeting, now);
+        senses.quiet = self.focus.is_some_and(|(work, _)| work);
         for b in self.bodies_mut() {
             b.sim.senses = senses;
         }
@@ -934,6 +1521,7 @@ impl App {
         self.run_play(now);
         self.run_tower(now);
         self.run_duel(now);
+        self.run_watch(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
         // e prestam atenção um no outro: carona, colo, desvio, pula-sela, olhar, tirar satisfação
@@ -960,6 +1548,10 @@ impl App {
             t.draw();
         }
         self.draw_duel();
+        self.draw_watch();
+        if let Some(s) = self.sfx.take() {
+            self.play(s);
+        }
 
         self.meet(now);
 
@@ -970,6 +1562,12 @@ impl App {
                 d.ring.keep_on_top();
                 d.foe.keep_on_top();
             }
+            if let Some(w) = &self.watch {
+                w.ring.keep_on_top();
+                for b in &w.bodies {
+                    b.keep_on_top();
+                }
+            }
             for b in self.bodies_mut() {
                 b.keep_on_top();
             }
@@ -979,7 +1577,7 @@ impl App {
         }
 
         let mut ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
-        if self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
+        if self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
             ms = 16;
         }
         self.set_timer(ms);
@@ -1051,6 +1649,7 @@ impl App {
         let b = if i == 0 { &mut self.home } else { &mut self.guests[i - 1] };
         let released = b.sim.release(&self.desk, now);
         if i == 0 && released == Released::Thrown {
+            self.cfg.counts[count::THROWS] += 1;
             for t in self.toys.iter_mut() {
                 t.toy.thrown();
             }
@@ -1315,6 +1914,7 @@ impl App {
         let Some(p) = self.playing.take() else { return };
         if p.play.game == Game::Juggle && p.play.count > self.cfg.duo_best {
             self.cfg.duo_best = p.play.count;
+            self.sfx = Some(crate::sound::Sound::Record);
             self.cfg.save();
             self.redraw_panel(false);
         }
@@ -1454,6 +2054,8 @@ impl App {
     fn duel_busy(&self) -> Option<&'static str> {
         if self.duel.is_some() {
             Some("já tô num duelo!")
+        } else if self.watch.is_some() {
+            Some("tô assistindo um duelo! 🍿")
         } else if self.away.is_some() || self.home.sim.is_away() {
             Some("tô fora de casa agora!")
         } else if self.trip.is_some() {
@@ -1469,6 +2071,10 @@ impl App {
 
     /// Menu: treino contra o computador (`rounds`: 1, 3 ou 5).
     fn practice(&mut self, rounds: u8) {
+        self.practice_named(rounds, "Computador");
+    }
+
+    fn practice_named(&mut self, rounds: u8, name: &str) {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
@@ -1479,7 +2085,7 @@ impl App {
         // o computador luta com o outro bichinho
         let kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
         let look = net::Look { color, size: self.cfg.size, kind, skin: sprite::Skin::None, wins: 0 };
-        self.start_duel(Role::Practice, "Computador".into(), look, Rules::new(rounds), now);
+        self.start_duel(Role::Practice, name.into(), look, Rules::new(rounds), now);
     }
 
     /// Menu: chama um colega para um duelo (`rounds`: 1, 3 ou 5).
@@ -1501,8 +2107,13 @@ impl App {
 
     fn expire_duel_invites(&mut self, now: u64) {
         if let Some((to, _)) = self.duel_out.take_if(|(_, until)| now >= *until) {
-            let line = format!("{} não aceitou o duelo…", self.peer_name(to));
-            self.home.sim.say(&line, now);
+            if self.tourney_match == Some(to) {
+                let line = format!("{} não apareceu: W.O.!", self.peer_name(to));
+                self.tourney_result(true, Some(line), now);
+            } else {
+                let line = format!("{} não aceitou o duelo…", self.peer_name(to));
+                self.home.sim.say(&line, now);
+            }
         }
         if self.duel_in.as_ref().is_some_and(|(_, _, until, _)| now >= *until) {
             self.duel_in = None;
@@ -1556,7 +2167,9 @@ impl App {
     fn duel_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, version: u8, now: u64) {
         let asked = self.duel_out.take_if(|(id, _)| *id == from).is_some();
         if !accept {
-            if asked {
+            if asked && self.tourney_match == Some(from) {
+                self.tourney_result(true, Some(format!("{name} não veio: W.O.!")), now);
+            } else if asked {
                 self.home.sim.say(&format!("{name} não quis duelar agora…"), now);
             }
             return;
@@ -1634,6 +2247,8 @@ impl App {
         let host = !matches!(role, Role::Guest(_));
         let game = host.then(|| Duel::with_rules(rules, now));
         let view = Duel::with_rules(rules, now).view();
+        let hp = [view.fighters[0].hp, view.fighters[1].hp];
+        self.watchers.clear();
         let run = DuelRun {
             role,
             game,
@@ -1658,6 +2273,7 @@ impl App {
             over_at: None,
             notice: (!host).then(|| "conectando…".to_string()),
             stacked: false,
+            hp,
         };
         self.duel = Some(run);
         self.sync_own();
@@ -1703,6 +2319,11 @@ impl App {
                     d.sent += 1;
                     if let Some(lan) = &self.lan {
                         lan.send_duel_state(to, d.sent, &d.view);
+                        // quem está assistindo recebe o mesmo quadro
+                        self.watchers.retain(|(_, until)| now < *until);
+                        for (w, _) in &self.watchers {
+                            lan.send_duel_state(*w, d.sent, &d.view);
+                        }
                     }
                 }
             }
@@ -1740,6 +2361,10 @@ impl App {
             let x = d.arena_left + (f.x + d.view.shake) * d.scale;
             let feet = d.floor - f.y * d.scale;
             body.sim.pose(x, feet, f.facing, f.action, f.t, Some(f.hp), now);
+            if f.hp < d.hp[i] - 0.001 {
+                self.sfx = Some(crate::sound::Sound::Hit);
+            }
+            d.hp[i] = f.hp;
             if f.say_n != d.said[i] {
                 d.said[i] = f.say_n;
                 if !f.say.is_empty() {
@@ -1767,6 +2392,12 @@ impl App {
     /// Tecla no ringue. Devolve se era do jogo.
     fn duel_key(&mut self, hwnd: HWND, vk: u16, down: bool) -> bool {
         let now = self.now();
+        if self.watch.as_ref().is_some_and(|w| w.ring.hwnd == hwnd) {
+            if down && vk == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE {
+                self.end_watch(Some("parei de assistir".into()), now);
+            }
+            return true;
+        }
         let Some(d) = self.duel.as_mut().filter(|d| d.ring.hwnd == hwnd) else { return false };
         match d.pad.key(vk, down, now) {
             Some(Key::Quit) if down => {
@@ -1818,6 +2449,7 @@ impl App {
         self.last_slow = 0;
         let foe = &d.names[1 - d.me];
         let practice = d.role == Role::Practice;
+        let fought = d.role.peer().unwrap_or(0);
         let line = line.or_else(|| {
             Some(match d.view.outcome? {
                 Outcome::Winner(w) if w == d.me && practice => "venci o computador!".to_string(),
@@ -1845,6 +2477,17 @@ impl App {
         };
         if let Some(line) = line {
             self.home.sim.say(&line, now);
+        }
+        self.watchers.clear();
+        // luta do torneio: conta o resultado na chave (empate: joga de novo)
+        if self.tourney_match == Some(fought) {
+            match result {
+                Some(skins::Result::Draw) => {
+                    self.tourney_match = None;
+                    self.tourney_at = now + 5000;
+                }
+                r => self.tourney_result(r == Some(skins::Result::Win), None, now),
+            }
         }
     }
 
@@ -1903,6 +2546,9 @@ impl App {
         };
         self.home.sim.say(&line, now);
         self.home.sim.leave(now);
+        if note.is_none() && !battle {
+            self.cfg.counts[count::VISITS] += 1;
+        }
         self.trip = Some(Trip { to, note, battle });
     }
 
@@ -1921,6 +2567,7 @@ impl App {
         if text.is_empty() {
             return;
         }
+        self.cfg.counts[count::NOTES] += 1;
         let home_free = self.away.is_none() && self.trip.is_none() && self.duel.is_none() && !self.cfg.paused && !self.fullscreen && self.home.sim.online;
         if home_free {
             self.start_trip(to, Some(text), false, now);
@@ -2164,8 +2811,12 @@ impl App {
             Event::Undelivered { kind: Kind::Duel, to } => {
                 let name = self.peer_name(to);
                 if self.duel_out.take_if(|(id, _)| *id == to).is_some() {
-                    let line = format!("{name} não respondeu… (o Clawd de lá precisa ser a versão nova)");
-                    self.home.sim.say(&line, now);
+                    if self.tourney_match == Some(to) {
+                        self.tourney_result(true, Some(format!("{name} não respondeu: W.O.!")), now);
+                    } else {
+                        let line = format!("{name} não respondeu… (o Clawd de lá precisa ser a versão nova)");
+                        self.home.sim.say(&line, now);
+                    }
                 } else if self.duel.as_ref().is_some_and(|d| d.role.peer() == Some(to)) {
                     self.end_duel(Some(format!("perdi a conexão com {name}…")), now);
                 }
@@ -2213,8 +2864,17 @@ impl App {
                         d.heard_at = now;
                         d.notice = None;
                     }
+                } else if let Some(w) = self.watch.as_mut().filter(|w| w.host == from.id) {
+                    if n > w.got {
+                        w.got = n;
+                        w.view = view;
+                        w.heard_at = now;
+                        w.notice = None;
+                    }
                 }
             }
+            Event::Watch { from } => self.watch_asked(from.id, now),
+            Event::DuelInfo { from, names, looks } => self.watch_info(from.id, names, looks),
         }
     }
 
@@ -2643,6 +3303,14 @@ impl App {
             castle: self.cfg.castle,
             castle_level: self.cfg.castle_level,
             troll: self.cfg.troll,
+            sounds: self.cfg.sounds,
+            team: self.team_rows(),
+            watching: self.watch.is_some(),
+            tourney: self.tourney.as_ref().map(|t| t.summary()).unwrap_or_default(),
+            tourney_on: self.tourney.as_ref().is_some_and(|t| !t.over()),
+            achieved: self.cfg.achieved.clone(),
+            focus: self.focus.map(|(work, until)| (work, until.saturating_sub(self.now()).div_ceil(1000))),
+            agent_line: self.agent_line(),
             best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }
@@ -2841,6 +3509,7 @@ impl App {
             self.cfg.castle_level = level;
             self.cfg.save();
             if level >= crate::toys::CASTLE_BLOCKS {
+                self.cfg.counts[count::CASTLES] += 1;
                 self.home.sim.say("castelo pronto! 🏰", now);
             }
             self.redraw_panel(false);
@@ -2922,6 +3591,7 @@ impl App {
             }
             if let Some(crate::toys::Event::Basket { streak, record }) = t.toy.check_basket(&self.home.sim) {
                 self.cfg.baskets += 1;
+                self.sfx = Some(if streak > self.cfg.hoop_best && streak > 1 { crate::sound::Sound::Record } else { crate::sound::Sound::Basket });
                 self.home.sim.life.play(now);
                 let line = if record && streak > self.cfg.hoop_best && streak > 1 {
                     format!("recorde: {streak} cestas seguidas! 🏆")
@@ -3421,6 +4091,15 @@ fn panel_act(act: Act) {
                     a.castle_tick(a.now());
                 });
             }
+            Switch::Sounds => {
+                with_app(|a| {
+                    a.cfg.sounds = !a.cfg.sounds;
+                    a.cfg.save();
+                    if a.cfg.sounds {
+                        a.play(crate::sound::Sound::Basket);
+                    }
+                });
+            }
             Switch::Troll => {
                 with_app(|a| {
                     a.cfg.troll = !a.cfg.troll;
@@ -3459,6 +4138,21 @@ fn panel_act(act: Act) {
             run_command(if install { cmd::UPDATE_INSTALL } else { cmd::UPDATE_CHECK });
         }
         Act::Quit => run_command(cmd::QUIT),
+        Act::Tourney(n) => {
+            with_app(|a| a.start_tourney(n));
+        }
+        Act::Watch(0) => {
+            with_app(|a| {
+                let now = a.now();
+                a.end_watch(Some("parei de assistir".into()), now);
+            });
+        }
+        Act::Watch(host) => {
+            with_app(|a| a.start_watch(host));
+        }
+        Act::Focus => {
+            with_app(|a| a.toggle_focus());
+        }
     }
     with_app(|a| a.redraw_panel(true));
 }
@@ -3655,7 +4349,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEACTIVATE => {
             // o ringue do duelo pega o foco (é por ele que chegam as teclas); os Clawds, não
-            if with_app(|a| a.duel.as_ref().is_some_and(|d| d.ring.hwnd == hwnd)) == Some(true) {
+            if with_app(|a| a.duel.as_ref().is_some_and(|d| d.ring.hwnd == hwnd) || a.watch.as_ref().is_some_and(|w| w.ring.hwnd == hwnd)) == Some(true) {
                 return MA_ACTIVATE as LRESULT;
             }
             return MA_NOACTIVATE as LRESULT;
