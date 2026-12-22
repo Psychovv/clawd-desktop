@@ -42,6 +42,7 @@ mod tourney;
 mod teams;
 mod update;
 mod war;
+mod warmap;
 mod warnet;
 #[cfg(windows)]
 mod win;
