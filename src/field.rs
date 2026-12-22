@@ -5,7 +5,7 @@ use crate::behavior::Action;
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Fighter, Fx, Phase, War, Weapon, BANNER_MS, FX_MS, MAX_HP, TEAM, WEAPONS};
+use crate::war::{Crate, Fighter, Fx, Loot, Phase, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, MAX_HP, TEAM, WEAPONS};
 
 const PANEL: u32 = 0xe61b1730;
 const PANEL_EDGE: u32 = 0xff3a3550;
@@ -25,7 +25,7 @@ const LEDGE: [u32; 2] = [0xff8ec5ff, 0xff4b7fc4];
 const SEA: u32 = 0xc82b6cb0;
 const FOAM: u32 = 0xe6bfe3ff;
 
-pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · segurar Espaço atira · 1 a 4 arma · P passa a vez · Esc sair";
+pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · segurar Espaço atira · 1 a 7 arma · P passa a vez · Esc sair";
 
 /// Como é cada time.
 #[derive(Clone)]
@@ -111,6 +111,9 @@ impl Field {
         let s = self.scale;
         let war = &*war;
         ledges(c, war, s);
+        for k in &war.crates {
+            crate_at(c, war, k, s);
+        }
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             fighter(c, war, i, f, &info.sides[f.team], s);
         }
@@ -209,6 +212,40 @@ fn fighter(c: &mut Canvas, war: &War, i: usize, f: &Fighter, side: &Side, s: i32
     sprite::draw(&mut p, action, t, (0.0, 0.0));
 }
 
+/// A caixa (branca com cruz: vida; de madeira: arma) e o paraquedas enquanto desce.
+fn crate_at(c: &mut Canvas, war: &War, k: &Crate, s: i32) {
+    let sway = if k.grounded { 0.0 } else { (war.now as f32 / 350.0).sin().round() };
+    let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
+        let (x, y) = (k.x.round() + x + sway, k.y.round() + y);
+        c.fill(px(x, s), px(y, s), px(x + w, s), px(y + h, s), color);
+    };
+    if !k.grounded {
+        r(-5.0, -24.0, 10.0, 2.0, RED);
+        r(-8.0, -22.0, 16.0, 2.0, RED);
+        r(-9.0, -20.0, 18.0, 2.0, RED);
+        r(-3.0, -24.0, 6.0, 6.0, WHITE);
+        for i in 0..4 {
+            let i = i as f32;
+            r(-9.0 + i, -18.0 + i * 2.5, 1.0, 2.5, HINT);
+            r(8.0 - i, -18.0 + i * 2.5, 1.0, 2.5, HINT);
+        }
+    }
+    r(-5.0, -9.0, 10.0, 9.0, OUTLINE);
+    match k.loot {
+        Loot::Health => {
+            r(-4.0, -8.0, 8.0, 7.0, WHITE);
+            r(-1.0, -7.0, 2.0, 5.0, RED);
+            r(-3.0, -5.5, 6.0, 2.0, RED);
+        }
+        Loot::Weapon(_) => {
+            r(-4.0, -8.0, 8.0, 7.0, 0xffc68a4e);
+            r(-4.0, -6.0, 8.0, 1.0, 0xff8a5a3c);
+            r(-4.0, -3.0, 8.0, 1.0, 0xff8a5a3c);
+            r(-1.0, -6.0, 2.0, 3.0, YELLOW);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, vy): (f32, f32), age: u64, side: &Side, s: i32) {
     match weapon {
@@ -240,6 +277,36 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             // pavio aceso
             dot(c, x, y - 11.0, 1.0, 0xff3b2a1a, s);
             dot(c, x + 1.0, y - 12.5, if (age / 90).is_multiple_of(2) { 2.4 } else { 1.4 }, YELLOW, s);
+        }
+        Weapon::Bird => {
+            // passarinho amarelo, batendo asa (mergulhando, de bico para baixo)
+            let d = if vx < 0.0 { -1.0 } else { 1.0 };
+            ball(c, x, y, 2.0, YELLOW, s);
+            if war.shells.iter().any(|k| k.dive) {
+                dot(c, x, y + 3.0, 2.0, ORANGE, s);
+                dot(c, x - 2.0, y - 3.0, 2.0, 0xffca8a04, s);
+                dot(c, x + 2.0, y - 3.0, 2.0, 0xffca8a04, s);
+            } else {
+                dot(c, x + d * 3.0, y, 2.0, ORANGE, s);
+                dot(c, x + d, y - 1.0, 1.0, DARK, s);
+                dot(c, x - d, if (age / 90).is_multiple_of(2) { y - 3.0 } else { y + 2.0 }, 3.0, 0xffca8a04, s);
+            }
+        }
+        Weapon::Triple => {
+            for (dx, dy) in [(-2.0, 1.0), (2.0, 1.0), (0.0, -2.0)] {
+                ball(c, x + dx, y + dy, 1.5, 0xff7c3aed, s);
+            }
+            dot(c, x, y, 1.4, WHITE, s);
+        }
+        Weapon::Shard => {
+            ball(c, x, y, 1.0, 0xffa78bfa, s);
+        }
+        Weapon::Dynamite => {
+            dot(c, x, y - 2.0, 4.0, RED, s);
+            dot(c, x, y - 5.0, 4.0, RED, s);
+            dot(c, x, y - 3.5, 1.4, WHITE, s);
+            dot(c, x, y - 8.0, 1.2, HINT, s);
+            dot(c, x + 1.0, y - 9.5, if (age / 90).is_multiple_of(2) { 2.6 } else { 1.4 }, YELLOW, s);
         }
         Weapon::Shove => {}
     }
@@ -286,6 +353,14 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
             }
+            Fx::Got(loot) => {
+                let y = e.y - 14.0 * k;
+                let line = match loot {
+                    Loot::Health => format!("+{HEAL} vida"),
+                    Loot::Weapon(w) => format!("+1 {}", w.name()),
+                };
+                outlined(c, text, &line, 5 * s, px(e.x, s), px(y - 8.0, s), YELLOW);
+            }
             Fx::Puff => {
                 if age < 300.0 {
                     let t = age / 300.0;
@@ -320,7 +395,7 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, tex
 
 fn aim(c: &mut Canvas, war: &War, s: i32) {
     let f = war.acting();
-    if war.weapon == Weapon::Cat {
+    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite) {
         return;
     }
     let (cx, cy) = f.center();
@@ -379,13 +454,32 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(1, 0, 1, 2, DARK);
             r(0, -5, 1, 2, YELLOW);
         }
+        Weapon::Bird => {
+            r(-3, -3, 6, 6, YELLOW);
+            r(3, -1, 2, 2, ORANGE);
+            r(1, -2, 1, 1, DARK);
+            r(-4, 0, 4, 2, 0xffca8a04);
+        }
+        Weapon::Triple | Weapon::Shard => {
+            r(-4, 0, 4, 4, 0xff8b5cf6);
+            r(1, 0, 4, 4, 0xff8b5cf6);
+            r(-2, -4, 4, 4, 0xffa78bfa);
+        }
+        Weapon::Dynamite => {
+            r(-3, -2, 2, 6, RED);
+            r(-1, -2, 2, 6, 0xffb91c1c);
+            r(1, -2, 2, 6, RED);
+            r(-3, 0, 6, 1, WHITE);
+            r(0, -4, 1, 2, HINT);
+            r(1, -5, 2, 1, YELLOW);
+        }
     }
 }
 
 fn hud(c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaster) {
     let cx = c.w as i32 / 2;
     let small = (4 * s).max(11);
-    let half = (92 * s).min(c.w as i32 / 2 - 4);
+    let half = (106 * s).min(c.w as i32 / 2 - 4);
     let (top, h) = (2 * s, 26 * s);
     c.rounded(cx - half, top, cx + half, top + h, 2 * s, PANEL, PANEL_EDGE);
 
@@ -421,7 +515,7 @@ fn hud(c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaste
     let slot = 11 * s;
     for (i, w) in WEAPONS.iter().enumerate() {
         let x = cx - half + 4 * s + i as i32 * (slot + s);
-        let gone = *w == Weapon::Cat && war.cats[team] == 0;
+        let gone = !war.has(team, *w);
         if *w == war.weapon && !gone {
             c.fill(x - 1, y - 1, x + slot + 1, y + slot + 1, YELLOW);
         }
@@ -432,9 +526,14 @@ fn hud(c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaste
         }
         let n = text.mask(&(i + 1).to_string(), (3 * s).max(9), slot);
         c.blit_mask(x + 1, y - s / 2, &n, HINT);
+        let left = war.ammo[team][i];
+        if left != ENDLESS && left > 0 {
+            let n = text.mask(&format!("x{left}"), (3 * s).max(9), slot);
+            c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, YELLOW);
+        }
     }
     let name = text.mask(war.weapon.name(), small, half);
-    c.blit_mask(cx - half + 4 * s + 4 * (slot + s) + s, y + (slot - name.h as i32) / 2, &name, HINT);
+    c.blit_mask(cx - half + 4 * s + WEAPONS.len() as i32 * (slot + s) + s, y + (slot - name.h as i32) / 2, &name, HINT);
 
     let label = text.mask("Vento", small, half);
     let (wx, wy, reach) = (cx + half - 26 * s, y + slot / 2, 20 * s);

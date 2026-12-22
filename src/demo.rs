@@ -795,12 +795,17 @@ fn war_preview() {
     let mut c = Canvas::new(1, 1);
     let mut bin = Vec::new();
     let (mut frames, mut slowest) = (0, 0);
+    let mut shots = Vec::new();
     for i in 0.. {
         if war.turn > turns || matches!(war.phase, Phase::Over { at, .. } if war.now > at + 2000) {
             break;
         }
         let input = bot.input(&war);
+        let turning = matches!(war.phase, Phase::Turn { .. });
         war.step(input);
+        if turning && war.phase == Phase::Flying {
+            shots.push(war.weapon.name());
+        }
         if i % 5 > 0 {
             continue;
         }
@@ -822,7 +827,7 @@ fn war_preview() {
         bin.extend(bg.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
         frames += 1;
     }
-    eprintln!("{frames} quadros, desenhar no máximo {slowest} µs, {} turnos", war.turn);
+    eprintln!("{frames} quadros, desenhar no máximo {slowest} µs, {} turnos, {} caixas, {shots:?}", war.turn, war.crates.len());
     std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
     std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": w * s, "h": h * s, "frames": frames }).to_string()).unwrap();
     std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();

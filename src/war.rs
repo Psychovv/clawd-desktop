@@ -48,6 +48,14 @@ pub const AIM_MAX: f32 = 88.0;
 /// Pavio da granada e do gatinho.
 const FUSE_MS: u64 = 3000;
 const CAT_MS: u64 = 6000;
+const DYNAMITE_MS: u64 = 4000;
+/// Mergulho do passarinho.
+const DIVE: f32 = 330.0;
+/// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
+const CRATE_CHANCE: f32 = 0.45;
+const MAX_CRATES: usize = 3;
+const PARACHUTE: f32 = 48.0;
+pub const HEAL: i32 = 30;
 /// Alcance do empurrão.
 const REACH: f32 = 17.0;
 /// Quanto o mar cobre embaixo, no começo.
@@ -64,9 +72,22 @@ pub enum Weapon {
     Shove,
     /// Gatinho-bomba: sai andando, pula e explode. Um por time.
     Cat,
+    /// Passarinho: voa mais longe e mergulha reto quando você aperta de novo.
+    Bird,
+    /// Bomba tripla: explode e solta três pedaços.
+    Triple,
+    /// Dinamite: cai no pé; dá tempo de sair correndo.
+    Dynamite,
+    /// Pedaço da bomba tripla (não se escolhe).
+    Shard,
 }
 
-pub const WEAPONS: [Weapon; 4] = [Weapon::Bazooka, Weapon::Grenade, Weapon::Shove, Weapon::Cat];
+/// As que dá para escolher, na ordem das teclas.
+pub const WEAPONS: [Weapon; 7] = [Weapon::Bazooka, Weapon::Grenade, Weapon::Shove, Weapon::Cat, Weapon::Bird, Weapon::Triple, Weapon::Dynamite];
+/// Munição que não acaba.
+pub const ENDLESS: u8 = u8::MAX;
+/// Com quanto de cada arma um time começa.
+const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1];
 
 impl Weapon {
     pub fn name(self) -> &'static str {
@@ -75,6 +96,9 @@ impl Weapon {
             Weapon::Grenade => "Granada",
             Weapon::Shove => "Empurrão",
             Weapon::Cat => "Gatinho-bomba",
+            Weapon::Bird => "Passarinho",
+            Weapon::Triple | Weapon::Shard => "Bomba tripla",
+            Weapon::Dynamite => "Dinamite",
         }
     }
 
@@ -85,12 +109,25 @@ impl Weapon {
             Weapon::Grenade => (17.0, 55.0),
             Weapon::Shove => (0.0, 12.0),
             Weapon::Cat => (23.0, 75.0),
+            Weapon::Bird => (16.0, 50.0),
+            Weapon::Triple => (12.0, 30.0),
+            Weapon::Shard => (11.0, 26.0),
+            Weapon::Dynamite => (26.0, 80.0),
         }
     }
 
     /// Segura para dar força.
     pub fn charges(self) -> bool {
-        matches!(self, Weapon::Bazooka | Weapon::Grenade)
+        matches!(self, Weapon::Bazooka | Weapon::Grenade | Weapon::Bird | Weapon::Triple)
+    }
+
+    /// Explode no que encostar.
+    fn on_contact(self) -> bool {
+        matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard)
+    }
+
+    fn slot(self) -> usize {
+        WEAPONS.iter().position(|&w| w == self).unwrap_or(0)
     }
 }
 
@@ -312,7 +349,36 @@ pub struct Shell {
     /// Há quanto tempo saiu (ms).
     pub age: u64,
     pub owner: usize,
+    /// Passarinho mergulhando.
+    pub dive: bool,
     grounded: bool,
+}
+
+/// O que vem na caixa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loot {
+    Health,
+    Weapon(Weapon),
+}
+
+/// Caixa que cai de paraquedas: quem encosta leva; se explodirem, ela explode junto.
+#[derive(Clone, Copy, Debug)]
+pub struct Crate {
+    pub x: f32,
+    /// Linha de baixo da caixa.
+    pub y: f32,
+    pub loot: Loot,
+    pub grounded: bool,
+}
+
+impl Shell {
+    fn dive(&mut self) {
+        if !self.dive {
+            self.dive = true;
+            self.vx = 0.0;
+            self.vy = DIVE;
+        }
+    }
 }
 
 /// Como acabou o passo de um tiro.
@@ -329,6 +395,8 @@ pub enum Fx {
     Splash,
     /// Número do dano subindo.
     Damage(i32),
+    /// Pegou uma caixa.
+    Got(Loot),
     Puff,
 }
 
@@ -348,6 +416,7 @@ pub enum Noise {
     Shot,
     Boom,
     Splash,
+    Pick,
     Over,
 }
 
@@ -370,6 +439,7 @@ pub struct War {
     pub world: World,
     pub fighters: Vec<Fighter>,
     pub shells: Vec<Shell>,
+    pub crates: Vec<Crate>,
     pub effects: Vec<Effect>,
     pub noises: Vec<Noise>,
     pub dirty: Vec<Dirty>,
@@ -383,7 +453,8 @@ pub struct War {
     pub charge: Option<f32>,
     /// -1..1: para a esquerda ou para a direita.
     pub wind: f32,
-    pub cats: [u8; 2],
+    /// Munição de cada time, na ordem de `WEAPONS`.
+    pub ammo: [[u8; WEAPONS.len()]; 2],
     /// Relógio do jogo (ms): para quando o jogo está em pausa.
     pub now: u64,
     /// Quem joga na próxima vez de cada time.
@@ -406,6 +477,7 @@ impl War {
             world,
             fighters: Vec::new(),
             shells: Vec::new(),
+            crates: Vec::new(),
             effects: Vec::new(),
             noises: Vec::new(),
             dirty: Vec::new(),
@@ -416,7 +488,7 @@ impl War {
             weapon: Weapon::Bazooka,
             charge: None,
             wind: 0.0,
-            cats: [1; 2],
+            ammo: [AMMO; 2],
             now: 0,
             next: [0; 2],
             prev: Input::default(),
@@ -515,6 +587,66 @@ impl War {
         if self.tide() {
             self.world.sea -= TIDE_STEP;
         }
+        if self.turn > 1 && self.crates.len() < MAX_CRATES && self.rng.chance(CRATE_CHANCE) {
+            self.drop_crate();
+        }
+    }
+
+    /// Uma caixa desce onde tem chão.
+    fn drop_crate(&mut self) {
+        let loot = if self.rng.chance(0.4) {
+            Loot::Health
+        } else {
+            let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS).collect();
+            Loot::Weapon(scarce[((self.rng.next() * scarce.len() as f32) as usize).min(scarce.len() - 1)])
+        };
+        for _ in 0..20 {
+            let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
+            if !self.standing(x).is_empty() {
+                self.crates.push(Crate { x, y: 0.0, loot, grounded: false });
+                return;
+            }
+        }
+    }
+
+    /// As caixas descem, afundam ou vão para quem encostar.
+    fn move_crates(&mut self) {
+        let mut i = 0;
+        while i < self.crates.len() {
+            let c = &mut self.crates[i];
+            c.grounded = self.world.support(c.x, c.y);
+            if c.grounded {
+                c.y = c.y.round();
+            } else {
+                c.y = (c.y + PARACHUTE * DT).min(c.y.floor() + 1.0);
+            }
+            let c = *c;
+            if c.y >= self.world.sea + 2.0 {
+                self.crates.remove(i);
+                self.effect(Fx::Splash, c.x, self.world.sea);
+                self.noises.push(Noise::Splash);
+                continue;
+            }
+            let near = |f: &Fighter| f.alive && f.hp > 0 && (f.x - c.x).abs() <= 9.0 && (f.y - c.y).abs() <= 10.0;
+            if let Some(f) = self.fighters.iter_mut().find(|f| near(f)) {
+                match c.loot {
+                    Loot::Health => f.hp = (f.hp + HEAL).min(MAX_HP),
+                    Loot::Weapon(w) => {
+                        let n = &mut self.ammo[f.team][w.slot()];
+                        *n = n.saturating_add(1).min(9);
+                    }
+                }
+                self.crates.remove(i);
+                self.effect(Fx::Got(c.loot), c.x, c.y - 16.0);
+                self.noises.push(Noise::Pick);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    pub fn has(&self, team: usize, w: Weapon) -> bool {
+        self.ammo[team][w.slot()] > 0
     }
 
     /// Passa a vez para o próximo vivo do outro time, ou acaba.
@@ -555,11 +687,16 @@ impl War {
         if let Phase::Turn { until } = self.phase {
             self.play(input, until);
         }
+        // largou a dinamite: corre!
+        if self.phase == Phase::Flying && self.shells.iter().any(|s| s.weapon == Weapon::Dynamite) {
+            self.steer(input);
+        }
         self.prev = input;
         for i in 0..self.fighters.len() {
             self.move_fighter(i);
         }
         self.move_shells(input);
+        self.move_crates();
         match self.phase {
             // caiu na água ou se machucou na própria vez: acabou a vez
             Phase::Turn { .. } if !self.acting().alive || self.acting().hurt_until > now => self.settle(),
@@ -577,7 +714,7 @@ impl War {
         let pressed = input.fire && !self.prev.fire && self.armed;
         if let Some(w) = input.weapon.filter(|_| self.charge.is_none()) {
             let team = self.fighters[self.active].team;
-            if w != Weapon::Cat || self.cats[team] > 0 {
+            if self.has(team, w) {
                 self.weapon = w;
             }
         }
@@ -591,16 +728,8 @@ impl War {
             let d = if input.up { 1.0 } else { -1.0 };
             f.aim = clamp(f.aim + d * AIM_SPEED * DT, AIM_MIN, AIM_MAX);
         }
-        if f.grounded && self.charge.is_none() {
-            if input.jump && !self.prev.jump {
-                f.vx = JUMP_VX * f.dir;
-                f.vy = -JUMP_VY;
-                f.grounded = false;
-            } else if input.left != input.right {
-                f.dir = if input.right { 1.0 } else { -1.0 };
-                f.walking = true;
-                self.walk(self.active);
-            }
+        if self.charge.is_none() {
+            self.steer(input);
         }
         if self.now >= until {
             if let Some(power) = self.charge {
@@ -626,6 +755,23 @@ impl War {
         }
     }
 
+    /// Andar e pular de quem está jogando.
+    fn steer(&mut self, input: Input) {
+        let f = &mut self.fighters[self.active];
+        f.walking = false;
+        if f.grounded {
+            if input.jump && !self.prev.jump {
+                f.vx = JUMP_VX * f.dir;
+                f.vy = -JUMP_VY;
+                f.grounded = false;
+            } else if input.left != input.right {
+                f.dir = if input.right { 1.0 } else { -1.0 };
+                f.walking = true;
+                self.walk(self.active);
+            }
+        }
+    }
+
     fn walk(&mut self, i: usize) {
         let f = &self.fighters[i];
         if let Some((x, y)) = step_along(&self.world, f.x, f.y, f.dir * WALK * DT) {
@@ -645,8 +791,9 @@ impl War {
             self.settle();
             return;
         }
-        if self.weapon == Weapon::Cat {
-            self.cats[f.team] = self.cats[f.team].saturating_sub(1);
+        let left = &mut self.ammo[f.team][self.weapon.slot()];
+        if *left != ENDLESS {
+            *left = left.saturating_sub(1);
         }
         self.shells.push(shot(&f, i, self.weapon, power));
         self.phase = Phase::Flying;
@@ -692,6 +839,11 @@ impl War {
             f.grounded = false;
             f.walking = false;
             self.hurt(i, (dmg * force).round() as i32);
+        }
+        // caixa atingida explode também
+        while let Some(i) = self.crates.iter().position(|c| (c.x - x).hypot(c.y - 4.0 - y) < r + 4.0) {
+            let c = self.crates.remove(i);
+            self.explode(c.x, c.y - 4.0, 12.0, 25.0);
         }
     }
 
@@ -781,9 +933,13 @@ impl War {
         while i < self.shells.len() {
             let mut s = self.shells[i].clone();
             let mut end = fly(&self.world, &self.fighters, &mut s, self.wind);
-            // apertar de novo explode o gatinho na hora
-            if s.weapon == Weapon::Cat && s.age > 300 && input.fire && self.armed && end == Flight::On {
-                end = Flight::Boom;
+            // apertar de novo: o gatinho explode na hora, o passarinho mergulha
+            if s.age > 200 && input.fire && self.armed && end == Flight::On {
+                match s.weapon {
+                    Weapon::Cat => end = Flight::Boom,
+                    Weapon::Bird => s.dive(),
+                    _ => {}
+                }
             }
             if !input.fire {
                 self.armed = true;
@@ -799,6 +955,11 @@ impl War {
                     self.shells.remove(i);
                     let (r, dmg) = s.weapon.blast();
                     self.explode(s.x, s.y, r, dmg);
+                    if s.weapon == Weapon::Triple {
+                        for (vx, vy) in [(-52.0, -130.0), (0.0, -165.0), (52.0, -130.0)] {
+                            self.shells.push(Shell { weapon: Weapon::Shard, y: s.y - 2.0, vx, vy, age: 0, ..s.clone() });
+                        }
+                    }
                 }
                 Flight::Gone => {
                     self.shells.remove(i);
@@ -847,9 +1008,12 @@ fn shot(f: &Fighter, owner: usize, weapon: Weapon, power: f32) -> Shell {
     let (x, y) = f.muzzle();
     let v = SHOT * (0.12 + 0.88 * power);
     if weapon == Weapon::Cat {
-        return Shell { weapon, x: f.x + f.dir * 3.0, y: f.y, vx: f.dir * 58.0, vy: -40.0, age: 0, owner, grounded: false };
+        return Shell { weapon, x: f.x + f.dir * 3.0, y: f.y, vx: f.dir * 58.0, vy: -40.0, age: 0, owner, dive: false, grounded: false };
     }
-    Shell { weapon, x, y, vx: dx * v, vy: dy * v, age: 0, owner, grounded: false }
+    if weapon == Weapon::Dynamite {
+        return Shell { weapon, x: f.x + f.dir * 2.0, y: f.y - 2.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false };
+    }
+    Shell { weapon, x, y, vx: dx * v, vy: dy * v, age: 0, owner, dive: false, grounded: false }
 }
 
 fn in_reach(me: &Fighter, f: &Fighter) -> bool {
@@ -935,17 +1099,19 @@ fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight 
         return if world.outside(s.x, s.y) { Flight::Gone } else { Flight::On };
     }
 
-    s.vy += GRAVITY * DT;
-    if s.weapon == Weapon::Bazooka {
+    let fuse = if s.weapon == Weapon::Dynamite { DYNAMITE_MS } else { FUSE_MS };
+    // batendo asas, o passarinho cai devagar
+    s.vy += GRAVITY * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
+    if matches!(s.weapon, Weapon::Bazooka | Weapon::Triple) {
         s.vx += wind * 95.0 * DT;
-    } else if s.age >= FUSE_MS {
+    } else if !s.weapon.on_contact() && s.age >= fuse {
         return Flight::Boom;
     }
     let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
     for _ in 0..n as i32 {
         let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
         let ledge = s.vy > 0.0 && world.ledge_between(x, s.y, y).is_some();
-        if s.weapon == Weapon::Bazooka {
+        if s.weapon.on_contact() {
             s.x = x;
             s.y = y;
             if ledge || hit(x, y) || touches(s) {
@@ -988,6 +1154,8 @@ struct Plan {
     aim: f32,
     power: f32,
     score: f32,
+    /// Passarinho: com que idade mergulha.
+    dive: Option<u64>,
 }
 
 /// O computador: testa vários tiros na cabeça, escolhe o melhor e mira com a mão meio torta.
@@ -1011,6 +1179,9 @@ impl Bot {
     /// O que o computador aperta agora.
     pub fn input(&mut self, war: &War) -> Input {
         let mut input = Input::default();
+        if war.phase == Phase::Flying {
+            return self.follow(war);
+        }
         if !matches!(war.phase, Phase::Turn { .. }) {
             return input;
         }
@@ -1021,6 +1192,10 @@ impl Bot {
             self.walk_until = 0;
             // pensa um pouco, para dar para ver de quem é a vez
             self.ready_at = war.now + 900 + (self.rng.next() * 700.0) as u64;
+            if near_crate(war).is_some() {
+                self.walk_until = self.ready_at + 2200;
+                self.stuck = (war.acting().x, war.now);
+            }
         }
         let me = war.acting();
         if war.now < self.ready_at || !me.grounded {
@@ -1063,13 +1238,34 @@ impl Bot {
         input
     }
 
+    /// Depois do tiro: mergulha o passarinho na hora certa e foge da dinamite.
+    fn follow(&self, war: &War) -> Input {
+        let mut input = Input::default();
+        let (Some(s), Some(plan)) = (war.shells.first(), self.plan) else { return input };
+        match s.weapon {
+            Weapon::Bird => input.fire = plan.dive.is_some_and(|at| s.age + STEP_MS >= at),
+            Weapon::Dynamite => {
+                let me = war.acting();
+                let away = -plan.dir;
+                if (me.x - s.x).abs() < 60.0 && safe_run(war, me, away, 8.0) {
+                    input.right = away > 0.0;
+                    input.left = !input.right;
+                }
+            }
+            _ => {}
+        }
+        input
+    }
+
     /// Vai na direção do inimigo mais perto, pulando o que atrapalha e parando na beirada.
     fn walk(&mut self, war: &War) -> Input {
         let me = war.acting();
         let mut input = Input::default();
         let foes = war.fighters.iter().filter(|f| f.alive && f.team != me.team);
         let Some(foe) = foes.min_by(|a, b| (a.x - me.x).abs().total_cmp(&(b.x - me.x).abs())) else { return input };
-        let dir = if foe.x >= me.x { 1.0 } else { -1.0 };
+        // caixa por perto vale o passeio
+        let goal = near_crate(war).unwrap_or(foe.x);
+        let dir = if goal >= me.x { 1.0 } else { -1.0 };
         // tem chão ali na frente (no máximo um tombo leve)?
         let ground = |ahead: f32| (0..45).any(|d| war.world.support(me.x + dir * ahead, me.y - 4.0 + d as f32) && me.y + (d as f32) < war.world.sea);
         if !ground(5.0) || !ground(9.0) {
@@ -1129,13 +1325,21 @@ impl Bot {
         for dir in [-1.0, 1.0] {
             let mut f = me.clone();
             f.dir = dir;
-            for weapon in [Weapon::Bazooka, Weapon::Grenade] {
+            let triple = (self.level != Level::Easy && war.has(me.team, Weapon::Triple)).then_some(Weapon::Triple);
+            for weapon in [Some(Weapon::Bazooka), Some(Weapon::Grenade), triple].into_iter().flatten() {
                 for a in 0..18 {
                     f.aim = -25.0 + a as f32 * 6.5;
                     for p in 1..=11 {
                         let power = p as f32 / 11.0;
                         if let Some((x, y)) = land_at(war, &f, weapon, power) {
-                            keep(Plan { weapon, dir, aim: f.aim, power, score: Self::worth(war, x, y, weapon) });
+                            // os pedaços da tripla espalham: vale mais, mas longe de mim
+                            let score = Self::worth(war, x, y, weapon);
+                            let score = match weapon {
+                                Weapon::Triple if (x - me.x).hypot(y - me.y) < 60.0 => 0.0,
+                                Weapon::Triple => score * 1.7,
+                                _ => score,
+                            };
+                            keep(Plan { weapon, dir, aim: f.aim, power, score, dive: None });
                         }
                     }
                 }
@@ -1145,12 +1349,36 @@ impl Bot {
             for foe in war.fighters.iter().filter(|o| o.team != me.team && in_reach(&f, o)) {
                 let far = foe.x + dir * 55.0;
                 let wet = !(0..90).any(|d| war.world.support(far, foe.y - 10.0 + d as f32) && foe.y - 10.0 + (d as f32) < war.world.sea);
-                keep(Plan { weapon: Weapon::Shove, dir, aim: 25.0, power: 1.0, score: if wet { 120.0 } else { 16.0 } });
+                keep(Plan { weapon: Weapon::Shove, dir, aim: 25.0, power: 1.0, score: if wet { 120.0 } else { 16.0 }, dive: None });
             }
-            if war.cats[me.team] > 0 && self.level != Level::Easy {
+            if self.level != Level::Easy && war.has(me.team, Weapon::Bird) {
+                for a in 0..9 {
+                    f.aim = 5.0 + a as f32 * 8.0;
+                    for p in 2..=8 {
+                        let power = p as f32 / 8.0;
+                        if let Some((at, x, y)) = dive_at(war, &f, power) {
+                            // empatou com arma que não acaba: guarda o passarinho
+                            keep(Plan { weapon: Weapon::Bird, dir, aim: f.aim, power, score: Self::worth(war, x, y, Weapon::Bird) - 8.0, dive: Some(at) });
+                        }
+                    }
+                }
+            }
+            // dinamite: alguém colado na frente e para onde correr
+            if war.has(me.team, Weapon::Dynamite) && safe_run(war, &me, -dir, 45.0) {
+                let gain: f32 = war
+                    .fighters
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, o)| *i != war.active && o.alive && (o.x - me.x) * dir > -4.0)
+                    .filter_map(|(_, o)| blast_on(o, me.x, me.y - 2.0, Weapon::Dynamite.blast().0).map(|b| (o, b.0)))
+                    .map(|(o, force)| Weapon::Dynamite.blast().1 * force * if o.team == me.team { -1.4 } else { 1.0 })
+                    .sum();
+                keep(Plan { weapon: Weapon::Dynamite, dir, aim: me.aim, power: 1.0, score: gain, dive: None });
+            }
+            if war.has(me.team, Weapon::Cat) && self.level != Level::Easy {
                 f.aim = me.aim;
                 if let Some((x, y)) = land_at(war, &f, Weapon::Cat, 1.0) {
-                    keep(Plan { weapon: Weapon::Cat, dir, aim: me.aim, power: 1.0, score: Self::worth(war, x, y, Weapon::Cat) });
+                    keep(Plan { weapon: Weapon::Cat, dir, aim: me.aim, power: 1.0, score: Self::worth(war, x, y, Weapon::Cat), dive: None });
                 }
             }
         }
@@ -1171,6 +1399,42 @@ impl Bot {
         p.power = clamp(p.power + (self.rng.next() * 2.0 - 1.0) * power, 0.03, 1.0);
         p
     }
+}
+
+/// A caixa no chão mais perto, se for só dar uns passos.
+fn near_crate(war: &War) -> Option<f32> {
+    let me = war.acting();
+    let near = war.crates.iter().filter(|c| c.grounded && (c.x - me.x).abs() < 60.0 && (c.y - me.y).abs() < 14.0);
+    near.map(|c| c.x).min_by(|a, b| (a - me.x).abs().total_cmp(&(b - me.x).abs()))
+}
+
+/// Dá para andar `far` para o lado `dir` sem cair na água nem dar de cara num buraco?
+fn safe_run(war: &War, me: &Fighter, dir: f32, far: f32) -> bool {
+    let steps = (far / 4.0) as i32;
+    (1..=steps).all(|i| {
+        let x = me.x + dir * i as f32 * 4.0;
+        (-10..30).any(|d| war.world.support(x, me.y + d as f32) && me.y + (d as f32) < war.world.sea)
+    })
+}
+
+/// O melhor ponto para o passarinho mergulhar neste voo: (idade, onde explode).
+fn dive_at(war: &War, f: &Fighter, power: f32) -> Option<(u64, f32, f32)> {
+    let mut s = shot(f, war.active, Weapon::Bird, power);
+    while fly(&war.world, &war.fighters, &mut s, war.wind) == Flight::On && s.age < 6000 {
+        let above = |o: &Fighter| o.alive && o.team != f.team && (o.x - s.x).abs() < 4.0 && o.y > s.y + 14.0;
+        if s.age > 250 && war.fighters.iter().any(above) {
+            let mut d = s.clone();
+            d.dive();
+            for _ in 0..200 {
+                match fly(&war.world, &war.fighters, &mut d, war.wind) {
+                    Flight::On => {}
+                    Flight::Boom => return Some((s.age, d.x, d.y)),
+                    Flight::Gone => break,
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Onde este tiro explodiria (`None`: some na água ou fora da tela).
@@ -1382,6 +1646,95 @@ mod tests {
         assert_ne!(war.weapon, Weapon::Cat, "só um por time");
     }
 
+    fn throw(war: &mut War, weapon: Weapon, hold: usize) {
+        run(war, 2, Input { weapon: Some(weapon), ..none() });
+        run(war, hold, Input { fire: true, ..none() });
+        war.step(none());
+    }
+
+    #[test]
+    fn the_bird_dives_when_told() {
+        let mut war = flat();
+        war.fighters[0].aim = 50.0;
+        war.fighters[3].x = 620.0;
+        throw(&mut war, Weapon::Bird, 40);
+        assert_eq!(war.shells.len(), 1);
+        run(&mut war, 25, none());
+        let x = war.shells[0].x;
+        war.step(Input { fire: true, ..none() });
+        assert!(war.shells[0].dive);
+        while !war.shells.is_empty() {
+            war.step(none());
+        }
+        let boom = war.effects.iter().find(|e| matches!(e.fx, Fx::Boom { .. })).unwrap();
+        assert!((boom.x - x).abs() < 8.0, "caiu reto: {} {x}", boom.x);
+        assert_eq!(war.ammo[0][Weapon::Bird.slot()], AMMO[Weapon::Bird.slot()] - 1);
+    }
+
+    #[test]
+    fn the_triple_bomb_blows_up_four_times() {
+        let mut war = flat();
+        war.fighters.iter_mut().skip(1).for_each(|f| f.x = 620.0);
+        throw(&mut war, Weapon::Triple, 40);
+        let mut booms = 0;
+        while war.phase == Phase::Flying {
+            war.noises.clear();
+            war.step(none());
+            booms += war.noises.iter().filter(|n| **n == Noise::Boom).count();
+        }
+        assert_eq!(booms, 4);
+    }
+
+    #[test]
+    fn dynamite_gives_time_to_run() {
+        let mut war = flat();
+        war.fighters[3].x = 66.0;
+        war.fighters[1].x = 400.0;
+        throw(&mut war, Weapon::Dynamite, 1);
+        run(&mut war, 200, Input { right: true, ..none() });
+        while !war.shells.is_empty() {
+            war.step(none());
+        }
+        assert_eq!(war.fighters[0].hp, MAX_HP);
+        assert!(war.fighters[3].hp < 60);
+    }
+
+    #[test]
+    fn crates_land_heal_arm_and_explode() {
+        let mut war = flat();
+        war.fighters[0].hp = 90;
+        war.fighters[1].hp = 20;
+        for (i, loot) in [(0, Loot::Health), (1, Loot::Health), (2, Loot::Weapon(Weapon::Cat))] {
+            war.crates.push(Crate { x: war.fighters[i].x, y: 150.0, loot, grounded: false });
+        }
+        war.crates.push(Crate { x: 500.0, y: 150.0, loot: Loot::Health, grounded: false });
+        run(&mut war, 100, none());
+        assert_eq!((war.fighters[0].hp, war.fighters[1].hp), (MAX_HP, 50));
+        assert_eq!(war.ammo[0][Weapon::Cat.slot()], 2);
+        assert_eq!(war.crates.len(), 1);
+        assert!(war.crates[0].grounded && war.crates[0].y == 200.0);
+        // terra some embaixo: a caixa desce; explosão perto: vai junto
+        war.explode(520.0, 200.0, 18.0, 10.0);
+        assert!(war.crates.is_empty());
+        assert_eq!(war.effects.iter().filter(|e| matches!(e.fx, Fx::Boom { .. })).count(), 2);
+        war.world.land = Land::empty(W, H);
+        war.crates.push(Crate { x: 300.0, y: 300.0, loot: Loot::Health, grounded: false });
+        run(&mut war, 100, none());
+        assert!(war.crates.is_empty(), "afundou");
+    }
+
+    #[test]
+    fn crates_do_show_up() {
+        let mut war = flat();
+        let mut seen = 0;
+        for _ in 0..14 {
+            war.step(Input { skip: true, ..none() });
+            until_next_turn(&mut war);
+            seen = seen.max(war.crates.len());
+        }
+        assert!((1..=MAX_CRATES).contains(&seen));
+    }
+
     #[test]
     fn falling_far_hurts_and_leaving_the_map_kills() {
         let mut war = flat();
@@ -1466,6 +1819,7 @@ mod tests {
     #[ignore = "estatística: cargo test --release bot_levels -- --ignored --nocapture"]
     fn bot_levels() {
         let (mut hard, mut slowest, mut turns) = (0, 0, 0);
+        let mut used = [0; WEAPONS.len()];
         for seed in 0..30u64 {
             let mut war = War::new(W, H, Vec::new(), seed);
             let mut bots = [Bot::new(Level::Hard, seed), Bot::new(Level::Easy, seed + 99)];
@@ -1473,12 +1827,17 @@ mod tests {
                 let t = std::time::Instant::now();
                 let input = bots[war.acting().team].input(&war);
                 slowest = slowest.max(t.elapsed().as_micros());
+                let before = war.phase;
                 war.step(input);
+                if before != war.phase && war.noises.drain(..).any(|n| n == Noise::Shot) {
+                    used[war.weapon.slot()] += 1;
+                }
             }
             turns += war.turn;
             hard += u32::from(matches!(war.phase, Phase::Over { winner: Some(0), .. }));
         }
         eprintln!("difícil {hard}/30, média de {} turnos, pensar no máximo {slowest} µs", turns / 30);
+        eprintln!("tiros por arma: {used:?}");
         assert!(hard > 20);
     }
 }

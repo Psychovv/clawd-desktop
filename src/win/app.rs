@@ -2656,6 +2656,7 @@ impl App {
                 war::Noise::Shot => crate::sound::Sound::Shot,
                 war::Noise::Boom => crate::sound::Sound::Boom,
                 war::Noise::Splash => crate::sound::Sound::Splash,
+                war::Noise::Pick => crate::sound::Sound::Basket,
                 war::Noise::Over => crate::sound::Sound::Record,
             });
         }
@@ -2713,8 +2714,8 @@ impl App {
             VK_RETURN => k.jump = down,
             VK_SPACE => k.fire = down,
             VK_P => k.skip = down,
-            VK_1..=VK_4 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
-            VK_NUMPAD1..=VK_NUMPAD4 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
+            VK_1..=VK_7 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
+            VK_NUMPAD1..=VK_NUMPAD7 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
             _ => return false,
         }
         true
