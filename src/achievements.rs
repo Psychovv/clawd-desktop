@@ -22,6 +22,9 @@ pub struct Stats {
     /// Maior amizade com o Clawd de um colega (brincadeiras juntos).
     pub friendship: u32,
     pub focus: u32,
+    /// Guerras ganhas do computador e de colegas.
+    pub war_practice: u32,
+    pub war_wins: u32,
 }
 
 pub struct Achievement {
@@ -38,7 +41,7 @@ impl Achievement {
     }
 }
 
-pub const ALL: [Achievement; 18] = [
+pub const ALL: [Achievement; 21] = [
     Achievement { id: "carinho", emoji: "💛", name: "Primeiro carinho", about: "Fazer carinho nele", done: |s| s.pets >= 1 },
     Achievement { id: "carinho100", emoji: "🥰", name: "100 carinhos", about: "Muito amor", done: |s| s.pets >= 100 },
     Achievement { id: "arremesso", emoji: "🚀", name: "Lá vai ele!", about: "Arremessar 10 vezes", done: |s| s.throws >= 10 },
@@ -57,6 +60,9 @@ pub const ALL: [Achievement; 18] = [
     Achievement { id: "campeao", emoji: "🏆", name: "Campeão", about: "Ganhar um torneio", done: |s| s.titles >= 1 },
     Achievement { id: "amigo", emoji: "💞", name: "Melhores amigos", about: "15 brincadeiras juntos", done: |s| s.friendship >= 15 },
     Achievement { id: "foco", emoji: "🍅", name: "Focado", about: "10 pomodoros", done: |s| s.focus >= 10 },
+    Achievement { id: "soldado", emoji: "🪖", name: "Recruta", about: "Ganhar uma guerra", done: |s| s.war_practice + s.war_wins >= 1 },
+    Achievement { id: "estrategista", emoji: "🗺️", name: "Estrategista", about: "10 guerras contra o robô", done: |s| s.war_practice >= 10 },
+    Achievement { id: "general", emoji: "🎖️", name: "General", about: "5 guerras contra colegas", done: |s| s.war_wins >= 5 },
 ];
 
 /// Conquistas novas (que ainda não estão em `have`).

@@ -1337,6 +1337,8 @@ impl App {
             titles: r.titles,
             friendship: self.memory.friends.iter().map(|f| self.memory.friendship(&f.name)).max().unwrap_or(0),
             focus: c[count::FOCUS],
+            war_practice: r.war_practice,
+            war_wins: r.war_wins,
         }
     }
 
