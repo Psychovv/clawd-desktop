@@ -29,17 +29,18 @@ def frames(dir):
             yield Image.frombytes("RGB", (w, h), f.read(size))
 
 
-def build(dir, out):
+def build(dir, out, name):
+    ms = json.loads((dir / "war.json").read_text()).get("ms", FRAME_MS)
     out.mkdir(parents=True, exist_ok=True)
     shots = [f.quantize(64, dither=Image.Dither.NONE) for f in frames(dir)]
-    path = out / "guerra.gif"
-    shots[0].save(path, save_all=True, append_images=shots[1:], duration=FRAME_MS, loop=0, optimize=True)
+    path = out / f"{name}.gif"
+    shots[0].save(path, save_all=True, append_images=shots[1:], duration=ms, loop=0, optimize=True)
     print(path, len(shots), "quadros", path.stat().st_size)
 
 
 if __name__ == "__main__":
     d = Path(sys.argv[1])
     if len(sys.argv) > 2:
-        build(d, Path(sys.argv[2]))
+        build(d, Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "guerra")
     else:
         print(glyphs(d), "textos")

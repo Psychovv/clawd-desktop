@@ -352,8 +352,8 @@ acumulam).
 ### Guerra de Clawds 💣 (3 contra 3, por turnos)
 
 A sua tela vira o campo de batalha: uma ilha de terra que quebra, o mar embaixo e **as janelas abertas como
-plataforma**. Menu rápido → **Guerra de Clawds** → fácil, normal ou difícil. Por enquanto é contra o
-computador.
+plataforma**. Menu rápido → **Guerra de Clawds** → fácil, normal ou difícil,
+para jogar contra o computador. Contra um colega, veja [nos dois monitores](#nos-dois-monitores-contra-um-colega).
 
 ![Guerra de Clawds: dois times trocam tiros em cima das janelas](docs/guerra.gif)
 
@@ -387,6 +387,24 @@ limitada (4 a 7). É só encostar. Se uma explosão pegar a caixa, ela explode j
   estava em cima cai.
 - Janela maximizada não vira plataforma (não sobra espaço em cima), mas as ilhas sempre aparecem.
 - Durante a guerra os visitantes voltam para casa, e os avisos do Clawd aparecem embaixo do placar.
+
+#### Nos dois monitores, contra um colega
+
+O campo tem **as duas telas**: metade é o seu monitor, metade é o do colega, com um canal de mar no meio. Cada
+time começa na sua tela, e os tiros (e os Clawds jogados longe) atravessam de um PC para o outro.
+
+![Os dois monitores lado a lado: o tiro sai de uma tela e explode na outra](docs/guerra-online.gif)
+
+- **Chamar**: com o modo online ligado, menu rápido → **Colegas** → pessoa → **Guerra de Clawds nos dois
+  monitores**, e diga se o monitor do colega fica à **direita** ou à **esquerda** do seu (se vocês sentam lado a
+  lado, o tiro sai pelo lado certo). O colega recebe o convite e tem 30 segundos para aceitar.
+- A **telinha** no canto mostra a outra tela ao vivo. Ela cresce quando tem tiro ou explosão lá, ou quando é a
+  vez de um Clawd seu que foi parar do outro lado.
+- As janelas de cada um viram plataforma **na metade dele**. Pela rede vai só a posição do topo delas, nunca o
+  conteúdo nem o título.
+- Aqui o jogo **não pausa**: se clicar em outra janela, o relógio da sua vez continua.
+- Sair no meio (Esc, pausar o Clawd) dá a vitória para o outro. Seis segundos sem conexão e a guerra acaba.
+- Os dois precisam estar com a versão nova do Clawd.
 
 ### Duelo 🎮 (vocês controlam)
 
@@ -622,6 +640,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: o terreno, as armas, os turnos, a maré e o computador |
 | `src/field.rs` | O campo da Guerra de Clawds: terra, mar, times, explosões e o placar |
+| `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
 | `src/netcheck.rs` | O teste de conexão: regras do firewall, os códigos de erro e o relatório |
