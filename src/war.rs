@@ -1,13 +1,15 @@
-//! Guerra de Clawds: 3 contra 3, por turnos, em cima das janelas abertas e de uma ilha que quebra.
+//! Guerra de Clawds: 3 contra 3, por turnos, num mapa que quebra.
 //!
-//! Aqui fica só a regra do jogo, sem Windows nem desenho: o terreno, os pulos, o vento, as armas,
-//! as explosões, os turnos, a maré e o computador. O desenho fica em `field`.
+//! Aqui fica só a regra do jogo, sem Windows nem desenho: os pulos, o vento, as armas, as
+//! explosões, as minas, os turnos, a maré e o computador. Os terrenos ficam em `warmap` e o
+//! desenho em `field`.
 //!
 //! Medidas em pixels do sprite e segundos (y cresce para baixo). A posição de cada Clawd é o meio
 //! dos pés.
 
-use crate::geom::{clamp, Rect};
+use crate::geom::clamp;
 use crate::rng::Rng;
+use crate::warmap::{self, Land, Map};
 
 /// Passo fixo da simulação (ms).
 pub const STEP_MS: u64 = 16;
@@ -24,8 +26,7 @@ const END_MS: u64 = 5000;
 const CALM_MS: u64 = 700;
 /// Ninguém para quieto por esse tempo: segue o jogo assim mesmo.
 const SETTLE_MAX_MS: u64 = 9000;
-/// A partir deste turno a maré sobe um pouco a cada vez (a guerra sempre acaba).
-pub const TIDE_TURN: u32 = 16;
+/// Quanto a maré sobe por turno, no fim (a guerra sempre acaba).
 const TIDE_STEP: f32 = 9.0;
 
 const GRAVITY: f32 = 320.0;
@@ -40,7 +41,7 @@ pub const TALL: i32 = 9;
 /// Cair mais rápido que isso machuca.
 const SAFE_FALL: f32 = 250.0;
 /// Força cheia de quem atira.
-const SHOT: f32 = 430.0;
+const SHOT: f32 = 500.0;
 const CHARGE_MS: f32 = 1300.0;
 const AIM_SPEED: f32 = 75.0;
 pub const AIM_MIN: f32 = -75.0;
@@ -60,9 +61,16 @@ pub const HEAL: i32 = 30;
 const REACH: f32 = 17.0;
 /// Quanto o mar cobre embaixo, no começo.
 const SEA: f32 = 12.0;
-/// Janela visível com menos que isso não vira chão.
-const MIN_LEDGE: f32 = 16.0;
-/// Perto do topo da tela não cabe ninguém em cima da janela.
+/// Mochila a jato: segundos de combustível.
+pub const JET_FUEL: f32 = 3.2;
+/// Quantas batidas a estátua dá antes de sumir.
+const STATUE_HITS: u8 = 9;
+/// Minas e barris por mapa.
+const MINES: usize = 4;
+const BARRELS: usize = 4;
+/// A mina apita antes de explodir.
+const MINE_MS: u64 = 1300;
+/// Perto do topo do mapa ninguém nasce.
 const HEADROOM: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,16 +86,41 @@ pub enum Weapon {
     Triple,
     /// Dinamite: cai no pé; dá tempo de sair correndo.
     Dynamite,
+    /// Ataque aéreo: clique onde e caem cinco bombas.
+    Strike,
+    /// Teleporte: clique para onde ir.
+    Teleport,
+    /// Mochila a jato: voa enquanto tiver combustível, e a vez continua.
+    Jet,
+    /// Estátua de concreto: cai do céu e vai quebrando tudo até o mar. Só em caixa.
+    Statue,
     /// Pedaço da bomba tripla (não se escolhe).
     Shard,
+    /// Bomba do ataque aéreo (não se escolhe).
+    Bomb,
 }
 
 /// As que dá para escolher, na ordem das teclas.
-pub const WEAPONS: [Weapon; 7] = [Weapon::Bazooka, Weapon::Grenade, Weapon::Shove, Weapon::Cat, Weapon::Bird, Weapon::Triple, Weapon::Dynamite];
+pub const WEAPONS: [Weapon; 11] = [
+    Weapon::Bazooka,
+    Weapon::Grenade,
+    Weapon::Shove,
+    Weapon::Cat,
+    Weapon::Bird,
+    Weapon::Triple,
+    Weapon::Dynamite,
+    Weapon::Strike,
+    Weapon::Teleport,
+    Weapon::Jet,
+    Weapon::Statue,
+];
+/// Números na rede das que não se escolhem.
+const SHARD: u8 = WEAPONS.len() as u8;
+const BOMB: u8 = SHARD + 1;
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
 /// Com quanto de cada arma um time começa.
-const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1];
+const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1, 1, 2, 2, 0];
 
 impl Weapon {
     pub fn name(self) -> &'static str {
@@ -99,6 +132,10 @@ impl Weapon {
             Weapon::Bird => "Passarinho",
             Weapon::Triple | Weapon::Shard => "Bomba tripla",
             Weapon::Dynamite => "Dinamite",
+            Weapon::Strike | Weapon::Bomb => "Ataque aéreo",
+            Weapon::Teleport => "Teleporte",
+            Weapon::Jet => "Mochila a jato",
+            Weapon::Statue => "Estátua de concreto",
         }
     }
 
@@ -113,6 +150,9 @@ impl Weapon {
             Weapon::Triple => (12.0, 30.0),
             Weapon::Shard => (11.0, 26.0),
             Weapon::Dynamite => (26.0, 80.0),
+            Weapon::Strike | Weapon::Bomb => (14.0, 34.0),
+            Weapon::Statue => (24.0, 60.0),
+            Weapon::Teleport | Weapon::Jet => (0.0, 0.0),
         }
     }
 
@@ -123,16 +163,25 @@ impl Weapon {
 
     /// Número da arma na rede.
     pub fn code(self) -> u8 {
-        if self == Weapon::Shard { WEAPONS.len() as u8 } else { self.slot() as u8 }
+        match self {
+            Weapon::Shard => SHARD,
+            Weapon::Bomb => BOMB,
+            w => w.slot() as u8,
+        }
     }
 
     pub fn from_code(n: u64) -> Weapon {
-        WEAPONS.get(n as usize).copied().unwrap_or(Weapon::Shard)
+        WEAPONS.get(n as usize).copied().unwrap_or(if n == BOMB as u64 { Weapon::Bomb } else { Weapon::Shard })
+    }
+
+    /// Precisa de um lugar no mapa (o do mouse).
+    pub fn targets(self) -> bool {
+        matches!(self, Weapon::Strike | Weapon::Teleport | Weapon::Statue)
     }
 
     /// Explode no que encostar.
     fn on_contact(self) -> bool {
-        matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard)
+        matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard | Weapon::Bomb | Weapon::Statue)
     }
 
     fn slot(self) -> usize {
@@ -158,137 +207,19 @@ pub struct Input {
     pub fire: bool,
     pub skip: bool,
     pub weapon: Option<Weapon>,
+    /// Onde o mouse está no mapa.
+    pub target: Option<(f32, f32)>,
 }
 
-/// Topo de uma janela aberta: dá para ficar em cima, não quebra, e por baixo passa.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ledge {
-    pub x0: f32,
-    pub x1: f32,
-    pub y: f32,
-}
-
-/// Os pedaços visíveis do topo de cada janela (`wins` de cima para baixo na pilha), em medidas do
-/// jogo. `arena` é o campo na tela e `scale` quantos pixels de tela tem cada pixel do sprite.
-pub fn ledges(wins: &[Rect], arena: &Rect, scale: f32) -> Vec<Ledge> {
-    let height = arena.height() / scale;
-    let mut out = Vec::new();
-    for (i, w) in wins.iter().enumerate() {
-        let y = ((w.top - arena.top) / scale).round();
-        if y < HEADROOM || y > height - SEA - 6.0 {
-            continue;
-        }
-        let mut parts = vec![(w.left.max(arena.left), w.right.min(arena.right))];
-        for over in wins[..i].iter().filter(|o| o.top <= w.top && o.bottom > w.top) {
-            parts = parts
-                .into_iter()
-                .flat_map(|(a, b)| [(a, b.min(over.left)), (a.max(over.right), b)])
-                .filter(|(a, b)| b > a)
-                .collect();
-        }
-        for (a, b) in parts {
-            let (x0, x1) = (((a - arena.left) / scale).round(), ((b - arena.left) / scale).round());
-            if x1 - x0 >= MIN_LEDGE {
-                out.push(Ledge { x0, x1, y });
-            }
-        }
-    }
-    out
-}
-
-/// O chão de terra, pixel por pixel do sprite.
-#[derive(Clone, PartialEq)]
-pub struct Land {
-    pub w: i32,
-    pub h: i32,
-    cells: Vec<bool>,
-}
-
-impl Land {
-    fn empty(w: i32, h: i32) -> Land {
-        Land { w, h, cells: vec![false; (w * h) as usize] }
-    }
-
-    pub fn at(&self, x: i32, y: i32) -> bool {
-        x >= 0 && y >= 0 && x < self.w && y < self.h && self.cells[(y * self.w + x) as usize]
-    }
-
-    fn set(&mut self, x: i32, y: i32, on: bool) {
-        if x >= 0 && y >= 0 && x < self.w && y < self.h {
-            self.cells[(y * self.w + x) as usize] = on;
-        }
-    }
-
-    /// Morros separados por água e umas ilhas voando.
-    fn generate(w: i32, h: i32, rng: &mut Rng) -> Land {
-        let mut land = Land::empty(w, h);
-        let (wf, hf) = (w as f32, h as f32);
-        let (a, b, c) = (rng.next() * 6.3, rng.next() * 6.3, rng.next() * 6.3);
-        // dois canais de água, um de cada lado do meio
-        let gaps = [wf * (0.26 + 0.1 * rng.next()), wf * (0.64 + 0.1 * rng.next())];
-        let margin = wf * 0.04;
-        for x in 0..w {
-            let xf = x as f32;
-            let wave = (xf / 47.0 + a).sin() * 0.45 + (xf / 21.0 + b).sin() * 0.2 + (xf / 90.0 + c).sin() * 0.35;
-            let mut tall = hf * (0.27 + 0.12 * wave);
-            let shore = gaps.iter().map(|g| (xf - g).abs() - 9.0).fold(f32::MAX, f32::min).min(xf - margin).min(wf - margin - xf);
-            if shore <= 0.0 {
-                continue;
-            }
-            // a beirada é arredondada
-            tall *= clamp(shore / 14.0, 0.0, 1.0).sqrt();
-            for y in (hf - tall) as i32..h {
-                land.set(x, y, true);
-            }
-        }
-        let isles = (w / 130).clamp(2, 5);
-        for i in 0..isles {
-            let cx = wf * (i as f32 + 0.5 + 0.4 * (rng.next() - 0.5)) / isles as f32;
-            let cy = hf * (0.34 + 0.2 * rng.next());
-            let (rx, ry) = (20.0 + 14.0 * rng.next(), 9.0 + 5.0 * rng.next());
-            for y in 0..ry as i32 {
-                let k = 1.0 - (y as f32 / ry).powi(2);
-                let half = (rx * k.sqrt()) as i32;
-                for x in -half..=half {
-                    land.set(cx as i32 + x, cy as i32 + y, true);
-                }
-            }
-        }
-        land
-    }
-
-    /// Duas ilhas lado a lado, uma por monitor, com um canal no meio.
-    fn beside(left: &Land, right: &Land) -> Land {
-        let mut land = Land::empty(left.w + right.w, left.h);
-        for y in 0..left.h {
-            for x in 0..left.w {
-                land.set(x, y, left.at(x, y));
-            }
-            for x in 0..right.w {
-                land.set(left.w + x, y, right.at(x, y));
-            }
-        }
-        land
-    }
-
-    fn carve(&mut self, cx: f32, cy: f32, r: f32) {
-        for y in (cy - r) as i32..=(cy + r) as i32 {
-            for x in (cx - r) as i32..=(cx + r) as i32 {
-                if (x as f32 - cx).hypot(y as f32 - cy) <= r {
-                    self.set(x, y, false);
-                }
-            }
-        }
-    }
-}
-
-/// O que segura e o que barra: a terra e o topo das janelas.
+/// A terra, a água e a gravidade.
 #[derive(Clone)]
 pub struct World {
     pub land: Land,
-    pub ledges: Vec<Ledge>,
     /// Linha da água.
     pub sea: f32,
+    gravity: f32,
+    /// Quanto o vento empurra neste mapa.
+    gust: f32,
 }
 
 impl World {
@@ -301,21 +232,7 @@ impl World {
     /// Tem chão logo embaixo dos pés?
     fn support(&self, x: f32, y: f32) -> bool {
         let (xi, yi) = (x.round() as i32, y.round() as i32);
-        (xi - HALF..=xi + HALF).any(|cx| self.land.at(cx, yi)) || self.on_ledge(x, yi as f32, yi as f32)
-    }
-
-    /// Descendo de `y0` para `y1`, passa pelo topo de uma janela?
-    fn on_ledge(&self, x: f32, y0: f32, y1: f32) -> bool {
-        self.ledges.iter().any(|l| x >= l.x0 - 2.0 && x <= l.x1 + 2.0 && y0 <= l.y && y1 >= l.y)
-    }
-
-    /// Descendo de `y0` para `y1`, o topo da janela em que bate.
-    fn ledge_between(&self, x: f32, y0: f32, y1: f32) -> Option<f32> {
-        self.ledges
-            .iter()
-            .filter(|l| x >= l.x0 - 2.0 && x <= l.x1 + 2.0 && y0 <= l.y && y1 >= l.y)
-            .map(|l| l.y)
-            .min_by(f32::total_cmp)
+        (xi - HALF..=xi + HALF).any(|cx| self.land.at(cx, yi))
     }
 
     fn outside(&self, x: f32, y: f32) -> bool {
@@ -375,6 +292,27 @@ pub struct Shell {
     /// Passarinho mergulhando.
     pub dive: bool,
     pub grounded: bool,
+    /// Quantas vezes já bateu (estátua).
+    pub hits: u8,
+}
+
+/// Coisas do mapa que explodem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thing {
+    /// Explode quando uma explosão pega nele.
+    Barrel,
+    /// Apita quando alguém chega perto e explode logo depois.
+    Mine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prop {
+    pub thing: Thing,
+    pub x: f32,
+    pub y: f32,
+    pub vy: f32,
+    /// Mina apitando: quanto falta (ms).
+    pub fuse: Option<u64>,
 }
 
 /// O que vem na caixa.
@@ -395,6 +333,10 @@ pub struct Crate {
 }
 
 impl Shell {
+    fn new(weapon: Weapon, x: f32, owner: usize) -> Shell {
+        Shell { weapon, x, y: 0.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false, hits: 0 }
+    }
+
     fn dive(&mut self) {
         if !self.dive {
             self.dive = true;
@@ -421,6 +363,10 @@ pub enum Fx {
     /// Pegou uma caixa.
     Got(Loot),
     Puff,
+    /// Sumiu ou apareceu (teleporte).
+    Warp,
+    /// O avião do ataque aéreo passando.
+    Plane,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -458,36 +404,21 @@ pub enum Phase {
 /// Pedaço de terra que mudou (x0, y0, x1, y1), para o desenho refazer só ele.
 pub type Dirty = (i32, i32, i32, i32);
 
-/// Guerra pela rede: o campo tem a largura dos dois monitores, um do lado do outro.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Setup {
-    /// Largura de cada monitor, em pixels do sprite: o de quem convidou e o de quem aceitou.
-    pub halves: [i32; 2],
-    pub h: i32,
-    /// O monitor de quem convidou é o da esquerda.
-    pub host_left: bool,
-    pub seed: u64,
-}
-
-impl Setup {
-    /// Começo e largura do monitor do time (0: quem convidou).
-    pub fn half(&self, team: usize) -> (i32, i32) {
-        let left = (team == 0) == self.host_left;
-        (if left { 0 } else { self.halves[1 - team] }, self.halves[team])
-    }
-}
-
 pub struct War {
+    pub map: Map,
     pub world: World,
     pub fighters: Vec<Fighter>,
     pub shells: Vec<Shell>,
     pub crates: Vec<Crate>,
+    pub props: Vec<Prop>,
+    /// Combustível da mochila de quem joga, se ela está ligada (segundos).
+    pub jet: Option<f32>,
     pub effects: Vec<Effect>,
     pub noises: Vec<Noise>,
     pub dirty: Vec<Dirty>,
     /// Todos os buracos abertos até agora (x, y, raio): é assim que a terra viaja pela rede.
     pub holes: Vec<(f32, f32, f32)>,
-    /// Velocidade do tiro mais forte: cresce com o campo.
+    /// Velocidade do tiro mais forte.
     force: f32,
     pub phase: Phase,
     /// De quem é a vez.
@@ -514,35 +445,24 @@ pub struct War {
 const NAMES: [[&str; TEAM]; 2] = [["Paçoca", "Pipoca", "Tapioca"], ["Boleto", "Segunda", "Reunião"]];
 
 impl War {
-    /// Campo de `w` × `h` pixels do sprite, com as janelas que estão abertas.
-    pub fn new(w: i32, h: i32, ledges: Vec<Ledge>, seed: u64) -> War {
-        let mut rng = Rng::new(seed);
-        let land = Land::generate(w, h, &mut rng);
-        War::start(land, ledges, None, rng)
-    }
-
-    /// Campo de dois monitores: cada time nasce no seu.
-    pub fn online(setup: &Setup) -> War {
-        let mut rng = Rng::new(setup.seed);
-        let (a, b) = if setup.host_left { (0, 1) } else { (1, 0) };
-        let left = Land::generate(setup.halves[a], setup.h, &mut rng);
-        let right = Land::generate(setup.halves[b], setup.h, &mut rng);
-        War::start(Land::beside(&left, &right), Vec::new(), Some([setup.half(0), setup.half(1)]), rng)
-    }
-
-    fn start(land: Land, ledges: Vec<Ledge>, homes: Option<[(i32, i32); 2]>, rng: Rng) -> War {
-        let (w, h) = (land.w, land.h);
-        let world = World { land, ledges, sea: h as f32 - SEA };
+    /// Guerra nova no mapa. Mesma semente, mesmo jogo (é assim que os dois PCs começam iguais).
+    pub fn new(map: Map, seed: u64) -> War {
+        let land = warmap::generate(map, seed);
+        let h = land.h;
+        let world = World { land, sea: h as f32 - SEA, gravity: GRAVITY * map.gravity(), gust: map.wind() };
         let mut war = War {
+            map,
             world,
             fighters: Vec::new(),
             shells: Vec::new(),
             crates: Vec::new(),
+            props: Vec::new(),
+            jet: None,
             effects: Vec::new(),
             noises: Vec::new(),
             dirty: Vec::new(),
             holes: Vec::new(),
-            force: SHOT,
+            force: SHOT * map.gravity().sqrt(),
             phase: Phase::Flying,
             active: 0,
             turn: 0,
@@ -555,13 +475,10 @@ impl War {
             next: [0; 2],
             prev: Input::default(),
             armed: false,
-            rng,
+            rng: Rng::new(seed),
         };
-        if homes.is_some() {
-            // dá para acertar de uma ponta à outra
-            war.force = (w as f32 * GRAVITY * 0.95).sqrt().max(SHOT);
-        }
-        war.place(homes);
+        war.place();
+        war.scatter();
         let first = usize::from(war.rng.chance(0.5));
         war.active = TEAM * first;
         war.next[first] = 1;
@@ -570,28 +487,23 @@ impl War {
     }
 
     /// Espalha os times pelo campo, misturados e longe um do outro.
-    fn place(&mut self, homes: Option<[(i32, i32); 2]>) {
+    fn place(&mut self) {
         let n = TEAM * 2;
         let w = self.world.land.w as f32;
         let swap = usize::from(self.rng.chance(0.5));
         for i in 0..n {
             // uma faixa do campo para cada um, alternando os times
             let slot = (i % TEAM * 2 + (i / TEAM + swap) % 2) as f32;
-            let lane = w * 0.88 / n as f32;
-            let (start, lane) = match homes {
-                Some(h) => (h[i / TEAM].0 as f32 + h[i / TEAM].1 as f32 * 0.08, h[i / TEAM].1 as f32 * 0.84 / TEAM as f32),
-                None => (w * 0.06, lane),
-            };
-            let slot = if homes.is_some() { (i % TEAM) as f32 } else { slot };
+            let (start, lane) = (w * 0.06, w * 0.88 / n as f32);
             let mut spot = None;
-            for try_ in 0..40 {
+            for try_ in 0..60 {
                 let x = (start + lane * (slot + 0.1 + 0.8 * self.rng.next())).round();
                 let tops = self.standing(x);
                 if !tops.is_empty() {
                     let pick = ((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1);
                     spot = Some((x, tops[pick]));
                     // evita nascer na beirinha da água
-                    if try_ > 25 || (self.world.support(x - 7.0, tops[pick]) && self.world.support(x + 7.0, tops[pick])) {
+                    if try_ > 45 || (self.world.support(x - 7.0, tops[pick]) && self.world.support(x + 7.0, tops[pick])) {
                         break;
                     }
                 }
@@ -612,6 +524,27 @@ impl War {
                 walking: false,
                 hurt_until: 0,
             });
+        }
+    }
+
+    /// Espalha as minas e os barris, longe de quem acabou de nascer.
+    fn scatter(&mut self) {
+        let w = self.world.land.w as f32;
+        for i in 0..MINES + BARRELS {
+            let thing = if i < MINES { Thing::Mine } else { Thing::Barrel };
+            for _ in 0..30 {
+                let x = (w * (0.05 + 0.9 * self.rng.next())).round();
+                let tops = self.standing(x);
+                if tops.is_empty() {
+                    continue;
+                }
+                let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
+                let near = |ox: f32, oy: f32, d: f32| (ox - x).hypot(oy - y) < d;
+                if !self.fighters.iter().any(|f| near(f.x, f.y, 44.0)) && !self.props.iter().any(|p| near(p.x, p.y, 40.0)) {
+                    self.props.push(Prop { thing, x, y, vy: 0.0, fuse: None });
+                    break;
+                }
+            }
         }
     }
 
@@ -644,7 +577,7 @@ impl War {
     }
 
     pub fn tide(&self) -> bool {
-        self.turn >= TIDE_TURN
+        self.turn >= self.map.tide_turn()
     }
 
     fn begin_turn(&mut self) {
@@ -653,6 +586,7 @@ impl War {
         self.wind = (self.rng.next() * 2.0 - 1.0).clamp(-1.0, 1.0);
         self.weapon = Weapon::Bazooka;
         self.charge = None;
+        self.jet = None;
         self.armed = false;
         self.phase = Phase::Turn { until: self.now + TURN_MS };
         if self.tide() {
@@ -669,12 +603,18 @@ impl War {
             Loot::Health
         } else {
             let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS).collect();
-            Loot::Weapon(scarce[((self.rng.next() * scarce.len() as f32) as usize).min(scarce.len() - 1)])
+            let mut pick = || scarce[((self.rng.next() * scarce.len() as f32) as usize).min(scarce.len() - 1)];
+            // a estátua é rara: só se sair duas vezes seguidas
+            Loot::Weapon(if pick() == Weapon::Statue { pick() } else { pick() })
         };
         for _ in 0..20 {
             let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
-            if !self.standing(x).is_empty() {
-                self.crates.push(Crate { x, y: 0.0, loot, grounded: false });
+            let tops = self.standing(x);
+            if !tops.is_empty() {
+                // na caverna ela sai do teto daquele andar
+                let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)] as i32;
+                let roof = (0..y - 2).rev().find(|&k| self.world.land.at(x as i32, k)).map_or(0, |k| k + 1);
+                self.crates.push(Crate { x, y: roof as f32, loot, grounded: false });
                 return;
             }
         }
@@ -717,7 +657,45 @@ impl War {
     }
 
     pub fn has(&self, team: usize, w: Weapon) -> bool {
-        self.ammo[team][w.slot()] > 0
+        self.ammo[team][w.slot()] > 0 && !(w == Weapon::Strike && self.map.roofed())
+    }
+
+    /// As minas e os barris caem junto com o chão; a mina apita quando alguém chega perto.
+    fn move_props(&mut self) {
+        let mut i = 0;
+        while i < self.props.len() {
+            let mut p = self.props[i];
+            if self.world.support(p.x, p.y) {
+                p.vy = 0.0;
+                p.y = p.y.round();
+            } else {
+                p.vy = (p.vy + self.world.gravity * DT).min(300.0);
+                p.y = (p.y + p.vy * DT).min(p.y.floor() + 5.0);
+                // passou do chão: volta para cima dele
+                while p.vy > 0.0 && self.world.land.at(p.x as i32, p.y as i32 - 1) {
+                    p.y = p.y.floor() - 1.0;
+                }
+            }
+            if p.y >= self.world.sea + 2.0 {
+                self.props.remove(i);
+                self.effect(Fx::Splash, p.x, self.world.sea);
+                self.noises.push(Noise::Splash);
+                continue;
+            }
+            if p.thing == Thing::Mine {
+                p.fuse = match p.fuse {
+                    Some(left) => Some(left.saturating_sub(STEP_MS)),
+                    None => self.fighters.iter().any(|f| f.alive && (f.x - p.x).abs() < 13.0 && (f.y - p.y).abs() < 11.0).then_some(MINE_MS),
+                };
+            }
+            if p.fuse == Some(0) {
+                self.props.remove(i);
+                self.explode(p.x, p.y - 2.0, 17.0, 42.0);
+                continue;
+            }
+            self.props[i] = p;
+            i += 1;
+        }
     }
 
     /// Passa a vez para o próximo vivo do outro time, ou acaba.
@@ -742,6 +720,7 @@ impl War {
 
     fn settle(&mut self) {
         self.charge = None;
+        self.jet = None;
         self.fighters[self.active].walking = false;
         self.phase = Phase::Settle { since: self.now, calm: self.now };
     }
@@ -768,6 +747,7 @@ impl War {
         }
         self.move_shells(input);
         self.move_crates();
+        self.move_props();
         match self.phase {
             // caiu na água ou se machucou na própria vez: acabou a vez
             Phase::Turn { .. } if !self.acting().alive || self.acting().hurt_until > now => self.settle(),
@@ -787,6 +767,7 @@ impl War {
             let team = self.fighters[self.active].team;
             if self.has(team, w) {
                 self.weapon = w;
+                self.jet = None;
             }
         }
         if input.skip && !self.prev.skip {
@@ -795,7 +776,7 @@ impl War {
         }
         let f = &mut self.fighters[self.active];
         f.walking = false;
-        if input.up != input.down {
+        if input.up != input.down && self.jet.is_none() {
             let d = if input.up { 1.0 } else { -1.0 };
             f.aim = clamp(f.aim + d * AIM_SPEED * DT, AIM_MIN, AIM_MAX);
         }
@@ -817,17 +798,95 @@ impl War {
             } else {
                 self.charge = Some(c);
             }
-        } else if pressed && self.fighters[self.active].grounded {
+        } else if pressed && self.jet.is_some() {
+            self.jet = None;
+        } else if pressed && self.fighters[self.active].grounded && self.has(self.fighters[self.active].team, self.weapon) {
             if self.weapon.charges() {
                 self.charge = Some(0.0);
+            } else if self.weapon.targets() {
+                self.aim_at(input.target);
             } else {
                 self.fire(1.0);
             }
         }
     }
 
+    /// Armas que usam o lugar do mouse: não vale fora do mapa nem dentro da terra.
+    fn aim_at(&mut self, target: Option<(f32, f32)>) {
+        let Some((x, y)) = target else { return };
+        let (w, i) = (self.world.land.w as f32, self.active);
+        if !(6.0..w - 6.0).contains(&x) || (self.weapon == Weapon::Teleport && !self.can_warp(x, y)) {
+            return;
+        }
+        self.spend();
+        self.noises.push(Noise::Shot);
+        match self.weapon {
+            Weapon::Teleport => {
+                let (ox, oy) = (self.fighters[i].x, self.fighters[i].y);
+                self.effect(Fx::Warp, ox, oy);
+                self.effect(Fx::Warp, x, y);
+                let f = &mut self.fighters[i];
+                (f.x, f.y, f.vx, f.vy, f.grounded) = (x, y, 0.0, 0.0, false);
+                self.settle();
+            }
+            Weapon::Strike => {
+                self.effect(Fx::Plane, x, 26.0);
+                let dir = self.fighters[i].dir;
+                for k in 0..5 {
+                    let k = k as f32;
+                    self.shells.push(Shell { y: -8.0 - 13.0 * k, vy: 130.0, ..Shell::new(Weapon::Bomb, x + dir * (k - 2.0) * 17.0, i) });
+                }
+                self.phase = Phase::Flying;
+            }
+            _ => {
+                self.shells.push(Shell { y: -20.0, vy: 60.0, ..Shell::new(self.weapon, x, i) });
+                self.phase = Phase::Flying;
+            }
+        }
+    }
+
+    /// Cabe alguém com os pés em (x, y)?
+    pub fn can_warp(&self, x: f32, y: f32) -> bool {
+        (6.0..self.world.land.w as f32 - 6.0).contains(&x) && y > TALL as f32 && y < self.world.sea - 2.0 && !self.world.blocked(x, y)
+    }
+
+    /// Gasta a munição da arma de agora.
+    fn spend(&mut self) {
+        let left = &mut self.ammo[self.fighters[self.active].team][self.weapon.slot()];
+        if *left != ENDLESS {
+            *left = left.saturating_sub(1);
+        }
+    }
+
+    /// Voando com a mochila: para cima sobe, para os lados empurra.
+    fn fly_jet(&mut self, input: Input, fuel: f32) {
+        let f = &mut self.fighters[self.active];
+        let side = f32::from(i8::from(input.right) - i8::from(input.left));
+        let mut left = fuel;
+        if input.up {
+            f.grounded = false;
+            f.vy = (f.vy - 620.0 * DT).max(-105.0);
+            left -= DT;
+        }
+        if side != 0.0 {
+            f.dir = side;
+        }
+        if !f.grounded {
+            if side != 0.0 {
+                f.vx = clamp(f.vx + side * 260.0 * DT, -88.0, 88.0);
+                left -= DT * 0.4;
+            } else {
+                f.vx *= 0.96;
+            }
+        }
+        self.jet = (left > 0.0).then_some(left);
+    }
+
     /// Andar e pular de quem está jogando.
     fn steer(&mut self, input: Input) {
+        if let Some(fuel) = self.jet {
+            self.fly_jet(input, fuel);
+        }
         let f = &mut self.fighters[self.active];
         f.walking = false;
         if f.grounded {
@@ -862,9 +921,10 @@ impl War {
             self.settle();
             return;
         }
-        let left = &mut self.ammo[f.team][self.weapon.slot()];
-        if *left != ENDLESS {
-            *left = left.saturating_sub(1);
+        self.spend();
+        if self.weapon == Weapon::Jet {
+            self.jet = Some(JET_FUEL);
+            return;
         }
         self.shells.push(shot(&f, i, self.weapon, power, self.force));
         self.phase = Phase::Flying;
@@ -929,6 +989,12 @@ impl War {
             f.walking = false;
             self.hurt(i, (dmg * force).round() as i32);
         }
+        // mina ou barril atingido vai junto
+        while let Some(i) = self.props.iter().position(|p| (p.x - x).hypot(p.y - 4.0 - y) < r + 5.0) {
+            let p = self.props.remove(i);
+            let (r, dmg) = if p.thing == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) };
+            self.explode(p.x, p.y - 3.0, r, dmg);
+        }
         // caixa atingida explode também
         while let Some(i) = self.crates.iter().position(|c| (c.x - x).hypot(c.y - 4.0 - y) < r + 4.0) {
             let c = self.crates.remove(i);
@@ -963,7 +1029,7 @@ impl War {
             f.vx = 0.0;
             f.vy = 0.0;
         }
-        f.vy = (f.vy + GRAVITY * DT).min(520.0);
+        f.vy = (f.vy + self.world.gravity * DT).min(520.0);
         let steps = ((f.vx.abs().max(f.vy.abs()) * DT).ceil() as i32).max(1);
         let (sx, sy) = (f.vx * DT / steps as f32, f.vy * DT / steps as f32);
         let mut crash = 0.0;
@@ -984,9 +1050,8 @@ impl War {
                 f.y = y;
                 continue;
             }
-            let ledge = self.world.ledge_between(f.x, f.y, y);
-            if ledge.is_some() || self.world.blocked(f.x, y) || self.world.support(f.x, y) {
-                f.y = ledge.unwrap_or(y).round();
+            if self.world.blocked(f.x, y) || self.world.support(f.x, y) {
+                f.y = y.round();
                 // ficou um pouco dentro da terra: sobe até a superfície
                 for _ in 0..TALL {
                     if !self.world.blocked(f.x, f.y) {
@@ -995,9 +1060,10 @@ impl War {
                     f.y -= 1.0;
                 }
                 crash = f.vy;
-                if f.vx.abs() > 70.0 {
-                    // vem rolando: quica
-                    f.vx *= 0.45;
+                let ice = self.map.ice();
+                if f.vx.abs() > if ice { 34.0 } else { 70.0 } {
+                    // vem rolando: quica (no gelo, escorrega longe)
+                    f.vx *= if ice { 0.8 } else { 0.45 };
                     f.vy *= -0.25;
                 } else {
                     f.vx = 0.0;
@@ -1044,7 +1110,13 @@ impl War {
                     self.shells.remove(i);
                     let (r, dmg) = s.weapon.blast();
                     self.explode(s.x, s.y, r, dmg);
-                    if s.weapon == Weapon::Triple {
+                    if s.weapon == Weapon::Statue && s.hits < STATUE_HITS {
+                        // pula e cai de novo, cada vez mais fundo
+                        s.hits += 1;
+                        s.vy = -95.0;
+                        self.shells.insert(i, s);
+                        i += 1;
+                    } else if s.weapon == Weapon::Triple {
                         for (vx, vy) in [(-52.0, -130.0), (0.0, -165.0), (52.0, -130.0)] {
                             self.shells.push(Shell { weapon: Weapon::Shard, y: s.y - 2.0, vx, vy, age: 0, ..s.clone() });
                         }
@@ -1064,7 +1136,7 @@ impl War {
     /// Espera todo mundo parar; quem zerou a vida explode, um de cada vez.
     fn count_damage(&mut self, since: u64, calm: u64) {
         let late = self.now > since + SETTLE_MAX_MS;
-        let moving = self.fighters.iter().any(|f| f.alive && !f.grounded);
+        let moving = self.fighters.iter().any(|f| f.alive && !f.grounded) || self.props.iter().any(|p| p.fuse.is_some() || p.vy > 0.0);
         if moving && !late {
             self.phase = Phase::Settle { since, calm: self.now };
             return;
@@ -1096,13 +1168,11 @@ fn shot(f: &Fighter, owner: usize, weapon: Weapon, power: f32, force: f32) -> Sh
     let (dx, dy) = f.aim_dir();
     let (x, y) = f.muzzle();
     let v = force * (0.12 + 0.88 * power);
-    if weapon == Weapon::Cat {
-        return Shell { weapon, x: f.x + f.dir * 3.0, y: f.y, vx: f.dir * 58.0, vy: -40.0, age: 0, owner, dive: false, grounded: false };
+    match weapon {
+        Weapon::Cat => Shell { y: f.y, vx: f.dir * 58.0, vy: -40.0, ..Shell::new(weapon, f.x + f.dir * 3.0, owner) },
+        Weapon::Dynamite => Shell { y: f.y - 2.0, ..Shell::new(weapon, f.x + f.dir * 2.0, owner) },
+        _ => Shell { y, vx: dx * v, vy: dy * v, ..Shell::new(weapon, x, owner) },
     }
-    if weapon == Weapon::Dynamite {
-        return Shell { weapon, x: f.x + f.dir * 2.0, y: f.y - 2.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false };
-    }
-    Shell { weapon, x, y, vx: dx * v, vy: dy * v, age: 0, owner, dive: false, grounded: false }
 }
 
 fn in_reach(me: &Fighter, f: &Fighter) -> bool {
@@ -1156,7 +1226,7 @@ fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight 
             }
         }
         if !s.grounded {
-            s.vy += GRAVITY * DT;
+            s.vy += world.gravity * DT;
             if !world.blocked(s.x + s.vx * DT, s.y) {
                 s.x += s.vx * DT;
             } else if s.vy > 0.0 && world.support(s.x, s.y) {
@@ -1166,7 +1236,7 @@ fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight 
             let n = (s.vy.abs() * DT).ceil().max(1.0);
             for _ in 0..n as i32 {
                 let y = s.y + s.vy * DT / n;
-                if s.vy >= 0.0 && (world.ledge_between(s.x, s.y, y).is_some() || world.support(s.x, y)) {
+                if s.vy >= 0.0 && world.support(s.x, y) {
                     s.y = y.round();
                     while world.blocked(s.x, s.y) && s.y > 0.0 {
                         s.y -= 1.0;
@@ -1190,26 +1260,25 @@ fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight 
 
     let fuse = if s.weapon == Weapon::Dynamite { DYNAMITE_MS } else { FUSE_MS };
     // batendo asas, o passarinho cai devagar
-    s.vy += GRAVITY * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
+    s.vy += world.gravity * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
     if matches!(s.weapon, Weapon::Bazooka | Weapon::Triple) {
-        s.vx += wind * 95.0 * DT;
+        s.vx += wind * world.gust * 95.0 * DT;
     } else if !s.weapon.on_contact() && s.age >= fuse {
         return Flight::Boom;
     }
     let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
     for _ in 0..n as i32 {
         let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
-        let ledge = s.vy > 0.0 && world.ledge_between(x, s.y, y).is_some();
         if s.weapon.on_contact() {
             s.x = x;
             s.y = y;
-            if ledge || hit(x, y) || touches(s) {
+            if hit(x, y) || touches(s) {
                 return Flight::Boom;
             }
             continue;
         }
         // granada: quica no que encontrar
-        let (side, floor) = (hit(x, s.y), ledge || hit(s.x, y));
+        let (side, floor) = (hit(x, s.y), hit(s.x, y));
         if side || floor || hit(x, y) {
             if side || !floor {
                 s.vx *= -0.45;
@@ -1245,6 +1314,8 @@ struct Plan {
     score: f32,
     /// Passarinho: com que idade mergulha.
     dive: Option<u64>,
+    /// Armas de clicar no mapa.
+    target: Option<(f32, f32)>,
 }
 
 /// O computador: testa vários tiros na cabeça, escolhe o melhor e mira com a mão meio torta.
@@ -1304,7 +1375,10 @@ impl Bot {
             }
             match best.filter(|p| p.score > 0.0) {
                 Some(p) => self.plan = Some(self.sloppy(p)),
-                None => input.skip = true,
+                None => match self.warp(war) {
+                    Some(p) => self.plan = Some(p),
+                    None => input.skip = true,
+                },
             }
             return input;
         };
@@ -1323,6 +1397,7 @@ impl Bot {
             input.down = !input.up;
             return input;
         }
+        input.target = plan.target;
         input.fire = war.charge.is_none_or(|c| c < plan.power);
         input
     }
@@ -1366,6 +1441,12 @@ impl Bot {
             }
             return input;
         }
+        // mina no caminho: melhor não
+        if war.props.iter().any(|p| p.thing == Thing::Mine && (0.0..22.0).contains(&((p.x - me.x) * dir)) && (p.y - me.y).abs() < 16.0) {
+            self.walk_until = 0;
+            self.walks = 3;
+            return input;
+        }
         input.right = dir > 0.0;
         input.left = !input.right;
         if war.now > self.stuck.1 + 300 {
@@ -1375,6 +1456,25 @@ impl Bot {
             self.stuck = (me.x, war.now);
         }
         input
+    }
+
+    /// Ninguém ao alcance: aparece perto de um inimigo.
+    fn warp(&mut self, war: &War) -> Option<Plan> {
+        let me = war.acting();
+        if !war.has(me.team, Weapon::Teleport) {
+            return None;
+        }
+        let foes: Vec<&Fighter> = war.fighters.iter().filter(|f| f.alive && f.team != me.team).collect();
+        if foes.is_empty() {
+            return None;
+        }
+        (0..30).find_map(|_| {
+            let foe = foes[((self.rng.next() * foes.len() as f32) as usize).min(foes.len() - 1)];
+            let x = (foe.x + (self.rng.next() * 2.0 - 1.0) * 130.0).round();
+            let y = *war.standing(x).iter().min_by(|a, b| (*a - foe.y).abs().total_cmp(&(*b - foe.y).abs()))?;
+            let good = (x - foe.x).abs() > 40.0 && war.can_warp(x, y - 1.0) && war.world.support(x - 6.0, y) && war.world.support(x + 6.0, y);
+            good.then_some(Plan { weapon: Weapon::Teleport, dir: me.dir, aim: me.aim, power: 1.0, score: 1.0, dive: None, target: Some((x, y - 1.0)) })
+        })
     }
 
     /// Quanto vale explodir em (x, y): dano nos outros menos dano nos meus.
@@ -1428,7 +1528,7 @@ impl Bot {
                                 Weapon::Triple => score * 1.7,
                                 _ => score,
                             };
-                            keep(Plan { weapon, dir, aim: f.aim, power, score, dive: None });
+                            keep(Plan { weapon, dir, aim: f.aim, power, score, dive: None, target: None });
                         }
                     }
                 }
@@ -1438,7 +1538,7 @@ impl Bot {
             for foe in war.fighters.iter().filter(|o| o.team != me.team && in_reach(&f, o)) {
                 let far = foe.x + dir * 55.0;
                 let wet = !(0..90).any(|d| war.world.support(far, foe.y - 10.0 + d as f32) && foe.y - 10.0 + (d as f32) < war.world.sea);
-                keep(Plan { weapon: Weapon::Shove, dir, aim: 25.0, power: 1.0, score: if wet { 120.0 } else { 16.0 }, dive: None });
+                keep(Plan { weapon: Weapon::Shove, dir, aim: 25.0, power: 1.0, score: if wet { 120.0 } else { 16.0 }, dive: None, target: None });
             }
             if self.level != Level::Easy && war.has(me.team, Weapon::Bird) {
                 for a in 0..9 {
@@ -1447,7 +1547,7 @@ impl Bot {
                         let power = p as f32 / 8.0;
                         if let Some((at, x, y)) = dive_at(war, &f, power) {
                             // empatou com arma que não acaba: guarda o passarinho
-                            keep(Plan { weapon: Weapon::Bird, dir, aim: f.aim, power, score: Self::worth(war, x, y, Weapon::Bird) - 8.0, dive: Some(at) });
+                            keep(Plan { weapon: Weapon::Bird, dir, aim: f.aim, power, score: Self::worth(war, x, y, Weapon::Bird) - 8.0, dive: Some(at), target: None });
                         }
                     }
                 }
@@ -1462,13 +1562,28 @@ impl Bot {
                     .filter_map(|(_, o)| blast_on(o, me.x, me.y - 2.0, Weapon::Dynamite.blast().0).map(|b| (o, b.0)))
                     .map(|(o, force)| Weapon::Dynamite.blast().1 * force * if o.team == me.team { -1.4 } else { 1.0 })
                     .sum();
-                keep(Plan { weapon: Weapon::Dynamite, dir, aim: me.aim, power: 1.0, score: gain, dive: None });
+                keep(Plan { weapon: Weapon::Dynamite, dir, aim: me.aim, power: 1.0, score: gain, dive: None, target: None });
             }
             if war.has(me.team, Weapon::Cat) && self.level != Level::Easy {
                 f.aim = me.aim;
                 if let Some((x, y)) = land_at(war, &f, Weapon::Cat, 1.0) {
-                    keep(Plan { weapon: Weapon::Cat, dir, aim: me.aim, power: 1.0, score: Self::worth(war, x, y, Weapon::Cat), dive: None });
+                    keep(Plan { weapon: Weapon::Cat, dir, aim: me.aim, power: 1.0, score: Self::worth(war, x, y, Weapon::Cat), dive: None, target: None });
                 }
+            }
+        }
+        // do céu: em cima de cada inimigo que não está debaixo de nada
+        for weapon in [Weapon::Strike, Weapon::Statue] {
+            if self.level == Level::Easy || !war.has(me.team, weapon) {
+                continue;
+            }
+            for foe in war.fighters.iter().filter(|o| o.alive && o.team != me.team) {
+                let mut score = -10.0;
+                for k in if weapon == Weapon::Strike { -2..=2 } else { 0..=0 } {
+                    let x = foe.x + k as f32 * 17.0;
+                    let y = (0..war.world.sea as i32).find(|&y| war.world.land.at(x as i32, y)).unwrap_or(war.world.sea as i32) as f32;
+                    score += Self::worth(war, x, if weapon == Weapon::Statue || k == 0 { y.min(foe.y) } else { y }, weapon) * 0.7;
+                }
+                keep(Plan { weapon, dir: me.dir, aim: me.aim, power: 1.0, score, dive: None, target: Some((foe.x, foe.y)) });
             }
         }
         best
@@ -1542,6 +1657,7 @@ fn land_at(war: &War, f: &Fighter, weapon: Weapon, power: f32) -> Option<(f32, f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::warmap::MAPS;
 
     const W: i32 = 640;
     const H: i32 = 340;
@@ -1552,13 +1668,11 @@ mod tests {
 
     /// Campo liso (chão em y = 200), só com quem o teste puser.
     fn flat() -> War {
-        let mut war = War::new(W, H, Vec::new(), 7);
+        let mut war = War::new(Map::Isles, 7);
         war.world.land = Land::empty(W, H);
-        for x in 0..W {
-            for y in 200..H {
-                war.world.land.set(x, y, true);
-            }
-        }
+        war.world.land.rect(0, 200, W, H - 200, 1);
+        war.world.sea = H as f32 - SEA;
+        war.props.clear();
         for (i, f) in war.fighters.iter_mut().enumerate() {
             f.x = 60.0 + i as f32 * 90.0;
             f.y = 200.0;
@@ -1588,22 +1702,121 @@ mod tests {
     }
 
     #[test]
-    fn everyone_starts_on_solid_ground() {
-        for seed in 0..60 {
-            let mut war = War::new(W, H, Vec::new(), seed);
-            run(&mut war, 60, none());
-            for f in &war.fighters {
-                assert!(f.alive && f.grounded && f.hp == MAX_HP, "semente {seed}: {f:?}");
+    fn everyone_starts_on_solid_ground_in_every_map() {
+        for map in MAPS {
+            for seed in 0..40 {
+                let mut war = War::new(map, seed);
+                run(&mut war, 60, none());
+                for f in &war.fighters {
+                    assert!(f.alive && f.grounded && f.hp == MAX_HP, "{map:?} semente {seed}: {f:?}");
+                }
+                assert!(war.props.len() >= 5, "{map:?} semente {seed}: {}", war.props.len());
+                assert!(war.props.iter().all(|p| p.fuse.is_none()), "ninguém nasce em cima de mina");
             }
         }
     }
 
     #[test]
-    fn small_and_large_fields_work() {
-        for (w, h) in [(200, 120), (400, 200), (1300, 400)] {
-            let war = War::new(w, h, Vec::new(), 3);
-            assert_eq!(war.fighters.len(), 2 * TEAM);
+    fn the_same_seed_makes_the_same_map() {
+        for map in MAPS {
+            assert!(War::new(map, 5).world.land == War::new(map, 5).world.land);
+            assert!(War::new(map, 5).world.land != War::new(map, 6).world.land);
+            assert_eq!(Map::from_code(map.code() as u64), Some(map));
         }
+    }
+
+    #[test]
+    fn a_mine_beeps_and_blows_and_a_barrel_goes_with_the_blast() {
+        let mut war = flat();
+        war.props = vec![
+            Prop { thing: Thing::Mine, x: 90.0, y: 200.0, vy: 0.0, fuse: None },
+            Prop { thing: Thing::Barrel, x: 108.0, y: 200.0, vy: 0.0, fuse: None },
+        ];
+        war.fighters[1].x = 400.0;
+        run(&mut war, 60, none());
+        assert_eq!(war.props.len(), 2);
+        run(&mut war, 50, Input { right: true, ..none() });
+        assert!(war.props[0].fuse.is_some());
+        run(&mut war, 100, none());
+        assert!(war.props.is_empty(), "o barril foi junto");
+        assert!(war.fighters[0].hp < MAX_HP);
+    }
+
+    #[test]
+    fn the_air_strike_rains_where_the_mouse_is() {
+        let mut war = flat();
+        war.fighters[3].x = 500.0;
+        run(&mut war, 2, Input { weapon: Some(Weapon::Strike), ..none() });
+        war.step(Input { fire: true, ..none() });
+        assert!(war.shells.is_empty(), "sem lugar não atira");
+        war.step(none());
+        war.step(Input { fire: true, target: Some((500.0, 190.0)), ..none() });
+        assert_eq!(war.shells.len(), 5);
+        until_next_turn(&mut war);
+        assert!(war.fighters[3].hp < 80 && war.fighters[0].hp == MAX_HP);
+        assert!(!war.has(0, Weapon::Strike));
+        war.map = Map::Cave;
+        assert!(!war.has(1, Weapon::Strike), "na caverna tem teto");
+    }
+
+    #[test]
+    fn teleport_goes_only_where_it_fits() {
+        let mut war = flat();
+        let click = |x, y| Input { fire: true, target: Some((x, y)), ..none() };
+        run(&mut war, 2, Input { weapon: Some(Weapon::Teleport), ..none() });
+        war.step(click(500.0, 250.0));
+        assert_eq!(war.fighters[0].x, 60.0, "dentro da terra não");
+        war.step(none());
+        war.step(click(500.0, 190.0));
+        assert_eq!(war.fighters[0].x, 500.0);
+        until_next_turn(&mut war);
+        assert!(war.fighters[0].grounded && war.fighters[0].hp == MAX_HP);
+    }
+
+    #[test]
+    fn the_jet_flies_and_the_turn_goes_on() {
+        let mut war = flat();
+        run(&mut war, 2, Input { weapon: Some(Weapon::Jet), ..none() });
+        war.step(Input { fire: true, ..none() });
+        war.step(none());
+        assert!(war.jet.is_some());
+        run(&mut war, 60, Input { up: true, right: true, ..none() });
+        let f = war.acting();
+        assert!(f.y < 160.0 && f.x > 75.0, "{f:?}");
+        let mut steps = 0;
+        while war.jet.is_some() {
+            war.step(Input { up: true, ..none() });
+            steps += 1;
+        }
+        assert!((60..300).contains(&steps), "o combustível acaba: {steps}");
+        assert!(matches!(war.phase, Phase::Turn { .. }) && war.active == 0);
+    }
+
+    #[test]
+    fn the_statue_breaks_everything_down_to_the_sea() {
+        let mut war = flat();
+        war.ammo[0][Weapon::Statue.slot()] = 1;
+        war.fighters.iter_mut().skip(1).for_each(|f| f.x = 60.0);
+        run(&mut war, 2, Input { weapon: Some(Weapon::Statue), ..none() });
+        war.step(Input { fire: true, target: Some((400.0, 100.0)), ..none() });
+        until_next_turn(&mut war);
+        assert!((200..H).all(|y| !war.world.land.at(400, y)));
+    }
+
+    #[test]
+    fn the_moon_is_light() {
+        let hop = |map: Map| {
+            let mut war = flat();
+            war.world.gravity = GRAVITY * map.gravity();
+            war.step(Input { jump: true, ..none() });
+            let mut top = 200.0f32;
+            for _ in 0..80 {
+                war.step(none());
+                top = top.min(war.acting().y);
+            }
+            200.0 - top
+        };
+        assert!(hop(Map::Moon) > 1.7 * hop(Map::Snow));
     }
 
     #[test]
@@ -1611,7 +1824,7 @@ mod tests {
         let mut war = flat();
         for x in 80..W {
             for y in 197..200 {
-                war.world.land.set(x, y, true);
+                war.world.land.set(x, y, 1);
             }
         }
         run(&mut war, 60, Input { right: true, ..none() });
@@ -1628,7 +1841,7 @@ mod tests {
     fn a_wall_stops_the_walk() {
         let mut war = flat();
         for y in 170..200 {
-            war.world.land.set(80, y, true);
+            war.world.land.set(80, y, 1);
         }
         run(&mut war, 100, Input { right: true, ..none() });
         assert!(war.acting().x < 80.0);
@@ -1708,7 +1921,7 @@ mod tests {
         let mut war = flat();
         for x in 85..W {
             for y in 0..H {
-                war.world.land.set(x, y, false);
+                war.world.land.set(x, y, 0);
             }
         }
         war.fighters[3].x = 72.0;
@@ -1825,35 +2038,6 @@ mod tests {
     }
 
     #[test]
-    fn online_teams_start_on_their_own_monitor_and_shots_cross() {
-        for seed in 0..30 {
-            for host_left in [true, false] {
-                let setup = Setup { halves: [480, 400], h: 240, host_left, seed };
-                let mut war = War::online(&setup);
-                assert_eq!((war.world.land.w, war.world.land.h), (880, 240));
-                run(&mut war, 60, none());
-                for f in &war.fighters {
-                    let (x0, w) = setup.half(f.team);
-                    assert!(f.alive && f.grounded && f.x > x0 as f32 && f.x < (x0 + w) as f32, "{seed} {f:?}");
-                }
-            }
-        }
-        // de uma ponta à outra
-        let mut war = War::online(&Setup { halves: [480, 480], h: 240, host_left: true, seed: 1 });
-        war.wind = 0.0;
-        war.world.land = Land::empty(960, 240);
-        for x in 0..960 {
-            war.world.land.set(x, 200, true);
-        }
-        let mut f = war.fighters[0].clone();
-        (f.x, f.y, f.aim, f.dir) = (40.0, 200.0, 45.0, 1.0);
-        war.fighters.clear();
-        war.fighters.push(f.clone());
-        war.active = 0;
-        assert!(land_at(&war, &f, Weapon::Bazooka, 0.96).unwrap().0 > 850.0);
-    }
-
-    #[test]
     fn giving_up_loses() {
         let mut war = flat();
         war.forfeit(1);
@@ -1870,37 +2054,6 @@ mod tests {
         run(&mut war, 120, none());
         assert!(war.fighters[1].grounded && war.fighters[1].hp < MAX_HP);
         assert!(!war.fighters[2].alive);
-    }
-
-    #[test]
-    fn windows_hold_and_closing_one_drops_whoever_is_on_it() {
-        let mut war = flat();
-        war.world.ledges = vec![Ledge { x0: 100.0, x1: 300.0, y: 150.0 }];
-        war.fighters[1].y = 120.0;
-        war.fighters[1].grounded = false;
-        run(&mut war, 60, none());
-        assert_eq!((war.fighters[1].y, war.fighters[1].grounded), (150.0, true));
-        war.world.ledges.clear();
-        run(&mut war, 60, none());
-        assert_eq!(war.fighters[1].y, 200.0);
-    }
-
-    #[test]
-    fn only_the_visible_part_of_a_window_top_counts() {
-        let arena = Rect::new(100.0, 0.0, 2020.0, 1020.0);
-        let win = |l, t, r, b| Rect::new(l, t, r, b);
-        // a da frente tampa o meio do topo da de trás
-        let got = ledges(&[win(700.0, 200.0, 1000.0, 900.0), win(400.0, 300.0, 1600.0, 800.0)], &arena, 3.0);
-        assert_eq!(
-            got,
-            vec![
-                Ledge { x0: 200.0, x1: 300.0, y: 67.0 },
-                Ledge { x0: 100.0, x1: 200.0, y: 100.0 },
-                Ledge { x0: 300.0, x1: 500.0, y: 100.0 },
-            ]
-        );
-        // maximizada na frente: tampa tudo e não tem espaço em cima
-        assert!(ledges(&[win(100.0, 0.0, 2020.0, 1020.0), win(400.0, 300.0, 1600.0, 800.0)], &arena, 3.0).is_empty());
     }
 
     #[test]
@@ -1921,9 +2074,8 @@ mod tests {
     #[test]
     fn bots_always_finish_the_war() {
         let mut wins = [0; 3];
-        for seed in 0..6 {
-            let ledges = if seed % 2 == 0 { Vec::new() } else { vec![Ledge { x0: 150.0, x1: 420.0, y: 120.0 }] };
-            let mut war = War::new(480, 260, ledges, seed);
+        for seed in 0..MAPS.len() as u64 {
+            let mut war = War::new(MAPS[seed as usize], seed);
             let mut bot = Bot::new(Level::Normal, seed);
             let mut steps = 0;
             while !matches!(war.phase, Phase::Over { .. }) {
@@ -1946,7 +2098,7 @@ mod tests {
         let (mut hard, mut slowest, mut turns) = (0, 0, 0);
         let mut used = [0; WEAPONS.len()];
         for seed in 0..30u64 {
-            let mut war = War::new(W, H, Vec::new(), seed);
+            let mut war = War::new(MAPS[seed as usize % MAPS.len()], seed);
             let mut bots = [Bot::new(Level::Hard, seed), Bot::new(Level::Easy, seed + 99)];
             while !matches!(war.phase, Phase::Over { .. }) {
                 let t = std::time::Instant::now();

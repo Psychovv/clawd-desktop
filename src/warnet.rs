@@ -1,5 +1,5 @@
 //! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 30 vezes
-//! por segundo; quem aceitou manda as teclas e as janelas dele. Nada disso tem confirmação: o
+//! por segundo; quem aceitou manda as teclas e onde o mouse está. Nada disso tem confirmação: o
 //! próximo pacote já corrige. A terra não vai inteira: os dois geram a mesma e só os buracos
 //! viajam, até o outro lado dizer que já tem.
 //!
@@ -8,32 +8,26 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Crate, Effect, Fighter, Fx, Input, Ledge, Loot, Noise, Phase, Shell, War, Weapon, MAX_HP, WEAPONS};
+use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Noise, Phase, Prop, Shell, Thing, War, Weapon, MAX_HP, JET_FUEL, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
 const EFFECTS: usize = 14;
-/// Topos de janela por monitor.
-pub const MAX_LEDGES: usize = 10;
+/// Minas e barris.
+const PROPS: usize = 10;
 /// Relógio do jogo maior que isso é bobagem.
 const MAX_TIME: u64 = 1 << 40;
 
 /// O que quem aceitou manda.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Order {
     pub input: Input,
     /// Quantos buracos ele já abriu na terra dele.
     pub holes: usize,
-    /// As janelas dele, contadas a partir da metade dele.
-    pub ledges: Vec<Ledge>,
 }
 
 fn t(x: f32) -> i64 {
     (x * 10.0).round() as i64
-}
-
-fn ledges_json(list: &[Ledge], max: usize) -> Value {
-    json!(list.iter().take(max).map(|l| json!([l.x0 as i32, l.x1 as i32, l.y as i32])).collect::<Vec<_>>())
 }
 
 /// Lê uma lista de números curta.
@@ -58,31 +52,20 @@ fn list<'a>(v: &'a Value, key: &str) -> Option<&'a Vec<Value>> {
     v.get(key)?.as_array()
 }
 
-fn ledges_from(v: &Value, max: usize) -> Option<Vec<Ledge>> {
-    list(v, "l")?
-        .iter()
-        .take(max)
-        .map(|l| {
-            let n = Nums(l.as_array()?);
-            Some(Ledge { x0: n.f(0, -50.0, 5000.0)?, x1: n.f(1, -50.0, 5000.0)?, y: n.f(2, 0.0, 5000.0)? })
-        })
-        .collect()
-}
-
 pub fn order_json(o: &Order) -> Value {
     let i = &o.input;
     let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip].iter().enumerate().fold(0u8, |k, (n, on)| k | (*on as u8) << n);
-    json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "l": ledges_json(&o.ledges, MAX_LEDGES) })
+    json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "t": i.target.map(|(x, y)| [x as i32, y as i32]) })
 }
 
 pub fn order_from(v: &Value) -> Option<Order> {
     let k = v.get("k")?.as_u64()?;
     let on = |n: u8| k & (1 << n) != 0;
     let weapon = v.get("w")?.as_u64()?.checked_sub(1).and_then(|w| WEAPONS.get(w as usize).copied());
+    let target = v.get("t").and_then(Value::as_array).and_then(|t| Some((Nums(t).f(0, -100.0, 5000.0)?, Nums(t).f(1, -1000.0, 5000.0)?)));
     Some(Order {
-        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), weapon },
+        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), weapon, target },
         holes: v.get("h")?.as_u64()?.min(1 << 20) as usize,
-        ledges: ledges_from(v, MAX_LEDGES)?,
     })
 }
 
@@ -113,6 +96,12 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .collect();
     let shells: Vec<Value> =
         war.shells.iter().take(6).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8])).collect();
+    let props: Vec<Value> = war
+        .props
+        .iter()
+        .take(PROPS)
+        .map(|p| json!([(p.thing == Thing::Mine) as u8, p.x as i32, p.y as i32, p.fuse.map_or(0, |f| f + 1)]))
+        .collect();
     let crates: Vec<Value> = war.crates.iter().map(|c| json!([t(c.x), t(c.y), loot_code(c.loot), c.grounded as u8])).collect();
     let skip = war.effects.len().saturating_sub(EFFECTS);
     let effects: Vec<Value> = war.effects[skip..]
@@ -124,6 +113,8 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Damage(d) => (2, d),
                 Fx::Puff => (3, 0),
                 Fx::Got(l) => (4, loot_code(l) as i32),
+                Fx::Warp => (5, 0),
+                Fx::Plane => (6, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -140,7 +131,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
         "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
         "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
-        "l": ledges_json(&war.world.ledges, 2 * MAX_LEDGES), "hf": from, "h": holes,
+        "pr": props, "j": war.jet.map_or(-1, |j| (j * 100.0) as i32), "hf": from, "h": holes,
     })
 }
 
@@ -193,12 +184,19 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             owner: s.u(6, n as u64 - 1)? as usize,
             dive: s.u(7, 1)? == 1,
             grounded: false,
+            hits: 0,
         });
     }
     let mut crates = Vec::new();
     for c in list(v, "cr")?.iter().take(8) {
         let c = Nums(c.as_array()?);
         crates.push(Crate { x: c.tenth(0, x0, x1)?, y: c.tenth(1, y0, y1)?, loot: loot_from(c.u(2, 255)?), grounded: c.u(3, 1)? == 1 });
+    }
+    let mut props = Vec::new();
+    for p in list(v, "pr")?.iter().take(PROPS) {
+        let p = Nums(p.as_array()?);
+        let thing = if p.u(0, 1)? == 1 { Thing::Mine } else { Thing::Barrel };
+        props.push(Prop { thing, x: p.f(1, x0, x1)?, y: p.f(2, y0, y1)?, vy: 0.0, fuse: p.u(3, 5000)?.checked_sub(1) });
     }
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
@@ -208,6 +206,8 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
             3 => Fx::Puff,
+            5 => Fx::Warp,
+            6 => Fx::Plane,
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
         effects.push(Effect { fx, x: e.f(1, x0, x1)?, y: e.f(2, y0, y1)?, at: ago(e.u(3, 5000)?) });
@@ -219,7 +219,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             *left = a.u(i, 255)? as u8;
         }
     }
-    let ledges = ledges_from(v, 2 * MAX_LEDGES)?;
+    let jet = Some(num("j")? as f32 / 100.0).filter(|j| *j >= 0.0).map(|j| j.min(JET_FUEL));
     let first = v.get("hf")?.as_u64()? as usize;
     let mut holes = Vec::new();
     for hole in list(v, "h")?.iter().take(HOLES) {
@@ -261,7 +261,8 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.crates = crates;
     war.effects = effects;
     war.ammo = ammo;
-    war.world.ledges = ledges;
+    war.props = props;
+    war.jet = jet;
     war.world.sea = sea;
     war.active = active;
     war.turn = turn;
@@ -275,17 +276,18 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::war::{Bot, Level, Setup};
+    use crate::war::{Bot, Level};
+    use crate::warmap::Map;
 
-    fn setup() -> Setup {
-        Setup { halves: [480, 455], h: 242, host_left: true, seed: 11 }
+    fn start() -> War {
+        War::new(Map::Volcano, 11)
     }
 
     /// Partida inteira com a rede perdendo metade dos pacotes: o outro PC termina igual.
     #[test]
     fn the_other_screen_ends_up_the_same_even_losing_packets() {
-        let mut host = War::online(&setup());
-        let mut guest = War::online(&setup());
+        let mut host = start();
+        let mut guest = start();
         assert!(host.world.land == guest.world.land);
         let mut bot = Bot::new(Level::Normal, 3);
         let mut rng = crate::rng::Rng::new(5);
@@ -294,10 +296,7 @@ mod tests {
             let input = bot.input(&host);
             host.step(input);
             if step % 2 == 0 {
-                let ledges = vec![Ledge { x0: 1234.0, x1: 1288.0, y: 200.0 }; 20];
-                let real = std::mem::replace(&mut host.world.ledges, ledges);
                 biggest = biggest.max(state_json(&host, known).to_string().len());
-                host.world.ledges = real;
                 let last = matches!(host.phase, Phase::Over { .. }) && host.finished().is_some();
                 if last || rng.chance(0.5) {
                     let text = state_json(&host, known).to_string();
@@ -326,9 +325,8 @@ mod tests {
     #[test]
     fn orders_round_trip() {
         let o = Order {
-            input: Input { left: true, fire: true, skip: true, weapon: Some(Weapon::Dynamite), ..Input::default() },
+            input: Input { left: true, fire: true, skip: true, weapon: Some(Weapon::Strike), target: Some((300.0, -5.0)), ..Input::default() },
             holes: 9,
-            ledges: vec![Ledge { x0: 3.0, x1: 90.0, y: 44.0 }],
         };
         assert_eq!(order_from(&order_json(&o)), Some(o));
         assert_eq!(order_from(&order_json(&Order::default())), Some(Order::default()));
@@ -340,7 +338,7 @@ mod tests {
     /// Lixo não derruba nem o jogo nem o desenho.
     #[test]
     fn wild_packets_are_harmless() {
-        let base = War::online(&setup());
+        let base = start();
         let good = state_json(&base, 0);
         let junk = [json!(null), json!(-1), json!(1e300), json!(u64::MAX), json!("x"), json!([]), json!([1e300, -1e300, 9, 9, 9, 9, 9, 9]), json!([[1, 2]])];
         let mut taken = 0;
@@ -348,7 +346,7 @@ mod tests {
             for j in &junk {
                 let mut v = good.clone();
                 v[key] = j.clone();
-                let mut war = War::online(&setup());
+                let mut war = start();
                 if apply(&mut war, &v).is_some() {
                     taken += 1;
                     let _ = (war.acting(), war.finished(), war.team_hp(0));

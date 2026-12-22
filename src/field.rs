@@ -1,13 +1,16 @@
-//! O campo da Guerra de Clawds: a ilha de terra, o mar, os topos das janelas, os times, a mira, as
-//! explosões e o placar. Só desenho: a regra do jogo fica em `war`.
+//! A janelinha da Guerra de Clawds: um pedaço do mapa (a câmera segue a ação), o placar em cima, as
+//! armas embaixo e o minimapa. Recolhida, vira uma tirinha com de quem é a vez. Só desenho e onde
+//! cada clique cai: a regra do jogo fica em `war`.
 
 use crate::behavior::Action;
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Crate, Fighter, Fx, Loot, Phase, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, MAX_HP, TEAM, WEAPONS};
+use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, JET_FUEL, MAX_HP, TEAM, WEAPONS};
+use crate::warmap::{self, Land, Map};
 
-const PANEL: u32 = 0xe61b1730;
+const PANEL: u32 = 0xff1b1730;
+const SKY: u32 = 0xff8ec5ff;
 const PANEL_EDGE: u32 = 0xff3a3550;
 const SLOT: u32 = 0xff2a2540;
 const DARK: u32 = 0xff0e0b18;
@@ -18,14 +21,246 @@ const RED: u32 = 0xffef4444;
 const ORANGE: u32 = 0xfffb923c;
 const OUTLINE: u32 = 0xff120b06;
 
-const DIRT: [u32; 3] = [0xff8a5a3c, 0xff7d5036, 0xff976545];
-const DEEP: u32 = 0xff5f3b29;
-const GRASS: [u32; 2] = [0xff5fbf4a, 0xff4aa53a];
-const LEDGE: [u32; 2] = [0xff8ec5ff, 0xff4b7fc4];
-const SEA: u32 = 0xc82b6cb0;
-const FOAM: u32 = 0xe6bfe3ff;
+/// Cores de cada mapa.
+struct Theme {
+    /// Céu, de cima para baixo.
+    sky: [u32; 2],
+    /// Morros ao longe.
+    far: [u32; 2],
+    /// Terra: a normal, a escura e a clara.
+    dirt: [u32; 3],
+    deep: u32,
+    /// Superfície: a de cima e a de baixo.
+    top: [u32; 2],
+    sea: u32,
+    foam: u32,
+}
 
-pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · segurar Espaço atira · 1 a 7 arma · P passa a vez · Esc sair";
+fn theme(map: Map) -> &'static Theme {
+    match map {
+        Map::Isles => &Theme {
+            sky: [0xff5aa9e6, 0xffbfe6f7],
+            far: [0xff8fc7e8, 0xff74b3d8],
+            dirt: [0xff8a5a3c, 0xff7d5036, 0xff976545],
+            deep: 0xff5f3b29,
+            top: [0xff6fce58, 0xff4aa53a],
+            sea: 0xd02b6cb0,
+            foam: 0xe6bfe3ff,
+        },
+        Map::Cave => &Theme {
+            sky: [0xff1c1830, 0xff2a2342],
+            far: [0xff241f3b, 0xff2f2848],
+            dirt: [0xff6a5a72, 0xff5e4f66, 0xff76657e],
+            deep: 0xff40354a,
+            top: [0xff8f7f9b, 0xff7b6b87],
+            sea: 0xd01f7a6d,
+            foam: 0xe67fe3cf,
+        },
+        Map::Snow => &Theme {
+            sky: [0xff7d9cc4, 0xffdbe8f3],
+            far: [0xffb9cde2, 0xff9fb8d4],
+            dirt: [0xff7f93ad, 0xff7487a1, 0xff8c9fb8],
+            deep: 0xff56687f,
+            top: [0xffffffff, 0xffd9e8f5],
+            sea: 0xd0245a86,
+            foam: 0xf0e8f6ff,
+        },
+        Map::Desert => &Theme {
+            sky: [0xffef9f5a, 0xfffbe3b0],
+            far: [0xffe6b071, 0xffd99a5c],
+            dirt: [0xffcf8d4f, 0xffc27f43, 0xffdb9c5d],
+            deep: 0xff935a2e,
+            top: [0xfff3cf86, 0xffe3b566],
+            sea: 0xf0b98a4a,
+            foam: 0xf0e8c98c,
+        },
+        Map::Moon => &Theme {
+            sky: [0xff07070f, 0xff1a1a33],
+            far: [0xff20203a, 0xff2a2a48],
+            dirt: [0xff8d8f9e, 0xff828493, 0xff999bab],
+            deep: 0xff5a5c6b,
+            top: [0xffc6c8d6, 0xffaaacbc],
+            sea: 0xf0120f2a,
+            foam: 0xc06d5bd0,
+        },
+        Map::Cheese => &Theme {
+            sky: [0xff9c5d8f, 0xfff0b7a6],
+            far: [0xffd592a0, 0xffc47e93],
+            dirt: [0xfff2c14b, 0xffe9b43c, 0xfff8cf67],
+            deep: 0xffc98a22,
+            top: [0xfffde28d, 0xfff7d063],
+            sea: 0xf0b83227,
+            foam: 0xf0e8604c,
+        },
+        Map::Office => &Theme {
+            sky: [0xff56657f, 0xff8b9ab3],
+            far: [0xff7f8ea8, 0xff6d7c97],
+            dirt: [0xff4e5873, 0xff465069, 0xff57627e],
+            deep: 0xff363e54,
+            top: [0xff7f8cb0, 0xff66739a],
+            sea: 0xf04a2c1a,
+            foam: 0xf0c69a6b,
+        },
+        Map::Volcano => &Theme {
+            sky: [0xff2a0f1c, 0xff8c2f22],
+            far: [0xff521a22, 0xff441620],
+            dirt: [0xff4b3a40, 0xff423338, 0xff57444a],
+            deep: 0xff2b2024,
+            top: [0xff77595a, 0xff614a4c],
+            sea: 0xf0e2571d,
+            foam: 0xffffd34d,
+        },
+    }
+}
+
+pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · Espaço (segurar) atira · 1 a 9, 0 e - ou clique: arma · P passa a vez · H recolhe · Esc sai";
+
+/// Tamanhos da janela: quanto do mapa aparece (em pixels do sprite).
+pub const SIZES: [(i32, i32); 3] = [(230, 132), (310, 180), (430, 246)];
+
+/// A janelinha: escala, quanto do mapa aparece e para onde a câmera olha.
+#[derive(Clone, Copy, Debug)]
+pub struct Cam {
+    pub s: i32,
+    pub vw: i32,
+    pub vh: i32,
+    x: f32,
+    y: f32,
+    /// Você arrastou o mapa: fica ali até mexer no jogo.
+    pub free: bool,
+}
+
+/// O que tem num ponto da janela.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    /// Barra de cima: arrasta a janela.
+    Bar,
+    /// Recolhe na tirinha.
+    Fold,
+    Close,
+    Weapon(Weapon),
+    /// Ponto do mapa, clicado no minimapa.
+    Mini(f32, f32),
+    /// Ponto do mapa.
+    Field(f32, f32),
+}
+
+impl Cam {
+    /// `size`: posição em `SIZES`; `s`: pixels de tela por pixel do sprite.
+    pub fn new(size: usize, s: i32) -> Cam {
+        let (vw, vh) = SIZES[size.min(SIZES.len() - 1)];
+        Cam { s, vw, vh, x: (warmap::W - vw) as f32 / 2.0, y: 60.0, free: false }
+    }
+
+    fn top(&self) -> i32 {
+        13 * self.s
+    }
+
+    /// Tamanho da janela em pixels.
+    pub fn size(&self) -> (i32, i32) {
+        (self.vw * self.s, self.top() + self.vh * self.s + 14 * self.s)
+    }
+
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        self.free = true;
+        self.place(self.x + dx, self.y + dy);
+    }
+
+    /// Põe o ponto do mapa no meio.
+    pub fn look(&mut self, x: f32, y: f32) {
+        self.place(x - self.vw as f32 / 2.0, y - self.vh as f32 / 2.0);
+    }
+
+    fn place(&mut self, x: f32, y: f32) {
+        self.x = x.clamp(0.0, (warmap::W - self.vw) as f32);
+        self.y = y.clamp(-40.0, (warmap::H - self.vh) as f32);
+    }
+
+    /// Onde a ação está: o tiro, a explosão, quem caiu ou quem joga.
+    fn action(war: &War) -> (f32, f32) {
+        let me = war.acting();
+        match war.phase {
+            Phase::Flying => {
+                if let Some(s) = war.shells.first() {
+                    return (s.x, s.y);
+                }
+            }
+            Phase::Settle { .. } => {
+                if let Some(f) = war.fighters.iter().filter(|f| f.alive && !f.grounded).max_by(|a, b| a.vx.abs().total_cmp(&b.vx.abs())) {
+                    return (f.x, f.y);
+                }
+                if let Some(p) = war.props.iter().find(|p| p.fuse.is_some()) {
+                    return (p.x, p.y);
+                }
+                if let Some(e) = war.effects.last() {
+                    return (e.x, e.y);
+                }
+            }
+            Phase::Over { winner, .. } => {
+                if let Some(f) = war.fighters.iter().find(|f| f.alive && Some(f.team) == winner) {
+                    return (f.x, f.y - 10.0);
+                }
+            }
+            Phase::Turn { .. } => {}
+        }
+        (me.x + me.dir * 30.0, me.y - 18.0)
+    }
+
+    /// Um quadro (30 por segundo): vai suave até a ação.
+    pub fn follow(&mut self, war: &War) {
+        if self.free && matches!(war.phase, Phase::Turn { .. }) {
+            return;
+        }
+        self.free = false;
+        let (x, y) = Cam::action(war);
+        let (tx, ty) = (x - self.vw as f32 / 2.0, y - self.vh as f32 / 2.0);
+        // tiro rápido: a câmera acelera junto
+        let k = if war.phase == Phase::Flying { 0.3 } else { 0.16 };
+        self.place(self.x + (tx - self.x) * k, self.y + (ty - self.y) * k);
+    }
+
+    /// Ponto da janela → ponto do mapa.
+    pub fn world(&self, x: i32, y: i32) -> (f32, f32) {
+        let s = self.s as f32;
+        (self.x.round() + x as f32 / s, self.y.round() + (y - self.top()) as f32 / s)
+    }
+
+    /// Canto de cima/esquerdo e tamanho do minimapa, em pixels.
+    fn mini(&self) -> (i32, i32, i32, i32) {
+        let w = 60 * self.s;
+        let h = w * warmap::H / warmap::W;
+        (self.vw * self.s - w - 3 * self.s, self.top() + 3 * self.s, w, h)
+    }
+
+    /// Canto do quadradinho da arma `i`.
+    fn slot(&self, i: usize) -> (i32, i32) {
+        (3 * self.s + i as i32 * 12 * self.s, self.top() + self.vh * self.s + 3 * self.s / 2)
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Spot {
+        let s = self.s;
+        let (w, h) = self.size();
+        if y < self.top() {
+            return if x >= w - 12 * s {
+                Spot::Close
+            } else if x >= w - 24 * s {
+                Spot::Fold
+            } else {
+                Spot::Bar
+            };
+        }
+        if y >= h - 14 * s {
+            let i = (0..WEAPONS.len()).find(|&i| (-s / 2..12 * s - s / 2).contains(&(x - self.slot(i).0)));
+            return i.map_or(Spot::Bar, |i| Spot::Weapon(WEAPONS[i]));
+        }
+        let (mx, my, mw, mh) = self.mini();
+        if (mx..mx + mw).contains(&x) && (my..my + mh).contains(&y) {
+            return Spot::Mini((x - mx) as f32 * warmap::W as f32 / mw as f32, (y - my) as f32 * warmap::H as f32 / mh as f32);
+        }
+        let (x, y) = self.world(x, y);
+        Spot::Field(x, y)
+    }
+}
 
 /// Como é cada time.
 #[derive(Clone)]
@@ -44,18 +279,17 @@ pub struct Info<'a> {
     pub online: bool,
     /// Aviso grande ("conectando…").
     pub notice: Option<&'a str>,
-    /// O campo tem o foco do teclado (senão o jogo está em pausa).
+    /// A janela tem o foco do teclado (senão o jogo está em pausa).
     pub focused: bool,
-    /// Recado do Clawd (lembrete, reunião) que chegou no meio do jogo.
-    pub note: Option<&'a str>,
+    /// Onde o mouse está no mapa (para as armas de clicar).
+    pub target: Option<(f32, f32)>,
 }
 
-/// O terreno já pintado (ou só um pedaço dele): só o que explodiu é refeito.
+/// O mapa inteiro já pintado: só o que explodiu é refeito.
 pub struct Field {
     land: Canvas,
+    mini: Canvas,
     scale: i32,
-    /// Primeira coluna do campo que aparece.
-    x0: i32,
 }
 
 /// Número "sorteado" fixo para cada pixel da terra.
@@ -67,16 +301,18 @@ fn speck(x: i32, y: i32) -> u32 {
 }
 
 impl Field {
-    pub fn new(war: &War, scale: i32) -> Field {
-        Field::part(war, scale, (0, war.world.land.w))
+    pub fn new(war: &War, cam: &Cam) -> Field {
+        let (land, s) = (&war.world.land, cam.s);
+        let (_, _, mw, mh) = cam.mini();
+        let mut f = Field { land: Canvas::new((land.w * s) as usize, (land.h * s) as usize), mini: Canvas::new(mw as usize, mh as usize), scale: s };
+        f.paint(war, (0, 0, land.w, land.h));
+        f.shrink(war);
+        f
     }
 
-    /// Só as colunas de `x0` a `x0 + w`.
-    pub fn part(war: &War, scale: i32, (x0, w): (i32, i32)) -> Field {
-        let h = war.world.land.h;
-        let mut f = Field { land: Canvas::new((w * scale) as usize, (h * scale) as usize), scale, x0 };
-        f.paint(war, (x0, 0, x0 + w, h));
-        f
+    /// Refaz o minimapa.
+    fn shrink(&mut self, war: &War) {
+        shrink(&mut self.mini, &war.world.land, war.map);
     }
 
     /// Refaz os pedaços que mudaram.
@@ -84,57 +320,53 @@ impl Field {
         for d in &war.dirty {
             self.paint(war, *d);
         }
+        if !war.dirty.is_empty() {
+            self.shrink(war);
+        }
     }
 
     fn paint(&mut self, war: &War, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
         let land = &war.world.land;
-        let s = self.scale;
-        let (left, cols) = (self.x0, self.land.w as i32 / s);
-        let (x0, y0, x1, y1) = (x0.max(left), y0.max(0), x1.min(left + cols), y1.min(land.h));
+        let (s, w) = (self.scale as usize, self.land.w);
+        let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(land.w), y1.min(land.h));
         for y in y0..y1 {
             for x in x0..x1 {
-                let color = if !land.at(x, y) {
-                    0
-                } else if let Some(d) = (1..=3).find(|d| !land.at(x, y - d)) {
-                    // grama, com a franja irregular
-                    if d == 3 && !speck(x, 0).is_multiple_of(3) {
-                        DIRT[0]
-                    } else {
-                        GRASS[usize::from(d > 1)]
-                    }
-                } else if !land.at(x - 1, y) || !land.at(x + 1, y) || !land.at(x, y + 1) {
-                    DEEP
-                } else {
-                    match speck(x / 2, y / 2) % 23 {
-                        0 => DEEP,
-                        1..=3 => DIRT[2],
-                        4..=8 => DIRT[1],
-                        _ => DIRT[0],
-                    }
-                };
-                for py in y * s..(y + 1) * s {
-                    let row = (py as usize) * self.land.w;
-                    self.land.px[row + ((x - left) * s) as usize..row + ((x - left + 1) * s) as usize].fill(color);
+                let color = cell(land, theme(war.map), x, y);
+                let (px, py) = (x as usize * s, y as usize * s);
+                for row in py..py + s {
+                    self.land.px[row * w + px..row * w + px + s].fill(color);
                 }
             }
         }
     }
 
-    /// Desenha o quadro inteiro em `c`, com o placar.
-    pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, text: &mut impl TextRaster) {
-        self.scene(c, war, info, text, true);
-        hud(c, war, info, self.scale, text);
-    }
-
-    /// O campo, sem o placar. `names`: com os nomes (na telinha pequena não cabem).
-    fn scene(&mut self, c: &mut Canvas, war: &War, info: &Info, text: &mut impl TextRaster, names: bool) {
-        if (c.w, c.h) != (self.land.w, self.land.h) {
-            c.resize(self.land.w, self.land.h);
+    /// Desenha a janela inteira em `c`.
+    pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
+        let (w, h) = cam.size();
+        if (c.w as i32, c.h as i32) != (w, h) {
+            c.resize(w as usize, h as usize);
         }
-        c.px.copy_from_slice(&self.land.px);
-        c.ox = self.x0 * self.scale;
-        let s = self.scale;
-        ledges(c, war, s);
+        let s = cam.s;
+        let (cx, cy) = (cam.x.round() as i32, cam.y.round() as i32);
+        backdrop(c, war, cam);
+        // o pedaço do mapa que aparece
+        for y in 0..cam.vh * s {
+            let from = y + cy * s;
+            if from < 0 || from >= self.land.h as i32 {
+                continue;
+            }
+            let a = from as usize * self.land.w + (cx * s) as usize;
+            let b = (cam.top() + y) as usize * c.w;
+            for (to, p) in c.px[b..b + w as usize].iter_mut().zip(&self.land.px[a..a + w as usize]) {
+                if *p != 0 {
+                    *to = *p;
+                }
+            }
+        }
+        (c.ox, c.oy) = (cx * s, cy * s - cam.top());
+        for p in &war.props {
+            prop_at(c, war, p, s);
+        }
         for k in &war.crates {
             crate_at(c, war, k, s);
         }
@@ -147,86 +379,168 @@ impl Field {
         effects(c, war, s, text);
         sea(c, war, s);
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
-            tag(c, war, i, f, info.sides[f.team].color, s, names, text);
+            tag(c, war, i, f, info.sides[f.team].color, s, text);
         }
         if let Phase::Turn { .. } = war.phase {
-            aim(c, war, s);
+            if war.jet.is_none() {
+                aim(c, war, info, s);
+            }
         }
-        c.ox = 0;
+        (c.ox, c.oy) = (0, 0);
+        weather(c, war, cam);
+        self.minimap(c, war, info, cam);
+        top_bar(c, war, info, cam, text);
+        weapons(c, war, cam, text);
+        banner(c, war, info, cam, text);
+    }
+
+    fn minimap(&self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam) {
+        let (x, y, w, h) = cam.mini();
+        c.fill(x - 1, y - 1, x + w + 1, y + h + 1, PANEL_EDGE);
+        c.fill(x, y, x + w, y + h, 0xff000000 | (theme(war.map).sky[0] & 0xffffff));
+        c.draw_over(&self.mini, x, y);
+        let at = |mx: f32, my: f32| (x + (mx * w as f32 / warmap::W as f32) as i32, y + (my * h as f32 / warmap::H as f32) as i32);
+        let (_, sy) = at(0.0, war.world.sea);
+        c.fill(x, sy.max(y), x + w, y + h, theme(war.map).sea);
+        for k in &war.crates {
+            let (px, py) = at(k.x, k.y);
+            c.fill(px - 1, py - 2, px + 1, py, WHITE);
+        }
+        for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
+            let (px, py) = at(f.x, f.y);
+            let blink = i == war.active && (war.now / 300).is_multiple_of(2);
+            c.fill(px - 2, py - 4, px + 2, py, DARK);
+            c.fill(px - 1, py - 3, px + 1, py - 1, if blink { YELLOW } else { info.sides[f.team].color });
+        }
+        // o pedaço que está na janela
+        let ((x0, y0), (x1, y1)) = (at(cam.x, cam.y.max(0.0)), at(cam.x + cam.vw as f32, cam.y + cam.vh as f32));
+        for (a, b, d, e) in [(x0, y0, x1, y0 + 1), (x0, y1 - 1, x1, y1), (x0, y0, x0 + 1, y1), (x1 - 1, y0, x1, y1)] {
+            c.fill(a, b, d, e, 0xb0ffffff);
+        }
     }
 }
 
-/// A telinha: o monitor do colega, ao vivo, no canto do lado dele. Cresce quando a ação está lá.
-pub struct Far {
-    small: Field,
-    big: Field,
-    canvas: Canvas,
-    /// Do lado direito da sua tela.
-    right: bool,
-    grown: bool,
-    /// Quando a ação foi vista lá pela última vez (ms do jogo).
-    seen: u64,
-}
-
-impl Far {
-    /// `half`: as colunas do monitor do colega; `scale`: a escala da sua tela.
-    pub fn new(war: &War, scale: i32, half: (i32, i32)) -> Far {
-        Far {
-            small: Field::part(war, (scale / 4).max(1), half),
-            big: Field::part(war, (scale / 2).max(1), half),
-            canvas: Canvas::new(1, 1),
-            right: half.0 > 0,
-            grown: false,
-            seen: 0,
-        }
+/// Cor do pixel (x, y) do terreno (0: ar).
+fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
+    let m = land.mat(x, y);
+    if m == 0 {
+        return 0;
     }
-
-    pub fn repaint(&mut self, war: &War) {
-        self.small.repaint(war);
-        self.big.repaint(war);
+    if m != warmap::GROUND {
+        // objetos: a cor do material, com a borda de baixo mais escura
+        let color = warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
+        let edge = !land.at(x, y + 1) || !land.at(x + 1, y);
+        return if edge { 0xff000000 | (color >> 1 & 0x7f7f7f) + (color >> 2 & 0x3f3f3f) } else { color };
     }
-
-    /// Tem alguma coisa acontecendo só lá?
-    fn action(&self, war: &War, me: usize) -> bool {
-        let (x0, x1) = (self.small.x0 as f32, (self.small.x0 + self.small.land.w as i32 / self.small.scale) as f32);
-        let there = |x: f32| x >= x0 && x < x1;
-        match war.phase {
-            // a vez do colega cabe na pequena; a sua, com o seu Clawd jogado para lá, não
-            Phase::Turn { .. } => war.acting().team == me && there(war.acting().x),
-            Phase::Flying => !war.shells.is_empty() && war.shells.iter().all(|s| there(s.x)),
-            Phase::Settle { .. } => war.effects.iter().any(|e| there(e.x)) && war.effects.iter().all(|e| there(e.x)),
-            Phase::Over { .. } => false,
+    if let Some(d) = (1..=3).find(|d| !land.at(x, y - d)) {
+        // a superfície, com a franja irregular
+        if d == 3 && !speck(x, 0).is_multiple_of(3) { th.dirt[0] } else { th.top[usize::from(d > 1)] }
+    } else if !land.at(x - 1, y) || !land.at(x + 1, y) || !land.at(x, y + 1) {
+        th.deep
+    } else {
+        match speck(x / 2, y / 2) % 23 {
+            0 => th.deep,
+            1..=3 => th.dirt[2],
+            4..=8 => th.dirt[1],
+            _ => th.dirt[0],
         }
-    }
-
-    /// Desenha a telinha por cima do quadro já pronto. `s`: a escala da sua tela.
-    pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaster) {
-        if self.action(war, info.me) {
-            self.grown = true;
-            self.seen = war.now;
-        } else if war.now > self.seen + 900 {
-            self.grown = false;
-        }
-        let grown = self.grown;
-        let field = if grown { &mut self.big } else { &mut self.small };
-        field.scene(&mut self.canvas, war, info, text, grown);
-        let (w, h) = (self.canvas.w as i32, self.canvas.h as i32);
-        let m = 2 * s;
-        // embaixo do placar, a não ser que caiba do lado dele
-        let beside = !grown && w + 2 * m < c.w as i32 / 2 - hud_half(c, s);
-        let y = if beside { m } else { 36 * s };
-        let x = if self.right { c.w as i32 - w - m } else { m };
-        let b = (s / 2).max(1);
-        c.fill(x - b, y - b, x + w + b, y + h + b, info.sides[1 - info.me].color);
-        c.fill(x, y, x + w, y + h, 0xff24304a);
-        c.draw_over(&self.canvas, x, y);
-        let size = (4 * s).max(11);
-        outlined(c, text, &format!("tela de {}", info.sides[1 - info.me].name), size, x + w / 2, y + h - size * 3 / 2, WHITE);
     }
 }
 
-fn hud_half(c: &Canvas, s: i32) -> i32 {
-    (106 * s).min(c.w as i32 / 2 - 4)
+/// O terreno inteiro encolhido para caber em `c` (onde é ar, fica como está).
+fn shrink(c: &mut Canvas, land: &Land, map: Map) {
+    let th = theme(map);
+    for y in 0..c.h {
+        for x in 0..c.w {
+            let (lx, ly) = ((x as i32 * 2 + 1) * land.w / (2 * c.w as i32), (y as i32 * 2 + 1) * land.h / (2 * c.h as i32));
+            let m = land.mat(lx, ly);
+            let above = land.at(lx, ly - land.h / c.h as i32);
+            c.px[y * c.w + x] = match m {
+                0 => 0,
+                warmap::GROUND => if above { th.dirt[0] } else { th.top[0] },
+                m => warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)],
+            };
+        }
+    }
+}
+
+/// Miniatura do mapa para o painel.
+pub fn thumb(map: Map, w: usize, h: usize) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    let mut over = Canvas::new(w, h);
+    let th = theme(map);
+    for y in 0..h as i32 {
+        c.fill(0, y, w as i32, y + 1, mix(th.sky[0], th.sky[1], y as f32 / h as f32));
+    }
+    shrink(&mut over, &warmap::generate(map, 3), map);
+    c.draw_over(&over, 0, 0);
+    c.fill(0, h as i32 - (h as i32 / 14).max(2), w as i32, h as i32, th.sea);
+    c
+}
+
+fn mix(a: u32, b: u32, k: f32) -> u32 {
+    let ch = |s: u32| {
+        let (a, b) = ((a >> s & 255) as f32, (b >> s & 255) as f32);
+        ((a + (b - a) * k) as u32) << s
+    };
+    0xff000000 | ch(16) | ch(8) | ch(0)
+}
+
+/// Céu em faixas e dois morros ao longe, que andam mais devagar que o mapa.
+fn backdrop(c: &mut Canvas, war: &War, cam: &Cam) {
+    let (s, w) = (cam.s, c.w as i32);
+    let th = theme(war.map);
+    let (top, bottom) = (cam.top(), cam.top() + cam.vh * s);
+    let bands = 18;
+    for i in 0..bands {
+        let (a, b) = (top + (bottom - top) * i / bands, top + (bottom - top) * (i + 1) / bands);
+        // descendo no mapa, o céu clareia junto
+        let k = (i as f32 / bands as f32 * cam.vh as f32 + cam.y + 40.0) / (warmap::H as f32 + 40.0);
+        c.fill(0, a, w, b, mix(th.sky[0], th.sky[1], k.clamp(0.0, 1.0)));
+    }
+    if war.map == Map::Moon {
+        for i in 0..70 {
+            let n = speck(i, 77);
+            let (x, y) = ((n % 997) as i32 * w / 997, top + (n / 997 % 991) as i32 * (bottom - top) / 991);
+            if (war.now / 400 + i as u64) % 9 > 0 {
+                c.fill(x, y, x + s / 2 + 1, y + s / 2 + 1, 0xffd6d8f0);
+            }
+        }
+    }
+    for (layer, (slow, base, tall)) in [(0.25, 130.0, 60.0), (0.45, 80.0, 44.0)].into_iter().enumerate() {
+        for i in 0..=cam.vw / 3 {
+            let x = (i * 3) as f32 + (cam.x * slow / 3.0).round() * 3.0;
+            let shape = if war.map == Map::Office {
+                // janelas e prédios
+                (speck((x / 27.0) as i32, layer as i32) % 100) as f32 / 100.0
+            } else {
+                0.5 + 0.3 * (x / 41.0 + layer as f32 * 2.0).sin() + 0.2 * (x / 17.0).sin()
+            };
+            let y = warmap::H as f32 - base - tall * shape - cam.y * (0.4 + slow);
+            let y0 = top + (y * 0.75) as i32 * s;
+            c.fill(i * 3 * s, y0.max(top), (i * 3 + 3) * s, bottom, th.far[layer]);
+        }
+    }
+}
+
+/// Neve, brasas do vulcão e poeira do deserto passando na frente.
+fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
+    let (n, color, vx, vy) = match war.map {
+        Map::Snow => (46, 0xd0ffffff, 10.0, 26.0),
+        Map::Volcano => (26, 0xd0ffa13d, 8.0, -20.0),
+        Map::Desert => (20, 0x90f7dfa8, 60.0, 5.0),
+        _ => return,
+    };
+    let (t, s) = (war.now as f32 / 1000.0, cam.s);
+    for i in 0..n {
+        let k = speck(i, 31);
+        let (w, h) = (cam.vw as f32, cam.vh as f32);
+        let speed = 0.6 + (k % 80) as f32 / 100.0;
+        let x = ((k % 1009) as f32 + t * (vx * speed + war.wind * 40.0) - cam.x).rem_euclid(w);
+        let y = ((k / 1009 % 1013) as f32 + t * vy * speed - cam.y).rem_euclid(h);
+        let (x, y) = (px(x, s), cam.top() + px(y, s));
+        c.fill(x, y, x + s, (y + s).min(cam.top() + cam.vh * s), color);
+    }
 }
 
 fn px(v: f32, s: i32) -> i32 {
@@ -258,24 +572,17 @@ fn outlined(c: &mut Canvas, text: &mut impl TextRaster, t: &str, size: i32, cx: 
     c.blit_mask(x, y, &mask, color);
 }
 
-fn ledges(c: &mut Canvas, war: &War, s: i32) {
-    for l in &war.world.ledges {
-        let (x0, x1, y) = (px(l.x0, s), px(l.x1, s), px(l.y, s));
-        c.fill(x0, y, x1, y + s, LEDGE[0]);
-        c.fill(x0, y + s, x1, y + 2 * s, LEDGE[1]);
-    }
-}
-
 fn sea(c: &mut Canvas, war: &War, s: i32) {
     let t = war.now as f32 / 1000.0;
-    let bottom = c.h as i32;
+    let bottom = c.oy + c.h as i32;
+    let th = theme(war.map);
     // ondas em blocos de 4 pixels do sprite
-    for i in c.ox / s / 4..=(c.ox + bottom.max(c.w as i32)) / s / 4 {
+    for i in c.ox / s / 4..=(c.ox + c.w as i32) / s / 4 {
         let x = i as f32 * 4.0;
         let y = war.world.sea + ((x / 17.0 + t * 1.6).sin() * 1.3 + (x / 7.0 - t).sin() * 0.7).round();
         let (x0, x1, y0) = (px(x, s), px(x + 4.0, s), px(y, s));
-        c.fill(x0, y0, x1, y0 + s, FOAM);
-        c.fill(x0, y0 + s, x1, bottom, SEA);
+        c.fill(x0, y0, x1, y0 + s, th.foam);
+        c.fill(x0, y0 + s, x1, bottom, th.sea);
     }
 }
 
@@ -307,6 +614,43 @@ fn fighter(c: &mut Canvas, war: &War, i: usize, f: &Fighter, side: &Side, s: i32
     p.kind = side.kind;
     p.skin = side.skin;
     sprite::draw(&mut p, action, t, (0.0, 0.0));
+    if let Some(fuel) = war.jet.filter(|_| i == war.active) {
+        // a mochila, o fogo e o combustível
+        let back = f.x - f.dir * 6.0;
+        dot(c, back, f.y - 6.0, 4.0, 0xff6b7280, s);
+        dot(c, back, f.y - 8.0, 3.0, RED, s);
+        if !f.grounded {
+            let long = 2.0 + (war.now / 40 % 3) as f32 * 1.6;
+            dot(c, back, f.y - 2.0 + long / 2.0, long, ORANGE, s);
+            dot(c, back, f.y - 2.5, 2.0, YELLOW, s);
+        }
+        let (x, y) = (px(f.x, s) - 7 * s, px(f.y + 2.0, s));
+        c.fill(x, y, x + 14 * s, y + 2 * s, DARK);
+        c.fill(x, y, x + (14.0 * s as f32 * fuel / JET_FUEL) as i32, y + 2 * s, YELLOW);
+    }
+}
+
+/// Mina (com a luzinha) ou barril.
+fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
+    let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
+        let (x, y) = (p.x.round() + x, p.y.round() + y);
+        c.fill(px(x, s), px(y, s), px(x + w, s), px(y + h, s), color);
+    };
+    match p.thing {
+        Thing::Barrel => {
+            r(-4.0, -11.0, 8.0, 11.0, OUTLINE);
+            r(-3.0, -10.0, 6.0, 9.0, 0xffc2410c);
+            r(-3.0, -8.0, 6.0, 1.0, 0xff7c2d12);
+            r(-3.0, -3.0, 6.0, 1.0, 0xff7c2d12);
+            r(-1.0, -7.0, 2.0, 3.0, YELLOW);
+        }
+        Thing::Mine => {
+            r(-4.0, -3.0, 8.0, 3.0, OUTLINE);
+            r(-3.0, -2.0, 6.0, 1.0, 0xff64748b);
+            let on = p.fuse.map_or((war.now / 700).is_multiple_of(2), |f| (f / 90).is_multiple_of(2));
+            r(-1.0, -5.0, 2.0, 2.0, if on { RED } else { 0xff7f1d1d });
+        }
+    }
 }
 
 /// A caixa (branca com cruz: vida; de madeira: arma) e o paraquedas enquanto desce.
@@ -405,7 +749,20 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             dot(c, x, y - 8.0, 1.2, HINT, s);
             dot(c, x + 1.0, y - 9.5, if (age / 90).is_multiple_of(2) { 2.6 } else { 1.4 }, YELLOW, s);
         }
-        Weapon::Shove => {}
+        Weapon::Bomb => {
+            ball(c, x, y, 2.0, 0xff374151, s);
+            dot(c, x, y + 3.0, 2.0, RED, s);
+            dot(c, x - 2.0, y - 3.5, 1.4, HINT, s);
+            dot(c, x + 2.0, y - 3.5, 1.4, HINT, s);
+        }
+        Weapon::Statue => {
+            // um Clawd de concreto
+            let sc = s as f32 * 1.7;
+            let mut p = Painter::new(c, (x * s as f32 - sprite::W / 2.0 * sc).round(), (y * s as f32 - sprite::H * sc).round(), sc, false);
+            p.body = 0xff9aa0ab;
+            sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
+        }
+        Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet => {}
     }
 }
 
@@ -432,7 +789,7 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
                     let t = age / 1000.0;
                     let (x, y) = (e.x + ang.cos() * v * t * 1.6, e.y + ang.sin() * v * t - 45.0 * t + 130.0 * t * t);
                     let a = ((1.0 - k) * 255.0) as u32;
-                    dot(c, x, y, 1.0 + (n % 3) as f32, a << 24 | (DIRT[i as usize % 3] & 0xffffff), s);
+                    dot(c, x, y, 1.0 + (n % 3) as f32, a << 24 | (theme(war.map).dirt[i as usize % 3] & 0xffffff), s);
                 }
             }
             Fx::Splash => {
@@ -443,7 +800,7 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
                     let vy = 55.0 + (n / 64 % 55) as f32;
                     let (x, y) = (e.x + vx * t, e.y - vy * t + 150.0 * t * t);
                     if y < e.y + 1.0 {
-                        dot(c, x, y, 2.0, FOAM, s);
+                        dot(c, x, y, 2.0, theme(war.map).foam, s);
                     }
                 }
             }
@@ -458,6 +815,22 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
                     Loot::Weapon(w) => format!("+1 {}", w.name()),
                 };
                 outlined(c, text, &line, 5 * s, px(e.x, s), px(y - 8.0, s), YELLOW);
+            }
+            Fx::Warp => {
+                let a = ((1.0 - k) * 220.0) as u32;
+                for i in 0..10 {
+                    let n = speck(i, e.at as i32);
+                    dot(c, e.x + (n % 15) as f32 - 7.0, e.y - (n / 16 % 12) as f32 - 16.0 * k, 2.0 - k, a << 24 | 0x7dd3fc, s);
+                }
+            }
+            Fx::Plane => {
+                // aviãozinho de papel
+                let (x, y) = (e.x - 190.0 + 380.0 * k, e.y + (k * 9.0).sin() * 2.0);
+                for i in 0..9 {
+                    let i = i as f32;
+                    dot(c, x - i * 1.6, y - i * 0.55, 2.0, WHITE, s);
+                    dot(c, x - i * 1.6, y + i * 0.2, 1.6, 0xffcbd5e1, s);
+                }
             }
             Fx::Puff => {
                 if age < 300.0 {
@@ -474,7 +847,7 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
 
 /// Nome e barrinha de vida em cima da cabeça, e a seta em quem joga.
 #[allow(clippy::too_many_arguments)]
-fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, names: bool, text: &mut impl TextRaster) {
+fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, text: &mut impl TextRaster) {
     let (cx, top) = (px(f.x, s), px(f.y - 15.0, s));
     // fora deste pedaço do campo (o texto não pode grudar na borda)
     if cx < c.ox - 8 * s || cx > c.ox + c.w as i32 + 8 * s {
@@ -485,9 +858,7 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, nam
     let w = 2 * half * f.hp / MAX_HP;
     c.fill(cx - half, top, cx - half + w, top + 2 * s, color);
     let size = (4 * s).max(11);
-    if names {
-        outlined(c, text, f.name, size, cx, top - size - size / 3 - 1, WHITE);
-    }
+    outlined(c, text, f.name, size, cx, top - size - size / 3 - 1, WHITE);
     let mine = i == war.active && matches!(war.phase, Phase::Turn { .. });
     if mine && (war.now < war.turn_at + 4000) {
         let bob = ((war.now as f32 / 180.0).sin() * 2.0).round() as i32;
@@ -498,9 +869,19 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, nam
     }
 }
 
-fn aim(c: &mut Canvas, war: &War, s: i32) {
+fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
     let f = war.acting();
-    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite) {
+    if war.weapon.targets() {
+        // o alvo vai junto com o mouse
+        let Some((x, y)) = info.target.filter(|_| f.team == info.me) else { return };
+        let color = if war.weapon == Weapon::Teleport && !war.can_warp(x, y) { RED } else { YELLOW };
+        for (dx, dy, w, h) in [(-9.0, -0.5, 6.0, 1.0), (3.0, -0.5, 6.0, 1.0), (-0.5, -9.0, 1.0, 6.0), (-0.5, 3.0, 1.0, 6.0)] {
+            c.fill(px(x + dx, s) - 1, px(y + dy, s) - 1, px(x + dx + w, s) + 1, px(y + dy + h, s) + 1, OUTLINE);
+            c.fill(px(x + dx, s), px(y + dy, s), px(x + dx + w, s), px(y + dy + h, s), color);
+        }
+        return;
+    }
+    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite | Weapon::Jet) {
         return;
     }
     let (cx, cy) = f.center();
@@ -578,113 +959,184 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
+        Weapon::Strike | Weapon::Bomb => {
+            r(-5, -4, 10, 2, WHITE);
+            r(-1, -5, 5, 1, HINT);
+            r(-4, 0, 2, 3, RED);
+            r(-1, 1, 2, 3, RED);
+            r(2, 0, 2, 3, RED);
+        }
+        Weapon::Teleport => {
+            r(-4, -4, 8, 1, 0xff7dd3fc);
+            r(-4, 4, 8, 1, 0xff7dd3fc);
+            r(-1, -2, 2, 5, 0xffd97757);
+            r(-5, -2, 1, 5, 0xff38bdf8);
+            r(4, -2, 1, 5, 0xff38bdf8);
+        }
+        Weapon::Jet => {
+            r(-4, -4, 3, 6, 0xff9ca3af);
+            r(1, -4, 3, 6, 0xff9ca3af);
+            r(-1, -2, 2, 2, RED);
+            r(-3, 2, 1, 3, ORANGE);
+            r(2, 2, 1, 3, ORANGE);
+        }
+        Weapon::Statue => {
+            r(-3, -4, 6, 5, 0xffb6bcc6);
+            r(-2, -3, 1, 2, DARK);
+            r(1, -3, 1, 2, DARK);
+            r(-5, 2, 10, 2, 0xff7b818c);
+        }
     }
 }
 
-fn hud(c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaster) {
-    let cx = c.w as i32 / 2;
-    let small = (4 * s).max(11);
-    let half = hud_half(c, s);
-    let (top, h) = (2 * s, 26 * s);
-    c.rounded(cx - half, top, cx + half, top + h, 2 * s, PANEL, PANEL_EDGE);
+/// Segundos que faltam na vez.
+fn clock(war: &War) -> Option<u64> {
+    if let Phase::Turn { until } = war.phase { Some(until.saturating_sub(war.now).div_ceil(1000)) } else { None }
+}
 
-    // os times: nome e a soma das vidas
-    let bar = half - 22 * s;
+/// Barra de cima: os times, o relógio, recolher e fechar. Por ela se arrasta a janela.
+fn top_bar(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
+    let (s, w) = (cam.s, c.w as i32);
+    let h = cam.top();
+    let small = (4 * s).max(11);
+    c.fill(0, 0, w, h, PANEL);
+    c.fill(0, h - 1, w, h, PANEL_EDGE);
+    let end = w - 25 * s;
+    let mid = end / 2;
+    let bar = mid - 14 * s;
     for (team, side) in info.sides.iter().enumerate() {
         let left = team == 0;
-        let (x0, x1) = if left { (cx - half + 4 * s, cx - half + 4 * s + bar) } else { (cx + half - 4 * s - bar, cx + half - 4 * s) };
+        let (x0, x1) = if left { (4 * s, 4 * s + bar) } else { (mid + 10 * s, mid + 10 * s + bar) };
         let name = text.mask(&side.name, small, bar);
-        c.blit_mask(if left { x0 } else { x1 - name.w as i32 }, top + s, &name, WHITE);
-        let y = top + 2 * s + small + small / 3;
-        c.fill(x0, y, x1, y + 3 * s, DARK);
-        let w = bar * war.team_hp(team) / (MAX_HP * TEAM as i32);
-        let (a, b) = if left { (x1 - w, x1) } else { (x0, x0 + w) };
-        c.fill(a, y, b, y + 3 * s, side.color);
+        c.blit_mask(if left { x0 } else { x1 - name.w as i32 }, s / 2, &name, if war.acting().team == team { WHITE } else { HINT });
+        let y = h - 4 * s;
+        c.fill(x0, y, x1, y + 2 * s, DARK);
+        let full = bar * war.team_hp(team) / (MAX_HP * TEAM as i32);
+        let (a, b) = if left { (x1 - full, x1) } else { (x0, x0 + full) };
+        c.fill(a, y, b, y + 2 * s, side.color);
     }
+    let (line, color) = clock(war).map_or(("·".to_string(), HINT), |n| (n.to_string(), if n <= 5 { RED } else { YELLOW }));
+    let m = text.mask(&line, 7 * s, 40 * s);
+    c.blit_mask(mid + 3 * s - m.w as i32 / 2, (h - m.h as i32) / 2, &m, color);
+    // recolher e fechar
+    let (fx, xx, y) = (w - 18 * s, w - 6 * s, h / 2);
+    c.fill(fx - 2 * s, y + s, fx + 2 * s, y + 2 * s, HINT);
+    for i in -4..=4 {
+        let d = i * s / 2;
+        let half = (s / 2).max(1);
+        c.fill(xx + d - half, y + d - half, xx + d + half, y + d + half, HINT);
+        c.fill(xx + d - half, y - d - half, xx + d + half, y - d + half, HINT);
+    }
+}
 
-    // o relógio
-    let secs = match war.phase {
-        Phase::Turn { until } => until.saturating_sub(war.now).div_ceil(1000),
-        _ => 0,
-    };
-    let (clock, color) = match war.phase {
-        Phase::Turn { .. } => (secs.to_string(), if secs <= 5 { RED } else { YELLOW }),
-        _ => ("·".to_string(), HINT),
-    };
-    let m = text.mask(&clock, 9 * s, 40 * s);
-    c.blit_mask(cx - m.w as i32 / 2, top + s / 2, &m, color);
-
-    // armas, à esquerda, e o vento, à direita
+/// Barra de baixo: as armas de quem joga e o vento.
+fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let (s, w, h) = (cam.s, c.w as i32, c.h as i32);
     let team = war.acting().team;
-    let y = top + h - 12 * s;
+    c.fill(0, h - 14 * s, w, h, PANEL);
+    c.fill(0, h - 14 * s, w, h - 14 * s + 1, PANEL_EDGE);
     let slot = 11 * s;
-    for (i, w) in WEAPONS.iter().enumerate() {
-        let x = cx - half + 4 * s + i as i32 * (slot + s);
-        let gone = !war.has(team, *w);
-        if *w == war.weapon && !gone {
+    let tiny = (3 * s).max(9);
+    for (i, k) in WEAPONS.iter().enumerate() {
+        let (x, y) = cam.slot(i);
+        let gone = !war.has(team, *k);
+        if *k == war.weapon && !gone {
             c.fill(x - 1, y - 1, x + slot + 1, y + slot + 1, YELLOW);
         }
         c.fill(x, y, x + slot, y + slot, SLOT);
-        icon(c, *w, x + slot / 2, y + slot / 2 + s / 2, (s * 4 / 5).max(1));
+        icon(c, *k, x + slot / 2, y + slot / 2 + s / 2, (s * 4 / 5).max(1));
         if gone {
-            c.fill(x, y, x + slot, y + slot, 0xb00e0b18);
+            c.fill(x, y, x + slot, y + slot, 0xc00e0b18);
+            continue;
         }
-        let n = text.mask(&(i + 1).to_string(), (3 * s).max(9), slot);
+        let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"][i];
+        let n = text.mask(key, tiny, slot);
         c.blit_mask(x + 1, y - s / 2, &n, HINT);
         let left = war.ammo[team][i];
-        if left != ENDLESS && left > 0 {
-            let n = text.mask(&format!("x{left}"), (3 * s).max(9), slot);
+        if left != ENDLESS {
+            let n = text.mask(&format!("x{left}"), tiny, slot);
             c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, YELLOW);
         }
     }
-    let name = text.mask(war.weapon.name(), small, half);
-    c.blit_mask(cx - half + 4 * s + WEAPONS.len() as i32 * (slot + s) + s, y + (slot - name.h as i32) / 2, &name, HINT);
-
-    let label = text.mask("Vento", small, half);
-    let (wx, wy, reach) = (cx + half - 26 * s, y + slot / 2, 20 * s);
-    c.blit_mask(wx - reach - 2 * s - label.w as i32, wy - label.h as i32 / 2, &label, HINT);
-    c.fill(wx - reach, wy - 2 * s, wx + reach, wy + 2 * s, DARK);
-    let gust = (war.wind * reach as f32) as i32;
-    c.fill(wx.min(wx + gust), wy - 2 * s, wx.max(wx + gust), wy + 2 * s, if war.wind.abs() > 0.66 { ORANGE } else { LEDGE[0] });
-    c.fill(wx - s / 2, wy - 3 * s, wx + s.div_euclid(2).max(1), wy + 3 * s, WHITE);
-
-    let mut y = top + h + s;
-    outlined(c, text, KEYS_HINT, small, cx, y, HINT);
-    y += small * 3 / 2 + s;
-    if let Some(note) = info.note {
-        outlined(c, text, note, small * 5 / 4, cx, y, YELLOW);
-        y += small * 2 + s;
+    let y = h - 7 * s;
+    let reach = 16 * s;
+    let wx = w - reach - 4 * s;
+    // o nome da arma, se couber entre elas e o vento
+    let from = cam.slot(WEAPONS.len()).0 + 2 * s;
+    let label = text.mask("Vento", tiny.max(10), 40 * s);
+    let wind_x = wx - reach - label.w as i32 - 2 * s;
+    let small = (4 * s).max(11);
+    let name = text.mask(war.weapon.name(), small, 200 * s);
+    if from + (name.w as i32) < wind_x {
+        c.blit_mask(from, y - name.h as i32 / 2, &name, HINT);
     }
+    if from < wind_x {
+        c.blit_mask(wind_x, y - label.h as i32 / 2, &label, HINT);
+    }
+    let gust = if war.map.wind() == 0.0 { 0 } else { (war.wind * reach as f32) as i32 };
+    c.fill(wx - reach, y - 2 * s, wx + reach, y + 2 * s, DARK);
+    c.fill(wx.min(wx + gust), y - 2 * s, wx.max(wx + gust), y + 2 * s, if war.wind.abs() > 0.66 { ORANGE } else { SKY });
+    c.fill(wx - s / 2, y - 3 * s, wx + (s / 2).max(1), y + 3 * s, WHITE);
+}
 
-    let big = 11 * s;
+/// Os avisos grandes no meio.
+fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
+    let s = cam.s;
+    let cx = c.w as i32 / 2;
+    let small = (5 * s).max(12);
+    let big = 10 * s;
+    let y = cam.top() + 26 * s;
     if let Phase::Over { winner, .. } = war.phase {
         let (line, color) = match winner {
             Some(w) => (format!("{} venceu!", info.sides[w].name), info.sides[w].color),
             None => ("Ninguém sobrou! Empate!".to_string(), WHITE),
         };
-        outlined(c, text, &line, big, cx, y + 4 * s, color);
+        outlined(c, text, &line, big, cx, y, color);
     } else if let Some(line) = info.notice {
-        outlined(c, text, line, big, cx, y + 4 * s, YELLOW);
+        outlined(c, text, line, big, cx, y, YELLOW);
     } else if !info.focused && info.online {
-        outlined(c, text, "Clique na terra para jogar!", big, cx, y + 4 * s, YELLOW);
+        outlined(c, text, "Clique aqui para jogar", small, cx, y, YELLOW);
     } else if !info.focused {
-        outlined(c, text, "Pausado", big, cx, y + 4 * s, YELLOW);
-        outlined(c, text, "clique na terra para continuar", small * 5 / 4, cx, y + 6 * s + big * 4 / 3, WHITE);
+        outlined(c, text, "Pausado", big, cx, y, YELLOW);
+        outlined(c, text, "clique para continuar", small, cx, y + big * 3 / 2, WHITE);
     } else if matches!(war.phase, Phase::Turn { .. }) && war.now < war.turn_at + BANNER_MS {
         let f = war.acting();
         let line = if f.team == info.me { format!("Sua vez, {}!", f.name) } else { format!("Vez de {}!", f.name) };
-        outlined(c, text, &line, big, cx, y + 4 * s, info.sides[f.team].color);
+        outlined(c, text, &line, big, cx, y, info.sides[f.team].color);
         if war.tide() {
-            outlined(c, text, "A maré está subindo!", small * 5 / 4, cx, y + 6 * s + big * 4 / 3, LEDGE[0]);
+            outlined(c, text, war.map.tide_line(), small, cx, y + big * 3 / 2, SKY);
         }
+    } else if war.weapon.targets() && war.acting().team == info.me && matches!(war.phase, Phase::Turn { .. }) {
+        outlined(c, text, "clique no mapa · arraste com o botão direito", small, cx, c.h as i32 - 24 * s, HINT);
     }
+}
+
+/// Recolhida: uma tirinha com de quem é a vez e o tempo.
+pub fn pill(c: &mut Canvas, war: &War, info: &Info, s: i32, text: &mut impl TextRaster) {
+    let line = match war.phase {
+        Phase::Over { .. } => "A guerra acabou".to_string(),
+        _ if war.acting().team == info.me => match clock(war) {
+            Some(n) if info.online => format!("Sua vez · {n}s"),
+            _ => "Sua vez · pausado".to_string(),
+        },
+        _ if info.online => format!("Vez de {}", info.sides[1 - info.me].name),
+        _ => "Pausado".to_string(),
+    };
+    let m = text.mask(&line, (5 * s).max(12), 160 * s);
+    let (w, h) = (m.w as i32 + 16 * s, 12 * s);
+    c.resize(w as usize, h as usize);
+    c.rounded(0, 0, w, h, 3 * s, PANEL, PANEL_EDGE);
+    let mine = war.acting().team == info.me;
+    c.fill(4 * s, h / 2 - 2 * s, 8 * s, h / 2 + 2 * s, if mine { YELLOW } else { info.sides[war.acting().team].color });
+    c.blit_mask(11 * s, (h - m.h as i32) / 2, &m, WHITE);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::canvas::Mask;
-    use crate::war::{Bot, Ledge, Level};
+    use crate::war::{Bot, Level};
+    use crate::warmap::MAPS;
 
     struct Blocks;
     impl TextRaster for Blocks {
@@ -699,82 +1151,93 @@ mod tests {
         [side("Você", sprite::ORANGE, Kind::Clawd), side("Computador", sprite::PALETTE[0], Kind::Cat)]
     }
 
-    /// Um jogo inteiro desenhado, do começo ao resultado, em tamanhos bem diferentes.
+    fn info(sides: &[Side; 2]) -> Info<'_> {
+        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)) }
+    }
+
+    /// Um jogo inteiro desenhado em cada mapa, do começo ao resultado; a câmera nunca sai do mapa.
     #[test]
-    fn draws_a_whole_war_without_touching_the_edges() {
-        for (w, h, s) in [(200, 120, 2), (420, 230, 1)] {
-            let mut war = War::new(w, h, vec![Ledge { x0: 40.0, x1: 120.0, y: 60.0 }], 5);
-            let mut field = Field::new(&war, s);
+    fn draws_a_whole_war_in_every_map() {
+        for (n, map) in MAPS.into_iter().enumerate() {
+            let mut war = War::new(map, 5);
+            let mut cam = Cam::new(n % 3, 1);
+            let mut field = Field::new(&war, &cam);
             let mut bot = Bot::new(Level::Normal, 5);
-            let mut c = Canvas::new(1, 1);
+            let (mut c, mut small) = (Canvas::new(1, 1), Canvas::new(1, 1));
             let sides = sides();
-            for i in 0..60_000 {
+            for i in 0..90_000 {
                 let input = bot.input(&war);
                 war.step(input);
                 if i % 240 == 0 {
-                    let info = Info { sides: &sides, me: 0, online: i % 2 > 0, notice: None, focused: i % 3 > 0, note: (i % 7 == 0).then_some("reunião em 5 min") };
+                    let info = Info { online: i % 2 > 0, focused: i % 3 > 0, ..info(&sides) };
+                    cam.follow(&war);
                     field.repaint(&war);
                     war.dirty.clear();
-                    field.draw(&mut c, &war, &info, &mut Blocks);
+                    field.draw(&mut c, &war, &info, &cam, &mut Blocks);
+                    pill(&mut small, &war, &info, 1, &mut Blocks);
+                    assert_eq!((c.w as i32, c.h as i32), cam.size());
+                    // janela de verdade: nada transparente
+                    assert!(c.px.iter().all(|p| p >> 24 == 255));
                 }
                 if war.finished().is_some() {
                     break;
                 }
             }
-            assert!(war.finished().is_some());
-            assert_eq!((c.w, c.h), ((w * s) as usize, (h * s) as usize));
+            assert!(war.finished().is_some(), "{map:?}");
         }
     }
 
-    /// Os dois pedaços do campo de dois monitores, lado a lado, dão o campo inteiro.
     #[test]
-    fn two_monitors_together_show_the_whole_field() {
-        let setup = crate::war::Setup { halves: [170, 160], h: 130, host_left: false, seed: 3 };
-        let mut war = War::online(&setup);
-        let mut bot = Bot::new(Level::Normal, 3);
-        for _ in 0..600 {
-            let input = bot.input(&war);
-            war.step(input);
+    fn the_camera_follows_the_shot_and_your_drag_wins_on_the_turn() {
+        let mut war = War::new(Map::Isles, 2);
+        let mut cam = Cam::new(0, 2);
+        for _ in 0..80 {
+            cam.follow(&war);
         }
-        let sides = sides();
-        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, note: None };
-        let (mut all, mut a, mut b) = (Canvas::new(1, 1), Canvas::new(1, 1), Canvas::new(1, 1));
-        Field::new(&war, 2).scene(&mut all, &war, &info, &mut Blocks, false);
-        Field::part(&war, 2, setup.half(1)).scene(&mut a, &war, &info, &mut Blocks, false);
-        Field::part(&war, 2, setup.half(0)).scene(&mut b, &war, &info, &mut Blocks, false);
-        assert_eq!((a.w, b.w), (320, 340));
-        let mut same = 0;
-        for y in 0..all.h {
-            let row = &all.px[y * all.w..(y + 1) * all.w];
-            same += usize::from(row[..a.w] == a.px[y * a.w..(y + 1) * a.w] && row[a.w..] == b.px[y * b.w..(y + 1) * b.w]);
-        }
-        assert_eq!(same, all.h);
-        // e a telinha desenha dos dois lados, pequena e grande
-        for team in 0..2 {
-            let mut far = Far::new(&war, 4, setup.half(team));
-            for active in [0, 3] {
-                war.active = active;
-                let mut c = Canvas::new(680, 520);
-                far.draw(&mut c, &war, &info, 4, &mut Blocks);
-                assert!(c.px.iter().any(|p| *p != 0));
+        let f = war.acting().clone();
+        let mid = |cam: &Cam| cam.world(cam.vw, cam.top() + cam.vh);
+        assert!((mid(&cam).0 - f.x).abs() < 120.0);
+        cam.look(0.0, 0.0);
+        cam.pan(1.0, 1.0);
+        let at = cam.world(0, 0);
+        cam.follow(&war);
+        assert_eq!(cam.world(0, 0), at, "você está olhando outro canto");
+        war.phase = Phase::Flying;
+        cam.follow(&war);
+        assert!(!cam.free);
+    }
+
+    #[test]
+    fn clicks_land_on_the_right_thing() {
+        for size in 0..SIZES.len() {
+            let cam = Cam::new(size, 2);
+            let (w, h) = cam.size();
+            assert_eq!(cam.hit(20, 5), Spot::Bar);
+            assert_eq!((cam.hit(w - 6, 8), cam.hit(w - 36, 8)), (Spot::Close, Spot::Fold));
+            for (i, k) in WEAPONS.into_iter().enumerate() {
+                let (x, y) = cam.slot(i);
+                assert_eq!(cam.hit(x + 8, y + 8), Spot::Weapon(k));
+                assert!(x + 22 < w - 40, "sobra lugar para o vento");
             }
+            let (mx, my, mw, mh) = cam.mini();
+            assert!(matches!(cam.hit(mx + mw / 2, my + mh / 2), Spot::Mini(x, _) if (x - 480.0).abs() < 10.0));
+            assert!(matches!(cam.hit(10, h / 2), Spot::Field(..)));
         }
     }
 
     #[test]
     fn repainting_only_the_hole_matches_repainting_everything() {
-        let mut war = War::new(300, 180, Vec::new(), 9);
-        let mut field = Field::new(&war, 2);
+        let mut war = War::new(Map::Office, 9);
+        let cam = Cam::new(0, 2);
+        let mut field = Field::new(&war, &cam);
         let mut bot = Bot::new(Level::Hard, 9);
-        let sides = sides();
-        let mut c = Canvas::new(1, 1);
         while war.turn < 8 && !matches!(war.phase, Phase::Over { .. }) {
             let input = bot.input(&war);
             war.step(input);
             field.repaint(&war);
             war.dirty.clear();
-            field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, note: None }, &mut Blocks);
         }
-        assert!(field.land.px == Field::new(&war, 2).land.px);
+        assert!(!war.holes.is_empty());
+        assert!(field.land.px == Field::new(&war, &cam).land.px && field.mini.px == Field::new(&war, &cam).mini.px);
     }
 }

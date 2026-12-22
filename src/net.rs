@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::warmap::Map;
 use crate::warnet::{self, Order};
 use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, Stage, View};
 
@@ -77,22 +78,14 @@ pub struct Look {
 pub const DUEL_VERSION: u8 = 2;
 
 /// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
-pub const WAR_VERSION: u8 = 1;
+pub const WAR_VERSION: u8 = 2;
 
-/// Convite para a guerra: o monitor de quem convida (em pixels do sprite), de que lado ele fica e o
-/// sorteio do campo.
+/// Convite para a guerra: o mapa e o sorteio dele (os dois PCs geram o mesmo terreno).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WarOffer {
-    pub w: i32,
-    pub h: i32,
-    /// Quem convida fica com o monitor da esquerda.
-    pub left: bool,
+    pub map: Map,
     pub seed: u64,
 }
-
-/// Tamanhos de monitor que valem (pixels do sprite).
-pub const WAR_W: (i32, i32) = (200, 900);
-pub const WAR_H: (i32, i32) = (120, 700);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -128,7 +121,7 @@ pub enum Msg {
     DuelInfo { id: u64, names: [String; 2], looks: [Option<Look>; 2] },
     /// Convite para a Guerra de Clawds, a resposta (com o monitor de quem aceita) e a desistência.
     WarAsk { id: u64, seq: u64, name: String, look: Option<Look>, v: u8, offer: WarOffer },
-    WarReply { id: u64, seq: u64, accept: bool, look: Option<Look>, v: u8, w: i32, h: i32 },
+    WarReply { id: u64, seq: u64, accept: bool, look: Option<Look>, v: u8 },
     WarQuit { id: u64, seq: u64 },
     /// Teclas e janelas de quem aceitou; o jogo como está, de quem convidou (sem confirmação).
     WarOrder { id: u64, n: u32, order: Order },
@@ -146,6 +139,9 @@ pub struct Board {
     pub hoop: u32,
     pub duo: u32,
     pub titles: u32,
+    /// Guerras contra colegas: ganhas e perdidas.
+    pub war_wins: u32,
+    pub war_losses: u32,
 }
 
 /// Nome que dá para mostrar: sem caracteres de controle, curto.
@@ -400,12 +396,12 @@ pub fn encode(m: &Msg) -> String {
             v
         }
         Msg::WarAsk { id, seq, name, look, v: ver, offer: o } => {
-            let mut v = json!({ "t": "war", "id": id_str(id), "seq": seq, "name": name, "v": ver, "w": o.w, "h": o.h, "l": o.left, "s": id_str(&o.seed) });
+            let mut v = json!({ "t": "war", "id": id_str(id), "seq": seq, "name": name, "v": ver, "m": o.map.code(), "s": id_str(&o.seed) });
             look_into(&mut v, look);
             v
         }
-        Msg::WarReply { id, seq, accept, look, v: ver, w, h } => {
-            let mut v = json!({ "t": "war-reply", "id": id_str(id), "seq": seq, "ok": accept, "v": ver, "w": w, "h": h });
+        Msg::WarReply { id, seq, accept, look, v: ver } => {
+            let mut v = json!({ "t": "war-reply", "id": id_str(id), "seq": seq, "ok": accept, "v": ver });
             look_into(&mut v, look);
             v
         }
@@ -413,7 +409,7 @@ pub fn encode(m: &Msg) -> String {
         Msg::WarOrder { id, n, order } => json!({ "t": "wo", "id": id_str(id), "n": n, "o": warnet::order_json(order) }),
         Msg::WarState { id, n, state } => json!({ "t": "ws", "id": id_str(id), "n": n, "g": state }),
         Msg::Board { id, board: b, duel } => {
-            let mut v = json!({ "t": "board", "id": id_str(id), "s": [b.wins, b.juggle, b.hoop, b.duo, b.titles] });
+            let mut v = json!({ "t": "board", "id": id_str(id), "s": [b.wins, b.juggle, b.hoop, b.duo, b.titles, b.war_wins, b.war_losses] });
             if let Some((x, y)) = duel {
                 v["d"] = json!([id_str(x), id_str(y)]);
             }
@@ -441,7 +437,6 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
     let id: u64 = v.get("id")?.as_str()?.parse().ok()?;
     let seq = || v.get("seq").and_then(Value::as_u64);
     let text = |k: &str, max: usize| v.get(k).and_then(Value::as_str).map(|s| clean(s, max));
-    let size = |k: &str, (min, max): (i32, i32)| v.get(k).and_then(Value::as_i64).map(|n| n.clamp(min as i64, max as i64) as i32);
     let count = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0).min(999) as u32;
     Some(match v.get("t")?.as_str()? {
         "hi" => Msg::Hi {
@@ -488,11 +483,11 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             name: text("name", MAX_NAME)?,
             look: look_from(&v),
             v: version(&v),
-            offer: WarOffer { w: size("w", WAR_W)?, h: size("h", WAR_H)?, left: v.get("l")?.as_bool()?, seed: v.get("s")?.as_str()?.parse().ok()? },
+            offer: WarOffer { map: Map::from_code(v.get("m")?.as_u64()?)?, seed: v.get("s")?.as_str()?.parse().ok()? },
         },
         "war-reply" => {
             let accept = v.get("ok")?.as_bool()?;
-            Msg::WarReply { id, seq: seq()?, accept, look: look_from(&v), v: version(&v), w: size("w", WAR_W)?, h: size("h", WAR_H)? }
+            Msg::WarReply { id, seq: seq()?, accept, look: look_from(&v), v: version(&v) }
         }
         "war-quit" => Msg::WarQuit { id, seq: seq()? },
         "wo" => Msg::WarOrder { id, n: v.get("n")?.as_u64()? as u32, order: warnet::order_from(v.get("o")?)? },
@@ -503,7 +498,7 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             let s = v.get("s")?.as_array()?;
             let n = |i: usize| s.get(i).and_then(Value::as_u64).unwrap_or(0).min(1_000_000) as u32;
             let duel = v.get("d").and_then(Value::as_array).and_then(|d| Some((d.first()?.as_str()?.parse().ok()?, d.get(1)?.as_str()?.parse().ok()?)));
-            Msg::Board { id, board: Board { wins: n(0), juggle: n(1), hoop: n(2), duo: n(3), titles: n(4) }, duel }
+            Msg::Board { id, board: Board { wins: n(0), juggle: n(1), hoop: n(2), duo: n(3), titles: n(4), war_wins: n(5), war_losses: n(6) }, duel }
         }
         "watch" => Msg::Watch { id },
         "duel-info" => {
@@ -681,7 +676,7 @@ pub enum Event {
     DuelReply { from: Peer, accept: bool, look: Option<Look>, v: u8 },
     DuelQuit { from: Peer },
     WarAsk { from: Peer, look: Option<Look>, v: u8, offer: WarOffer },
-    WarReply { from: Peer, accept: bool, look: Option<Look>, v: u8, w: i32, h: i32 },
+    WarReply { from: Peer, accept: bool, look: Option<Look>, v: u8 },
     WarQuit { from: Peer },
     WarOrder { from: Peer, n: u32, order: Order },
     WarState { from: Peer, n: u32, state: Value },
@@ -913,9 +908,9 @@ impl Lan {
         self.send_reliable(to, Kind::War, |seq| Msg::WarAsk { id, seq, name, look, v: WAR_VERSION, offer }, now)
     }
 
-    pub fn send_war_reply(&mut self, to: u64, accept: bool, (w, h): (i32, i32), now: u64) -> bool {
+    pub fn send_war_reply(&mut self, to: u64, accept: bool, now: u64) -> bool {
         let (id, look) = (self.id, Some(self.look));
-        self.send_reliable(to, Kind::War, |seq| Msg::WarReply { id, seq, accept, look, v: WAR_VERSION, w, h }, now)
+        self.send_reliable(to, Kind::War, |seq| Msg::WarReply { id, seq, accept, look, v: WAR_VERSION }, now)
     }
 
     pub fn send_war_quit(&mut self, to: u64, now: u64) -> bool {
@@ -1197,9 +1192,9 @@ impl Lan {
                     events.push(Event::WarAsk { from: peer, look, v, offer });
                 }
             }
-            Msg::WarReply { seq, accept, look, v, w, h, .. } => {
+            Msg::WarReply { seq, accept, look, v, .. } => {
                 if fresh(seq, self) {
-                    events.push(Event::WarReply { from: peer, accept, look, v, w, h });
+                    events.push(Event::WarReply { from: peer, accept, look, v });
                 }
             }
             Msg::WarQuit { seq, .. } => {
@@ -1233,7 +1228,7 @@ mod tests {
             Msg::Hi { id: 1, name: "Vini".into(), hosting: None },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![u64::MAX, 7]) },
             Msg::Hi { id: 1, name: "Vini".into(), hosting: Some(vec![]) },
-            Msg::Board { id: 3, board: Board { wins: 4, juggle: 15, hoop: 3, duo: 9, titles: 1 }, duel: Some((3, u64::MAX)) },
+            Msg::Board { id: 3, board: Board { wins: 4, juggle: 15, hoop: 3, duo: 9, titles: 1, war_wins: 2, war_losses: 6 }, duel: Some((3, u64::MAX)) },
             Msg::Board { id: 3, board: Board::default(), duel: None },
             Msg::Watch { id: 8 },
             Msg::Ping { id: 8, n: 3 },
@@ -1254,8 +1249,8 @@ mod tests {
             Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4 }), v: DUEL_VERSION },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None, v: 1 },
             Msg::DuelQuit { id: 4, seq: 11 },
-            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { w: 480, h: 260, left: true, seed: u64::MAX } },
-            Msg::WarReply { id: 4, seq: 2, accept: true, look: None, v: 1, w: 455, h: 242 },
+            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX } },
+            Msg::WarReply { id: 4, seq: 2, accept: true, look: None, v: 1 },
             Msg::WarQuit { id: 4, seq: 3 },
             Msg::WarOrder { id: 4, n: 5, order: Order::default() },
             Msg::DuelInput { id: 4, n: 77, input: Input { left: true, right: false, down: true, taps: [1, 255, 0, 3, 9, 2, 7, 8, 9] } },
@@ -1377,21 +1372,20 @@ mod tests {
     /// dele e as duas telas mostram o mesmo jogo.
     #[test]
     fn a_networked_war_is_the_same_on_both_screens() {
-        use crate::war::{Bot, Level, Phase, Setup, War};
+        use crate::war::{Bot, Level, Phase, War};
         let (mut host, mut guest) = pair(47961);
         let mut now = 0;
         settle(&mut host, &mut guest, &mut now);
-        let offer = WarOffer { w: 480, h: 260, left: false, seed: 77 };
+        let offer = WarOffer { map: Map::Snow, seed: 77 };
         assert!(host.send_war_ask(2, offer, now));
         let (_, eb) = settle(&mut host, &mut guest, &mut now);
         let got = eb.iter().find_map(|e| if let Event::WarAsk { offer, v: WAR_VERSION, .. } = e { Some(*offer) } else { None });
         assert_eq!(got, Some(offer));
-        assert!(guest.send_war_reply(1, true, (400, 240), now));
+        assert!(guest.send_war_reply(1, true, now));
         let (ea, _) = settle(&mut host, &mut guest, &mut now);
-        assert!(ea.iter().any(|e| matches!(e, Event::WarReply { accept: true, w: 400, h: 240, .. })), "{ea:?}");
+        assert!(ea.iter().any(|e| matches!(e, Event::WarReply { accept: true, .. })), "{ea:?}");
 
-        let setup = Setup { halves: [480, 400], h: 240, host_left: false, seed: 77 };
-        let (mut real, mut seen) = (War::online(&setup), War::online(&setup));
+        let (mut real, mut seen) = (War::new(offer.map, offer.seed), War::new(offer.map, offer.seed));
         let (mut mine, mut theirs) = (Bot::new(Level::Hard, 1), Bot::new(Level::Hard, 2));
         let (mut remote, mut n) = (Order::default(), 0);
         while real.turn < 6 && !matches!(real.phase, Phase::Over { .. }) && n < 20_000 {
@@ -1399,7 +1393,7 @@ mod tests {
             now += 16;
             // quem aceitou só sabe o que chegou pela rede
             let input = if seen.acting().team == 1 { theirs.input(&seen) } else { Default::default() };
-            guest.send_war_order(1, n, Order { input, holes: seen.holes.len(), ledges: Vec::new() });
+            guest.send_war_order(1, n, Order { input, holes: seen.holes.len() });
             for e in host.poll(now) {
                 if let Event::WarOrder { order, .. } = e {
                     remote = order;

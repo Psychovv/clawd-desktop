@@ -38,6 +38,7 @@ use crate::ring;
 use crate::field::{self, Field};
 use crate::geom::Rect;
 use crate::war::{self, War};
+use crate::warmap;
 use crate::skins;
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
@@ -120,9 +121,8 @@ mod cmd {
     pub const DUEL: usize = 6;
     pub const DUEL3: usize = 7;
     pub const DUEL5: usize = 8;
-    /// Guerra de Clawds com o colega à sua direita ou à sua esquerda.
-    pub const WAR_RIGHT: usize = 9;
-    pub const WAR_LEFT: usize = 10;
+    /// Chamar para a Guerra de Clawds.
+    pub const WAR: usize = 9;
     pub const QUIT: usize = 99;
 }
 
@@ -541,8 +541,10 @@ struct App {
     watch: Option<WatchRun>,
     /// Guerra de Clawds.
     war: Option<WarRun>,
-    /// Convite de guerra que você mandou: (para quem, prazo, o que ofereceu, o seu monitor).
-    war_out: Option<(u64, u64, net::WarOffer, WarScreen)>,
+    /// Convite de guerra que você mandou: (para quem, prazo, o que ofereceu).
+    war_out: Option<(u64, u64, net::WarOffer)>,
+    /// Onde você deixou a janelinha da guerra (canto de cima, à direita).
+    war_at: Option<(i32, i32)>,
     /// Convite que chegou: (de quem, visual, prazo, o que ofereceu).
     war_in: Option<(u64, Option<net::Look>, u64, net::WarOffer)>,
     /// Torneio, quando começa a próxima luta (0 = esperando a atual) e contra quem é a luta
@@ -565,38 +567,16 @@ struct App {
     medals_at: u64,
 }
 
-/// O seu monitor na guerra: o campo na tela e o tamanho dele em pixels do sprite.
-#[derive(Clone, Copy)]
-struct WarScreen {
-    work: Rect,
-    scale: i32,
-    cols: i32,
-    rows: i32,
-}
-
-impl WarScreen {
-    /// O campo na tela, com `rows` linhas, encostado embaixo.
-    fn arena(&self, rows: i32) -> Rect {
-        let (w, h) = ((self.cols * self.scale) as f32, (rows * self.scale) as f32);
-        let left = (self.work.left + (self.work.width() - w) / 2.0).round();
-        Rect::new(left, self.work.bottom - h, left + w, self.work.bottom)
-    }
-}
-
 /// Guerra pela rede: com quem, quem roda o jogo e o que chegou.
 struct WarLink {
     peer: u64,
     /// Este PC roda o jogo (foi ele que convidou).
     host: bool,
-    setup: war::Setup,
-    /// A metade do campo que é o seu monitor.
-    half: (i32, i32),
-    far: field::Far,
     sent: u32,
     got: u32,
     heard_at: u64,
     sent_at: u64,
-    /// Teclas e janelas de quem aceitou.
+    /// Teclas de quem aceitou.
     order: crate::warnet::Order,
     /// O outro saiu: o resto (só o resultado) roda aqui.
     gone: bool,
@@ -604,7 +584,21 @@ struct WarLink {
     turn: u32,
 }
 
-/// Guerra de Clawds acontecendo: o jogo, o computador e a janela com o campo.
+/// O que o mouse está fazendo na janelinha.
+#[derive(Clone, Copy, PartialEq)]
+enum WarDrag {
+    None,
+    /// Arrastando a janela: distância do cursor até o canto.
+    Window(i32, i32),
+    /// Arrastando o mapa: último ponto.
+    Map(i32, i32),
+    /// Olhando pelo minimapa.
+    Mini,
+    /// Atirando com uma arma de clicar.
+    Fire,
+}
+
+/// Guerra de Clawds acontecendo: o jogo, o computador e a janelinha.
 struct WarRun {
     game: War,
     bot: war::Bot,
@@ -619,9 +613,16 @@ struct WarRun {
     sides: [field::Side; 2],
     /// Teclas apertadas agora.
     keys: war::Input,
-    /// O campo na tela e quantos pixels de tela tem cada pixel do sprite.
-    arena: Rect,
-    scale: i32,
+    cam: field::Cam,
+    /// Canto de cima, à direita, da janela (recolher e abrir não tira ela do lugar).
+    corner: (i32, i32),
+    drag: WarDrag,
+    /// Último lugar do mouse na janela.
+    mouse: Option<(i32, i32)>,
+    /// O clique segura o tiro até aqui, para um toque rápido não se perder na rede.
+    fire_until: u64,
+    /// Recolhida na tirinha.
+    folded: bool,
     /// Até quando o jogo já andou (o resto vai para o próximo quadro).
     at: u64,
     drawn_at: u64,
@@ -900,6 +901,7 @@ pub fn run() {
             watch: None,
             war: None,
             war_out: None,
+            war_at: None,
             war_in: None,
             tourney: None,
             tourney_at: 0,
@@ -960,6 +962,8 @@ impl App {
             hoop: self.cfg.hoop_best,
             duo: self.cfg.duo_best,
             titles: self.cfg.record.titles,
+            war_wins: self.cfg.record.war_wins,
+            war_losses: self.cfg.record.war_losses,
         };
         let dueling = self.duel.as_ref().and_then(|d| match d.role {
             Role::Host(foe) => Some((self.lan_id, foe)),
@@ -979,6 +983,8 @@ impl App {
             juggle: self.cfg.record.juggle_best,
             hoop: self.cfg.hoop_best,
             titles: self.cfg.record.titles,
+            war: self.cfg.record.war_wins,
+            war_losses: self.cfg.record.war_losses,
             me: true,
             watch: None,
         }];
@@ -991,6 +997,8 @@ impl App {
                     juggle: b.juggle,
                     hoop: b.hoop,
                     titles: b.titles,
+                    war: b.war_wins,
+                    war_losses: b.war_losses,
                     me: false,
                     // não dá para assistir a um duelo seu
                     watch: p.duel.map(|(host, _)| host).filter(|&h| h != self.lan_id),
@@ -1536,8 +1544,7 @@ impl App {
             if now > 20_000 && !self.update_busy && unix_now().saturating_sub(self.cfg.update_checked) >= UPDATE_EVERY_S {
                 self.start_update_check(false);
             }
-            // o campo da guerra pode cobrir a tela toda (barra de tarefas escondida): não é tela cheia
-            self.fullscreen = system::fullscreen_app() && !self.war.as_ref().is_some_and(|w| w.focused);
+            self.fullscreen = system::fullscreen_app();
             // só confere com ele na tela: escondido, o aviso espera ele voltar (até uma hora)
             if self.cfg.ponto && !self.cfg.paused && !self.fullscreen && self.duel.is_none() {
                 if let Some(text) = self.ponto.tick(local_now(), now) {
@@ -1577,8 +1584,15 @@ impl App {
         if !visible && self.watch.is_some() {
             self.end_watch(None, now);
         }
-        if !visible && self.war.is_some() {
-            self.quit_war(None, now);
+        if !visible {
+            if let Some(w) = self.war.as_mut() {
+                // contra o computador espera escondida; contra um colega não dá para parar o jogo
+                w.win.hide();
+                w.at = now;
+                if w.link.is_some() {
+                    self.quit_war(None, now);
+                }
+            }
         }
         if !visible {
             // escondido (pausa, tela cheia): visitantes não ficam presos aqui, voltam para casa
@@ -1603,14 +1617,7 @@ impl App {
             self.desk.refresh();
         }
 
-        if self.war.is_some() {
-            self.expire_duel_invites(now);
-            self.run_war(now);
-            if self.war.is_some() {
-                self.set_timer(16);
-                return;
-            }
-        }
+        self.run_war(now);
 
         let has_peers = self.lan.as_ref().is_some_and(|l| !l.peers().is_empty());
         self.home.sim.online = has_peers && self.away.is_none() && self.duel.is_none();
@@ -1712,10 +1719,13 @@ impl App {
             for t in &self.toys {
                 t.keep_on_top();
             }
+            if let Some(w) = &self.war {
+                w.win.keep_on_top();
+            }
         }
 
         let mut ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
-        if self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
+        if self.war.is_some() || self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
             ms = 16;
         }
         self.set_timer(ms);
@@ -1739,8 +1749,8 @@ impl App {
                 return;
             }
         }
-        if let Some(w) = self.war.as_ref().filter(|w| w.win.hwnd == hwnd) {
-            w.win.focus();
+        if self.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd) {
+            self.war_mouse(x, y, false);
             return;
         }
         // lutando: o clique é torcida (o próximo golpe dele fica mais forte)
@@ -1783,6 +1793,10 @@ impl App {
 
     fn mouse_up(&mut self, hwnd: HWND) {
         let now = self.now();
+        if let Some(w) = self.war.as_mut().filter(|w| w.win.hwnd == hwnd) {
+            w.drag = WarDrag::None;
+            return;
+        }
         if let Some(t) = self.toys.iter_mut().find(|t| t.hwnd == hwnd) {
             t.toy.release(now);
             return;
@@ -2622,23 +2636,25 @@ impl App {
 
     /* ---------- Guerra de Clawds ---------- */
 
-    /// Menu: 3 contra 3 por turnos contra o computador, em cima das janelas abertas.
+    /// O mapa escolhido no painel (ou um sorteado).
+    fn war_map(&self, seed: u64) -> warmap::Map {
+        let pick = self.cfg.war_map as u64;
+        let any = (seed ^ seed >> 17) % warmap::MAPS.len() as u64;
+        warmap::Map::from_code(pick.checked_sub(1).unwrap_or(any)).unwrap_or(warmap::Map::Isles)
+    }
+
+    /// Menu e painel: 3 contra 3 por turnos contra o computador.
     fn start_war(&mut self, level: war::Level) {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
             return;
         }
-        let screen = self.war_screen(560.0);
-        let arena = screen.arena(screen.rows);
         let foe = sprite::PALETTE.iter().copied().find(|&c| c != self.war_side().color).unwrap_or(sprite::PALETTE[0]);
         let foe_kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
-        let sides = [self.war_side(), field::Side { name: "Computador".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None }];
-        let seed = now ^ self.lan_id.rotate_left(23);
-        self.desk.refresh();
-        let game = War::new(screen.cols, screen.rows, war::ledges(&self.window_rects(), &arena, screen.scale as f32), seed);
-        let field = Field::new(&game, screen.scale);
-        self.open_war(game, field, war::Bot::new(level, seed), None, 0, sides, arena, screen.scale, now);
+        let sides = [self.war_side(), field::Side { name: "Robô".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None }];
+        let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
+        self.open_war(War::new(self.war_map(seed), seed), war::Bot::new(level, seed), None, 0, sides, now);
     }
 
     /// O seu lado na guerra.
@@ -2647,40 +2663,60 @@ impl App {
         field::Side { name: self.cfg.name.clone(), color, kind: self.cfg.kind, skin: self.cfg.skin }
     }
 
-    /// O monitor onde o Clawd está, com mais ou menos `units` pixels do sprite de largura.
-    fn war_screen(&self, units: f32) -> WarScreen {
+    /// O monitor onde o Clawd está, sem a barra de tarefas.
+    fn war_work(&self) -> Rect {
         let (w, h) = self.home.sim.size();
-        let work = self.desk.work_area(self.home.sim.x + w / 2.0, self.home.sim.feet - h / 2.0);
-        // monitor enorme: usa o meio dele (o campo inteiro é redesenhado a cada quadro)
-        let (width, height) = (work.width().min(2560.0), work.height().min(1440.0));
-        let scale = ((width / units).round() as i32).max(2);
-        WarScreen { work, scale, cols: width as i32 / scale, rows: height as i32 / scale }
+        self.desk.work_area(self.home.sim.x + w / 2.0, self.home.sim.feet - h / 2.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn open_war(&mut self, game: War, field: Field, bot: war::Bot, link: Option<WarLink>, me: usize, sides: [field::Side; 2], arena: Rect, scale: i32, now: u64) -> bool {
-        let Some(win) = WarWin::new(CLASS) else { return false };
-        self.fight_wait = None;
-        self.end_play(now);
-        unsafe {
-            if GetCapture() == self.home.hwnd {
-                ReleaseCapture();
+    /// Escala da janelinha: 2 pixels de tela por pixel do sprite, mais em telas com zoom, sempre
+    /// cabendo no monitor.
+    fn war_cam(&self, size: u8) -> field::Cam {
+        let work = self.war_work();
+        let zoom = system::dpi_scale(work.left + 50.0, work.top + 50.0);
+        let mut s = ((2.0 * zoom).round() as i32).clamp(2, 6);
+        loop {
+            let cam = field::Cam::new(size as usize, s);
+            let (w, h) = cam.size();
+            if s <= 1 || ((w as f32) < work.width() * 0.8 && (h as f32) < work.height() * 0.8) {
+                return cam;
             }
+            s -= 1;
         }
-        self.home.sim.hush();
+    }
+
+    /// O canto da janelinha sem deixar ela sair do monitor.
+    fn war_corner(&self, (right, top): (i32, i32), cam: &field::Cam) -> (i32, i32) {
+        let (w, h) = cam.size();
+        let work = self.desk.work_area((right - w / 2) as f32, (top + h / 2) as f32);
+        let (x0, x1) = (work.left as i32 + w, work.right as i32);
+        let (y0, y1) = (work.top as i32, work.bottom as i32 - h - 16);
+        (right.min(x1).max(x0), top.min(y1).max(y0))
+    }
+
+    fn open_war(&mut self, game: War, bot: war::Bot, link: Option<WarLink>, me: usize, sides: [field::Side; 2], now: u64) -> bool {
+        let Some(win) = WarWin::new(CLASS) else { return false };
+        let cam = self.war_cam(self.cfg.war_size);
+        let work = self.war_work();
+        // no canto de baixo, à direita, ou onde você deixou da última vez
+        let corner = self.war_corner(self.war_at.unwrap_or((work.right as i32 - 16, work.bottom as i32)), &cam);
         self.war = Some(WarRun {
+            field: Field::new(&game, &cam),
             game,
             bot,
             link,
             me,
-            field,
             canvas: Canvas::new(1, 1),
             win,
             text: GdiText::with_cache(64),
             sides,
             keys: war::Input::default(),
-            arena,
-            scale,
+            cam,
+            corner,
+            drag: WarDrag::None,
+            mouse: None,
+            fire_until: 0,
+            folded: false,
             at: now,
             drawn_at: 0,
             focused: true,
@@ -2694,28 +2730,32 @@ impl App {
         true
     }
 
-    /// O seu monitor na guerra pela rede (dos dois lados precisa caber nos limites da mensagem).
-    fn war_half(&self) -> WarScreen {
-        let mut s = self.war_screen(480.0);
-        s.cols = s.cols.clamp(net::WAR_W.0, net::WAR_W.1);
-        s.rows = s.rows.clamp(net::WAR_H.0, net::WAR_H.1);
-        s
+    /// Painel: troca o tamanho da janelinha (vale na hora).
+    fn set_war_size(&mut self, size: u8) {
+        self.cfg.war_size = size.min(2);
+        self.cfg.save();
+        let cam = self.war_cam(self.cfg.war_size);
+        let Some(corner) = self.war.as_ref().map(|w| self.war_corner(w.corner, &cam)) else { return };
+        if let Some(w) = self.war.as_mut() {
+            w.cam = cam;
+            w.corner = corner;
+            w.field = Field::new(&w.game, &cam);
+        }
     }
 
-    /// Menu: chama um colega para a guerra, com o monitor dele à direita ou à esquerda do seu.
-    fn invite_war(&mut self, to: u64, on_right: bool) {
+    /// Menu e painel: chama um colega para a guerra, no mapa escolhido.
+    fn invite_war(&mut self, to: u64) {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
             return;
         }
-        let screen = self.war_half();
         let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
-        let offer = net::WarOffer { w: screen.cols, h: screen.rows, left: on_right, seed };
+        let offer = net::WarOffer { map: self.war_map(seed), seed };
         let name = self.peer_name(to);
         let Some(lan) = self.lan.as_mut() else { return };
         if lan.send_war_ask(to, offer, now) {
-            self.war_out = Some((to, now + DUEL_ASK_MS, offer, screen));
+            self.war_out = Some((to, now + DUEL_ASK_MS, offer));
             self.home.sim.say(&format!("chamei {name} pra guerra! 💣 esperando…"), now);
         }
     }
@@ -2724,9 +2764,8 @@ impl App {
     fn war_asked(&mut self, from: u64, name: &str, look: Option<net::Look>, v: u8, offer: net::WarOffer, now: u64) {
         let busy = self.duel_busy().is_some() || self.duel_in.is_some() || self.duel_out.is_some() || self.war_in.is_some() || self.war_out.is_some();
         if busy || v != net::WAR_VERSION {
-            let screen = self.war_half();
             if let Some(lan) = self.lan.as_mut() {
-                lan.send_war_reply(from, false, (screen.cols, screen.rows), now);
+                lan.send_war_reply(from, false, now);
             }
             let why = if busy { "mas agora não dá" } else { "mas as nossas versões do Clawd são diferentes" };
             self.home.sim.say(&format!("{name} me chamou pra guerra, {why}"), now);
@@ -2748,23 +2787,21 @@ impl App {
         };
         let busy = self.duel_busy();
         let ok = accept && busy.is_none();
-        let screen = self.war_half();
         let Some(lan) = self.lan.as_mut() else { return };
-        lan.send_war_reply(from, ok, (screen.cols, screen.rows), now);
+        lan.send_war_reply(from, ok, now);
         if ok {
-            self.start_net_war(from, false, look, offer, [offer.w, screen.cols], offer.h.min(screen.rows), screen, now);
+            self.start_net_war(from, false, look, offer, now);
         } else if let Some(why) = busy.filter(|_| accept) {
             self.home.sim.say(why, now);
         }
     }
 
     /// O colega respondeu.
-    #[allow(clippy::too_many_arguments)]
-    fn war_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, v: u8, (w, h): (i32, i32), now: u64) {
+    fn war_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, v: u8, now: u64) {
         let asked = self.war_out.take_if(|(id, ..)| *id == from);
         let ready = asked.filter(|_| accept && v == net::WAR_VERSION && self.duel_busy().is_none());
-        if let Some((_, _, offer, screen)) = ready {
-            self.start_net_war(from, true, look, offer, [offer.w, w], offer.h.min(h), screen, now);
+        if let Some((_, _, offer)) = ready {
+            self.start_net_war(from, true, look, offer, now);
             return;
         }
         if accept {
@@ -2778,10 +2815,8 @@ impl App {
         }
     }
 
-    /// Começa a guerra pela rede: cada um vê a metade do campo que é o seu monitor.
-    #[allow(clippy::too_many_arguments)]
-    fn start_net_war(&mut self, peer: u64, host: bool, look: Option<net::Look>, offer: net::WarOffer, halves: [i32; 2], h: i32, screen: WarScreen, now: u64) {
-        let setup = war::Setup { halves, h, host_left: offer.left, seed: offer.seed };
+    /// Começa a guerra pela rede: os dois geram o mesmo mapa.
+    fn start_net_war(&mut self, peer: u64, host: bool, look: Option<net::Look>, offer: net::WarOffer, now: u64) {
         let me = usize::from(!host);
         let look = foe_look(peer, look);
         let mine = self.war_side();
@@ -2791,13 +2826,9 @@ impl App {
         }
         let foe = field::Side { name: self.peer_name(peer), color, kind: look.kind, skin: look.skin };
         let sides = if host { [mine, foe] } else { [foe, mine] };
-        let game = War::online(&setup);
-        let half = setup.half(me);
-        let field = Field::part(&game, screen.scale, half);
-        let far = field::Far::new(&game, screen.scale, setup.half(1 - me));
-        let link = WarLink { peer, host, setup, half, far, sent: 0, got: 0, heard_at: now, sent_at: 0, order: Default::default(), gone: false, turn: 0 };
+        let link = WarLink { peer, host, sent: 0, got: 0, heard_at: now, sent_at: 0, order: Default::default(), gone: false, turn: 0 };
         let bot = war::Bot::new(war::Level::Easy, offer.seed);
-        if !self.open_war(game, field, bot, Some(link), me, sides, screen.arena(h), screen.scale, now) {
+        if !self.open_war(War::new(offer.map, offer.seed), bot, Some(link), me, sides, now) {
             if let Some(lan) = self.lan.as_mut() {
                 lan.send_war_quit(peer, now);
             }
@@ -2821,6 +2852,14 @@ impl App {
 
     /// Sair no meio: avisa o colega (ele ganha).
     fn quit_war(&mut self, line: Option<&str>, now: u64) {
+        // desistiu com o jogo rolando contra um colega: conta como derrota
+        let gave_up = self.war.as_ref().is_some_and(|w| {
+            let playing = !matches!(w.game.phase, war::Phase::Over { .. });
+            playing && w.link.as_ref().is_some_and(|l| !l.gone && l.got > 0 && now.saturating_sub(l.heard_at) < WAR_SILENCE_MS)
+        });
+        if gave_up {
+            self.count_war(false, skins::Result::Loss, now);
+        }
         let peer = self.war.as_ref().and_then(|w| w.link.as_ref()).filter(|l| !l.gone).map(|l| l.peer);
         if let (Some(to), Some(lan)) = (peer, self.lan.as_mut()) {
             lan.send_war_quit(to, now);
@@ -2828,34 +2867,17 @@ impl App {
         self.end_war(line, now);
     }
 
-    /// As janelas abertas, da mais da frente para a mais de trás.
-    fn window_rects(&self) -> Vec<Rect> {
-        self.desk.windows().iter().map(|w| w.rect).collect()
-    }
-
-    /// Um quadro da guerra. Os Clawds da tela somem enquanto isso (e os visitantes vão para casa).
+    /// Um quadro da guerra (o Clawd da tela segue a vida dele do lado).
     fn run_war(&mut self, now: u64) {
-        if !self.guests.is_empty() {
-            for guest in std::mem::take(&mut self.guests) {
-                self.send_guest_home(&guest, PLAIN_EXIT, now);
-            }
-            self.sync_own();
-        }
-        // no meio da guerra ele não sai para visitar ninguém
-        self.home.sim.online = false;
-        self.home.hide();
-        for t in self.toys.iter_mut() {
-            t.hide();
-        }
-        let wins = self.window_rects();
         let Some(w) = self.war.as_mut() else { return };
-        w.focused = unsafe { GetForegroundWindow() } == w.win.hwnd;
+        w.focused = !w.folded && unsafe { GetForegroundWindow() } == w.win.hwnd;
         if !w.focused {
             w.keys = war::Input::default();
         }
-        // fecharam ou mexeram numa janela: quem estava em cima cai
-        let mut ledges = war::ledges(&wins, &w.arena, w.scale as f32);
-        ledges.truncate(crate::warnet::MAX_LEDGES);
+        // o alvo das armas de clicar anda com o mouse
+        w.keys.target = w.mouse.filter(|_| w.focused).map(|(x, y)| w.cam.world(x, y));
+        let mut keys = w.keys;
+        keys.fire |= w.drag == WarDrag::Fire || now < w.fire_until;
         let me = w.me;
         // o jogo roda aqui? (não, para quem aceitou o convite: só mostra o que chega)
         let mut runs = true;
@@ -2874,19 +2896,11 @@ impl App {
                 }
             }
             if l.host {
-                let shift = |list: &[war::Ledge], (x0, cols): (i32, i32)| {
-                    let (x0, cols) = (x0 as f32, cols as f32);
-                    list.iter().map(|e| war::Ledge { x0: x0 + e.x0.clamp(0.0, cols), x1: x0 + e.x1.clamp(0.0, cols), y: e.y }).collect::<Vec<_>>()
-                };
-                let mut all = shift(&ledges, l.half);
-                all.extend(shift(&l.order.ledges, l.setup.half(1 - me)));
-                w.game.world.ledges = all;
+                // o estado vai depois do passo
             } else if let Some(lan) = self.lan.as_ref().filter(|_| !l.gone) {
                 l.sent += 1;
-                lan.send_war_order(l.peer, l.sent, crate::warnet::Order { input: w.keys, holes: w.game.holes.len(), ledges });
+                lan.send_war_order(l.peer, l.sent, crate::warnet::Order { input: keys, holes: w.game.holes.len() });
             }
-        } else {
-            w.game.world.ledges = ledges;
         }
         if lost {
             self.quit_war(Some("perdi a conexão no meio da guerra…"), now);
@@ -2898,7 +2912,7 @@ impl App {
             w.at += war::STEP_MS;
             // quem comanda: você, o colega ou o computador
             let input = if w.game.acting().team == me {
-                w.keys
+                war::Input { weapon: w.keys.weapon, ..keys }
             } else if let Some(l) = &w.link {
                 // sem notícia há um instante: solta as teclas dele
                 if now.saturating_sub(l.heard_at) < 500 { l.order.input } else { war::Input::default() }
@@ -2924,8 +2938,8 @@ impl App {
                 war::Noise::Over => crate::sound::Sound::Record,
             });
         }
-        // 30 quadros por segundo bastam, e o campo é grande
-        if now >= w.drawn_at + 30 {
+        // 30 quadros por segundo bastam (em pausa, menos ainda)
+        if now >= w.drawn_at + if waits { 200 } else { 30 } {
             w.drawn_at = now;
             let waiting = w.link.as_ref().is_some_and(|l| l.got == 0 && !l.gone);
             let info = field::Info {
@@ -2934,38 +2948,130 @@ impl App {
                 online: w.link.is_some(),
                 notice: waiting.then_some("conectando…"),
                 focused: w.focused,
-                note: self.home.sim.speech(now),
+                target: w.keys.target,
             };
+            w.cam.follow(&w.game);
             w.field.repaint(&w.game);
-            if let Some(l) = w.link.as_mut() {
-                l.far.repaint(&w.game);
-            }
             w.game.dirty.clear();
-            w.field.draw(&mut w.canvas, &w.game, &info, &mut w.text);
-            if let Some(l) = w.link.as_mut() {
-                l.far.draw(&mut w.canvas, &w.game, &info, w.scale, &mut w.text);
+            if w.folded {
+                field::pill(&mut w.canvas, &w.game, &info, w.cam.s, &mut w.text);
+            } else {
+                w.field.draw(&mut w.canvas, &w.game, &info, &w.cam, &mut w.text);
             }
-            w.win.show(&w.canvas, w.arena.left as i32, w.arena.top as i32);
-        }
-        if now - self.last_topmost >= 2000 {
-            self.last_topmost = now;
-            w.win.keep_on_top();
+            // em outra janela ela fica mais apagada (na sua vez, contra um colega, não)
+            let calls = w.link.is_some() && w.game.acting().team == me;
+            let alpha = if w.focused || calls { 255 } else { 190 };
+            w.win.show(&w.canvas, w.corner.0 - w.canvas.w as i32, w.corner.1, alpha);
         }
         let done = w.game.finished();
         let foe = w.sides[1 - me].name.clone();
         let online = w.link.is_some();
-        if let Some(s) = self.sfx.take() {
-            self.play(s);
-        }
         if let Some(winner) = done {
+            let result = match winner {
+                Some(t) if t == me => skins::Result::Win,
+                Some(_) => skins::Result::Loss,
+                None => skins::Result::Draw,
+            };
             let line = match winner {
                 Some(t) if t == me && online => format!("vencemos a guerra contra {foe}! 🏆"),
                 Some(t) if t == me => "vencemos a guerra! 🏆".to_string(),
                 Some(_) if online => format!("{foe} ganhou a guerra… revanche!"),
-                Some(_) => "o computador ganhou a guerra… revanche!".to_string(),
+                Some(_) => "o robô ganhou a guerra… revanche!".to_string(),
                 None => "não sobrou ninguém! 💥".to_string(),
             };
             self.end_war(Some(&line), now);
+            self.count_war(!online, result, now);
+        }
+    }
+
+    /// Conta a guerra no placar e avisa se liberou skin.
+    fn count_war(&mut self, practice: bool, result: skins::Result, now: u64) {
+        let got = self.cfg.record.war(practice, result);
+        self.cfg.save();
+        self.sync_board();
+        if let Some(skin) = got.last() {
+            self.home.sim.say(&format!("liberei a skin {}! 🏆 (painel → Aparência)", skin.name()), now);
+        }
+    }
+
+    /// Botão do mouse na janelinha: arrasta ela ou o mapa, escolhe arma, atira, recolhe, fecha.
+    fn war_mouse(&mut self, x: i32, y: i32, right: bool) {
+        let (now, c) = (self.now(), self.desk.cursor());
+        let Some(w) = self.war.as_mut() else { return };
+        let was = w.focused;
+        w.win.focus();
+        w.mouse = Some((x, y));
+        let left = w.corner.0 - w.canvas.w as i32;
+        let grab = WarDrag::Window(c.0 as i32 - left, c.1 as i32 - w.corner.1);
+        let mine = w.game.acting().team == w.me && matches!(w.game.phase, war::Phase::Turn { .. });
+        if w.folded {
+            w.folded = false;
+            w.drawn_at = 0;
+            return;
+        }
+        w.drag = match w.cam.hit(x, y) {
+            field::Spot::Close => {
+                self.quit_war(Some("saí da guerra"), now);
+                return;
+            }
+            field::Spot::Fold => {
+                self.fold_war();
+                return;
+            }
+            field::Spot::Bar => grab,
+            field::Spot::Weapon(k) => {
+                w.keys.weapon = Some(k);
+                WarDrag::None
+            }
+            field::Spot::Mini(mx, my) => {
+                w.cam.pan(0.0, 0.0);
+                w.cam.look(mx, my);
+                WarDrag::Mini
+            }
+            // o clique que devolve o foco não atira
+            field::Spot::Field(..) if !right && was && mine && w.game.weapon.targets() => {
+                w.fire_until = now + 120;
+                WarDrag::Fire
+            }
+            field::Spot::Field(..) => WarDrag::Map(x, y),
+        };
+        unsafe { SetCapture(w.win.hwnd) };
+    }
+
+    fn war_mouse_move(&mut self, x: i32, y: i32) {
+        let c = self.desk.cursor();
+        let Some(w) = self.war.as_mut() else { return };
+        w.mouse = Some((x, y));
+        match w.drag {
+            WarDrag::Window(dx, dy) => {
+                w.corner = (c.0 as i32 - dx + w.canvas.w as i32, c.1 as i32 - dy);
+                self.war_at = Some(w.corner);
+                w.drawn_at = 0;
+            }
+            WarDrag::Map(px, py) => {
+                let s = w.cam.s as f32;
+                w.cam.pan((px - x) as f32 / s, (py - y) as f32 / s);
+                w.drag = WarDrag::Map(x, y);
+            }
+            WarDrag::Mini => {
+                if let field::Spot::Mini(mx, my) = w.cam.hit(x, y) {
+                    w.cam.look(mx, my);
+                }
+            }
+            WarDrag::Fire | WarDrag::None => {}
+        }
+    }
+
+    /// Recolhe na tirinha (H ou o botão). O teclado volta para a janela de antes.
+    fn fold_war(&mut self) {
+        let Some(w) = self.war.as_mut() else { return };
+        w.folded = true;
+        w.drag = WarDrag::None;
+        w.keys = war::Input::default();
+        w.drawn_at = 0;
+        self.desk.refresh();
+        if let Some(front) = self.desk.windows().first() {
+            unsafe { SetForegroundWindow(front.id as HWND) };
         }
     }
 
@@ -2984,8 +3090,17 @@ impl App {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
         let now = self.now();
         let Some(w) = self.war.as_mut() else { return false };
+        if down {
+            // mexeu no jogo: a câmera volta para ele
+            w.cam.free &= matches!(vk, VK_SPACE | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS);
+        }
         let k = &mut w.keys;
         match vk {
+            VK_H => {
+                if down {
+                    self.fold_war();
+                }
+            }
             VK_ESCAPE => {
                 if down {
                     self.quit_war(Some("saí da guerra"), now);
@@ -2998,8 +3113,10 @@ impl App {
             VK_RETURN => k.jump = down,
             VK_SPACE => k.fire = down,
             VK_P => k.skip = down,
-            VK_1..=VK_7 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
-            VK_NUMPAD1..=VK_NUMPAD7 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
+            VK_1..=VK_9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
+            VK_NUMPAD1..=VK_NUMPAD9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
+            VK_0 | VK_NUMPAD0 if down => k.weapon = Some(war::Weapon::Jet),
+            VK_OEM_MINUS | VK_SUBTRACT if down => k.weapon = Some(war::Weapon::Statue),
             _ => return false,
         }
         true
@@ -3452,7 +3569,7 @@ impl App {
                 }
             }
             Event::WarAsk { from, look, v, offer } => self.war_asked(from.id, &from.name, look, v, offer, now),
-            Event::WarReply { from, accept, look, v, w, h } => self.war_replied(from.id, &from.name, accept, look, v, (w, h), now),
+            Event::WarReply { from, accept, look, v } => self.war_replied(from.id, &from.name, accept, look, v, now),
             Event::WarQuit { from } => self.war_gone(from.id, now),
             Event::WarOrder { from, n, order } => {
                 if let Some(l) = self.war.as_mut().and_then(|w| w.link.as_mut()).filter(|l| l.host && l.peer == from.id && n > l.got) {
@@ -3944,8 +4061,11 @@ impl App {
             my_ip: self.my_ip.clone(),
             net_error: self.net_error.clone(),
             net_test: self.net_test.clone(),
-            can_duel: self.duel_busy().is_none() && self.duel_out.is_none(),
+            can_duel: self.duel_busy().is_none() && self.duel_out.is_none() && self.war_out.is_none(),
             dueling: self.duel.is_some(),
+            warring: self.war.is_some(),
+            war_map: self.cfg.war_map,
+            war_size: self.cfg.war_size,
             agents_busy: self.setup_running,
             autostart: self.panel.as_ref().is_some_and(|p| p.autostart),
             update_busy: self.update_busy,
@@ -4580,10 +4700,7 @@ fn show_menu() {
                     item(duel, MF_STRING, base + cmd::DUEL3, "Melhor de 3");
                     item(duel, MF_STRING, base + cmd::DUEL5, "Melhor de 5");
                     item(sub, MF_POPUP | duel_busy, duel as usize, "Chamar para um duelo");
-                    let war = CreatePopupMenu();
-                    item(war, MF_STRING, base + cmd::WAR_RIGHT, "O monitor do colega fica à direita do meu");
-                    item(war, MF_STRING, base + cmd::WAR_LEFT, "O monitor do colega fica à esquerda do meu");
-                    item(sub, MF_POPUP | duel_busy, war as usize, "Guerra de Clawds nos dois monitores 💣");
+                    item(sub, MF_STRING | duel_busy, base + cmd::WAR, "Chamar para a Guerra de Clawds 💣");
                     if person.guest_here {
                         item(sub, MF_STRING | busy, base + cmd::FIGHT, &format!("Batalhar com o Clawd de {} agora", person.name));
                         item(sub, MF_STRING, base + cmd::SEND_BACK, &format!("Devolver o Clawd de {}", person.name));
@@ -4655,11 +4772,8 @@ fn show_menu() {
                 (cmd::DUEL5, Some(id), _) => {
                     with_app(|a| a.invite_duel(id, 5));
                 }
-                (cmd::WAR_RIGHT, Some(id), _) => {
-                    with_app(|a| a.invite_war(id, true));
-                }
-                (cmd::WAR_LEFT, Some(id), _) => {
-                    with_app(|a| a.invite_war(id, false));
+                (cmd::WAR, Some(id), _) => {
+                    with_app(|a| a.invite_war(id));
                 }
                 (cmd::FORGET, _, Some(ip)) => {
                     with_app(|a| a.forget_ip(ip));
@@ -4820,6 +4934,20 @@ fn panel_act(act: Act) {
             _ => cmd::PRACTICE,
         }),
         Act::QuitDuel => run_command(cmd::DUEL_QUIT),
+        Act::War(n) => run_command(cmd::WAR_EASY + n.min(2) as usize),
+        Act::QuitWar => run_command(cmd::WAR_QUIT),
+        Act::WarMap(n) => {
+            with_app(|a| {
+                a.cfg.war_map = n;
+                a.cfg.save();
+            });
+        }
+        Act::WarSize(n) => {
+            with_app(|a| a.set_war_size(n));
+        }
+        Act::WarAsk(id) => {
+            with_app(|a| a.invite_war(id));
+        }
         Act::Cookie => run_command(cmd::COOKIE),
         Act::Hoop => run_command(cmd::HOOP),
         Act::Name => ask_name(),
@@ -4983,15 +5111,13 @@ fn duel_invite_dialog() {
 }
 
 fn war_invite_dialog() {
-    let Some((from, name, left)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.left))).flatten() else {
+    let Some((from, name, map)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map))).flatten() else {
         return;
     };
-    let side = if left { "à esquerda" } else { "à direita" };
     let text = format!(
         "{name} chamou você para a Guerra de Clawds! 💣\n\n\
-         São 3 contra 3, por turnos, e o campo tem os dois monitores: o de {name} fica {side} do seu, e os tiros \
-         atravessam de uma tela para a outra. As janelas abertas viram plataforma (só o contorno de cima aparece para \
-         {name}, nunca o que tem dentro).\n\n{}\n\nAceitar?",
+         São 3 contra 3, por turnos, numa janelinha (H recolhe). Mapa: {}.\n\n{}\n\nAceitar?",
+        map.name(),
         field::KEYS_HINT
     );
     let yes = ask_yes_no(&text);
@@ -5132,11 +5258,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CAPTURECHANGED => {
             with_app(|a| {
+                if let Some(w) = a.war.as_mut().filter(|w| w.win.hwnd == hwnd) {
+                    w.drag = WarDrag::None;
+                }
                 let toy = a.toys.iter().any(|t| t.hwnd == hwnd && t.toy.dragging());
                 if toy || a.body_mut(hwnd).is_some_and(|b| b.sim.dragging()) {
                     a.mouse_up(hwnd);
                 }
             });
+            return 0;
+        }
+        WM_RBUTTONDOWN | WM_MOUSEMOVE if with_app(|a| a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) => {
+            let (x, y) = (loword(lp), hiword(lp));
+            with_app(|a| if msg == WM_MOUSEMOVE { a.war_mouse_move(x, y) } else { a.war_mouse(x, y, true) });
+            return 0;
+        }
+        WM_RBUTTONUP if with_app(|a| a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) => {
+            with_app(|a| a.mouse_up(hwnd));
+            ReleaseCapture();
             return 0;
         }
         WM_RBUTTONUP => {

@@ -1,5 +1,5 @@
-//! A janela da Guerra de Clawds: o campo inteiro em camadas (onde é transparente, o clique passa
-//! para o que está embaixo). Como o ringue, recebe o foco: é por ela que chegam as teclas.
+//! A janelinha da Guerra de Clawds, em camadas (fica mais apagada quando você está em outra coisa).
+//! Como o ringue, recebe o foco: é por ela que chegam as teclas.
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -55,8 +55,8 @@ impl WarWin {
         })
     }
 
-    /// Mostra o quadro com o canto de cima/esquerdo em (left, top).
-    pub fn show(&mut self, frame: &Canvas, left: i32, top: i32) {
+    /// Mostra o quadro com o canto de cima/esquerdo em (left, top). `alpha`: 255 é opaca.
+    pub fn show(&mut self, frame: &Canvas, left: i32, top: i32, alpha: u8) {
         let (w, h) = (frame.w as i32, frame.h as i32);
         unsafe {
             if self.dib_size != (w, h) {
@@ -84,12 +84,19 @@ impl WarWin {
             let pos = POINT { x: left, y: top };
             let size = SIZE { cx: w, cy: h };
             let src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(self.hwnd, null_mut(), &pos, &size, self.mem_dc, &src, 0, &blend, ULW_ALPHA);
             if !self.shown {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 self.shown = true;
             }
+        }
+    }
+
+    pub fn hide(&mut self) {
+        if self.shown {
+            unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+            self.shown = false;
         }
     }
 
