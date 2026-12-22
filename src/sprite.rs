@@ -88,13 +88,42 @@ pub enum Skin {
     Gold,
     /// Louros e medalha: só para quem ganhou um torneio.
     Champion,
+    /// Capacete de soldado (as seis últimas saem da Guerra de Clawds).
+    Helmet,
+    /// Chapéu de pirata e tapa-olho.
+    Pirate,
+    /// Fantasia de minhoca.
+    Worm,
+    /// Capacete viking, com chifres.
+    Viking,
+    /// Capacete de astronauta.
+    Astronaut,
+    /// Quepe e ombreiras de general.
+    General,
 }
 
 /// Todas, na ordem em que vão sendo liberadas.
-pub const SKINS: [Skin; 8] = [Skin::Bandana, Skin::Shades, Skin::Cape, Skin::Fire, Skin::Mohawk, Skin::Crown, Skin::Gold, Skin::Champion];
+pub const SKINS: [Skin; 14] = [
+    Skin::Bandana,
+    Skin::Shades,
+    Skin::Cape,
+    Skin::Fire,
+    Skin::Mohawk,
+    Skin::Crown,
+    Skin::Gold,
+    Skin::Champion,
+    Skin::Helmet,
+    Skin::Pirate,
+    Skin::Worm,
+    Skin::Viking,
+    Skin::Astronaut,
+    Skin::General,
+];
 
 /// Dourado das skins.
 const GOLD: u32 = 0xffe8b923;
+/// Rosa da minhoca.
+const WORM: u32 = 0xfff29a9a;
 
 impl Skin {
     /// Nome na rede e no config.
@@ -109,6 +138,12 @@ impl Skin {
             Skin::Crown => "coroa",
             Skin::Gold => "dourado",
             Skin::Champion => "campeao",
+            Skin::Helmet => "soldado",
+            Skin::Pirate => "pirata",
+            Skin::Worm => "minhoca",
+            Skin::Viking => "viking",
+            Skin::Astronaut => "astronauta",
+            Skin::General => "general",
         }
     }
 
@@ -127,12 +162,18 @@ impl Skin {
             Skin::Crown => "Coroa",
             Skin::Gold => "Dourado",
             Skin::Champion => "Campeão",
+            Skin::Helmet => "Soldado",
+            Skin::Pirate => "Pirata",
+            Skin::Worm => "Minhoca",
+            Skin::Viking => "Viking",
+            Skin::Astronaut => "Astronauta",
+            Skin::General => "General",
         }
     }
 
     /// Quanto sobe acima da cabeça (o balão e a barra de vida sobem junto).
     pub fn above_head(self) -> f32 {
-        if matches!(self, Skin::Crown | Skin::Mohawk) {
+        if matches!(self, Skin::Crown | Skin::Mohawk | Skin::Helmet | Skin::Pirate | Skin::Viking | Skin::Astronaut | Skin::General) {
             3.0
         } else {
             0.0
@@ -977,7 +1018,11 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
             Face::Grumpy => p.brows = true,
         }
     }
-    let base = if pt.skin == Skin::Gold { GOLD } else { pt.body };
+    let base = match pt.skin {
+        Skin::Gold => GOLD,
+        Skin::Worm => WORM,
+        _ => pt.body,
+    };
     // levou golpe: pisca de branco
     let body = if action == Hurt && t < 120 { 0xffffffff } else { base };
     let (dx, dy, sx, sy) = p.whole;
@@ -1097,6 +1142,93 @@ fn wear_head(pt: &mut Painter, t: u64, up: f32) {
             if ph(t, 1800, 0) < 0.12 {
                 pt.rect(10.4, 10.8, 0.6, 0.6, 0xffffffff);
             }
+        }
+        Skin::Helmet => {
+            // capacete com rede e a correia no queixo
+            let y = |v: f32| v - up.min(2.0);
+            let (green, dark, light) = (0xff5b7340, 0xff435730, 0xff75905a);
+            pt.rect(6.0, y(2.5), 8.0, 1.0, green);
+            pt.rect(5.0, y(3.5), 10.0, 1.5, green);
+            pt.rect(3.5, y(5.0), 13.0, 1.0, dark);
+            pt.rect(7.0, y(3.0), 2.0, 0.6, light);
+            for x in [6.5, 9.5, 12.5] {
+                pt.rect(x, y(4.0), 1.0, 0.6, dark);
+            }
+            pt.rect(4.0, y(6.0), 0.7, 4.0, dark);
+            pt.rect(15.3, y(6.0), 0.7, 4.0, dark);
+        }
+        Skin::Pirate => {
+            let hat = |v: f32| v - up.min(2.0);
+            let (black, bone) = (0xff1f2430, 0xfff8fafc);
+            pt.rect(3.0, hat(4.6), 14.0, 1.4, black);
+            pt.rect(5.0, hat(3.2), 10.0, 1.4, black);
+            pt.rect(7.0, hat(2.0), 6.0, 1.2, black);
+            pt.rect(3.0, hat(4.4), 14.0, 0.5, GOLD);
+            // caveirinha
+            pt.rect(9.0, hat(2.6), 2.0, 1.2, bone);
+            pt.rect(9.4, hat(3.8), 1.2, 0.5, bone);
+            // tapa-olho
+            pt.rect(4.0, y(7.0), 12.0, 0.5, black);
+            pt.rect(12.0, y(7.0), 3.0, 2.6, black);
+        }
+        Skin::Worm => {
+            // anéis no corpo e olhões
+            let ring = 0xffd97f83;
+            for v in [10.2, 11.6] {
+                pt.rect(4.0, v, 12.0, 0.6, ring);
+            }
+            let look = st(ph(t, 2600, 0), &[(0.0, 0.0), (0.5, 0.6), (0.8, -0.4)]);
+            for x in [5.4, 10.8] {
+                pt.rect(x, y(6.4), 3.8, 3.2, 0xffffffff);
+                pt.rect(x + 1.4 + look, y(7.4), 1.3, 1.7, 0xff111827);
+            }
+            pt.rect(8.6, y(10.0), 2.8, 0.6, 0xff9f4a52);
+        }
+        Skin::Viking => {
+            let y = |v: f32| v - up.min(2.0);
+            let (iron, dark, horn) = (0xff9ca3af, 0xff6b7280, 0xfff5e9c8);
+            pt.rect(6.0, y(2.8), 8.0, 1.2, iron);
+            pt.rect(5.0, y(4.0), 10.0, 1.6, iron);
+            pt.rect(4.5, y(5.4), 11.0, 0.8, dark);
+            pt.rect(9.3, y(2.8), 1.4, 4.6, dark);
+            // chifres
+            pt.rect(2.8, y(3.8), 2.4, 1.3, horn);
+            pt.rect(2.0, y(2.3), 1.3, 2.1, horn);
+            pt.rect(14.8, y(3.8), 2.4, 1.3, horn);
+            pt.rect(16.7, y(2.3), 1.3, 2.1, horn);
+        }
+        Skin::Astronaut => {
+            // redoma de vidro com o aro branco
+            let y = |v: f32| v - up;
+            let (rim, glass) = (0xfff1f5f9, 0xffbfe3ff);
+            let top = if pt.kind == Kind::Cat { 5.0 } else { 3.2 };
+            pt.rect(5.0, y(top), 10.0, 0.9, rim);
+            pt.rect(3.4, y(top + 0.9), 1.6, 1.0, rim);
+            pt.rect(15.0, y(top + 0.9), 1.6, 1.0, rim);
+            pt.rect(2.6, y(top + 1.9), 0.9, 8.0 - top + up, rim);
+            pt.rect(16.5, y(top + 1.9), 0.9, 8.0 - top + up, rim);
+            pt.rect(3.2, 9.9, 13.6, 1.0, rim);
+            pt.rect_alpha(3.5, y(top + 1.2), 13.0, 8.7 - top + up, glass, 0.28);
+            pt.rect_alpha(5.0, y(top + 1.8), 1.0, 2.6, 0xffffffff, 0.8);
+            pt.rect(15.6, y(top - 1.0), 0.7, 1.8, 0xff94a3b8);
+            if ph(t, 1200, 0) < 0.5 {
+                pt.rect(15.3, y(top - 1.8), 1.3, 1.0, 0xffef4444);
+            }
+        }
+        Skin::General => {
+            let y = |v: f32| v - up.min(2.0);
+            let (navy, dark) = (0xff33415c, 0xff1e293b);
+            pt.rect(4.5, y(2.4), 11.0, 1.8, navy);
+            pt.rect(5.5, y(4.2), 9.0, 0.9, GOLD);
+            pt.rect(4.5, y(5.1), 11.0, 0.9, dark);
+            pt.rect(9.3, y(2.8), 1.4, 1.4, 0xfffde68a);
+            // ombreiras e medalhas
+            pt.rect(3.4, 9.3, 2.6, 0.9, GOLD);
+            pt.rect(14.0, 9.3, 2.6, 0.9, GOLD);
+            pt.rect(6.4, 10.6, 1.0, 1.2, 0xffdc2626);
+            pt.rect(7.7, 10.6, 1.0, 1.2, 0xff2563eb);
+            pt.rect(6.4, 11.8, 1.0, 0.6, GOLD);
+            pt.rect(7.7, 11.8, 1.0, 0.6, GOLD);
         }
         _ => {}
     }

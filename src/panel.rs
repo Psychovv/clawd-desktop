@@ -747,16 +747,16 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.write("Skins", CX + 2.0, sy, 15.0, TEXT, true, None);
     let title = skins::title(st.record.wins);
     let summary = format!(
-        "{} contra colegas{} · {} no treino · vença duelos e faça embaixadinhas",
+        "{} contra colegas{} · {} no treino · vença duelos, guerras e faça embaixadinhas",
         plural(st.record.wins, "vitória", "vitórias"),
         if title.is_empty() { String::new() } else { format!(" ({title})") },
         st.record.practice_wins
     );
     cx.write(&summary, CX + 2.0, sy + 22.0, 12.0, MUTED, false, Some(CW));
 
-    let (cols, gap) = (5usize, 8.0);
+    let (cols, gap) = (5usize, 6.0);
     let tw = (CW - gap * (cols as f32 - 1.0)) / cols as f32;
-    let th = 92.0;
+    let th = 62.0;
     let top = sy + 44.0;
     let all: Vec<Skin> = std::iter::once(Skin::None).chain(sprite::SKINS).collect();
     for (i, skin) in all.iter().enumerate() {
@@ -774,32 +774,23 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         } else {
             cx.framed(x, y, tw, th, 10.0, fill, BORDER);
         }
-        cx.pet(x + 4.0, y + 3.0, tw - 8.0, 54.0, 2.6, st.kind, body, *skin, Action::Idle, cx.ui.t);
+        cx.pet(x + 4.0, y + 3.0, tw - 8.0, 32.0, 1.6, st.kind, body, *skin, Action::Idle, cx.ui.t);
         let name = if *skin == Skin::None { "Nenhuma" } else { skin.name() };
         if locked {
-            cx.rect(x + 2.0, y + 2.0, tw - 4.0, 56.0, 8.0, DIM);
-            cx.lock(x + tw - 22.0, y + 9.0, MUTED, CARD);
+            cx.rect(x + 2.0, y + 2.0, tw - 4.0, 34.0, 8.0, DIM);
+            cx.lock(x + tw - 20.0, y + 7.0, MUTED, CARD);
         }
-        cx.write_center(name, x + tw / 2.0, y + 66.0, 12.0, if locked { MUTED } else { TEXT }, true);
+        cx.write_center(name, x + tw / 2.0, y + 41.5, 11.5, if locked { MUTED } else { TEXT }, true);
         match progress {
             Some((have, need, what)) => {
-                cx.write_center(&format!("{} de {need} {what}", have.min(need)), x + tw / 2.0, y + 81.0, 11.0, FAINT, false);
+                cx.write_center(&format!("{} de {need} {what}", have.min(need)), x + tw / 2.0, y + 53.5, 10.0, FAINT, false);
             }
-            None if on => cx.write_center("Usando", x + tw / 2.0, y + 81.0, 11.0, ACCENT, true),
+            None if on => cx.write_center("Usando", x + tw / 2.0, y + 53.5, 10.0, ACCENT, true),
             None => {}
         }
         if !locked && !on {
             cx.hit(x, y, tw, th, act);
         }
-    }
-    // o último quadradinho: o que vem por aí
-    let i = all.len();
-    if i < 8 {
-        let (col, row) = (i % cols, i / cols);
-        let (x, y) = (CX + col as f32 * (tw + gap), top + row as f32 * (th + gap));
-        cx.framed(x, y, tw, th, 10.0, BG, BORDER);
-        cx.write_center("Título no placar", x + tw / 2.0, y + 37.0, 12.0, MUTED, true);
-        cx.write_center(if title.is_empty() { "a partir de 1 vitória" } else { title }, x + tw / 2.0, y + 55.0, 11.0, if title.is_empty() { FAINT } else { ACCENT }, true);
     }
 }
 
@@ -1323,7 +1314,7 @@ mod tests {
             ],
             achieved: vec!["carinho".into(), "duelo".into()],
             agent_line: "Resumo do dia: o agente trabalhou 2h10".into(),
-            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0, titles: 0 },
+            record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0, titles: 0, ..Record::default() },
             seasons: true,
             season_now: "Natal",
             newer: Some("2.0".into()),

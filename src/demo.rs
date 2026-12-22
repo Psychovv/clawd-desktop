@@ -568,7 +568,7 @@ fn panel_preview() {
         color: 0,
         kind: sprite::Kind::Clawd,
         skin: sprite::Skin::Mohawk,
-        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15, titles: 0 },
+        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15, titles: 0, war_wins: 4, war_losses: 2, war_practice: 6 },
         online: true,
         online_line: "Online: Ana, Bruno, Carla".into(),
         name: "Vini".into(),

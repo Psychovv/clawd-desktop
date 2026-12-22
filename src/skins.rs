@@ -1,5 +1,6 @@
 //! Vitórias nos duelos e o que elas liberam: skins (faixa, óculos, capa, aura de fogo, coroa,
-//! dourado) e o título que aparece no placar ("Faixa preta").
+//! dourado) e o título que aparece no placar ("Faixa preta"). As seis últimas saem da Guerra de
+//! Clawds.
 //!
 //! Só vitórias contra colegas contam para quase tudo (contra o computador dá para ganhar
 //! sempre); o treino libera só a primeira skin.
@@ -21,6 +22,10 @@ pub struct Record {
     pub juggle_best: u32,
     /// Torneios ganhos.
     pub titles: u32,
+    /// Guerra de Clawds: contra colegas (ganhas e perdidas) e ganhas do computador.
+    pub war_wins: u32,
+    pub war_losses: u32,
+    pub war_practice: u32,
 }
 
 /// Como acabou um duelo, do seu lado.
@@ -41,6 +46,10 @@ pub enum Need {
     Juggles(u32),
     /// Torneios ganhos.
     Titles(u32),
+    /// Guerras ganhas de colegas.
+    Wars(u32),
+    /// Guerras ganhas do computador.
+    WarPractice(u32),
 }
 
 pub fn need(skin: Skin) -> Option<Need> {
@@ -54,6 +63,12 @@ pub fn need(skin: Skin) -> Option<Need> {
         Skin::Crown => Need::Wins(25),
         Skin::Gold => Need::Wins(50),
         Skin::Champion => Need::Titles(1),
+        Skin::Helmet => Need::WarPractice(1),
+        Skin::Pirate => Need::WarPractice(5),
+        Skin::Worm => Need::WarPractice(10),
+        Skin::Viking => Need::Wars(1),
+        Skin::Astronaut => Need::Wars(3),
+        Skin::General => Need::Wars(10),
     })
 }
 
@@ -66,6 +81,8 @@ impl Record {
             Some(Need::Streak(n)) => self.best_streak >= n,
             Some(Need::Juggles(n)) => self.juggle_best >= n,
             Some(Need::Titles(n)) => self.titles >= n,
+            Some(Need::Wars(n)) => self.war_wins >= n,
+            Some(Need::WarPractice(n)) => self.war_practice >= n,
         }
     }
 
@@ -89,6 +106,18 @@ impl Record {
         crate::sprite::SKINS.into_iter().filter(|&s| self.unlocked(s) && !before.contains(&s)).collect()
     }
 
+    /// Conta uma guerra que acabou. Devolve as skins que acabou de liberar.
+    pub fn war(&mut self, practice: bool, result: Result) -> Vec<Skin> {
+        let before = *self;
+        match (practice, result) {
+            (true, Result::Win) => self.war_practice += 1,
+            (false, Result::Win) => self.war_wins += 1,
+            (false, Result::Loss) => self.war_losses += 1,
+            _ => {}
+        }
+        crate::sprite::SKINS.into_iter().filter(|&s| self.unlocked(s) && !before.unlocked(s)).collect()
+    }
+
     /// Quanto já tem de quanto precisa para liberar (e do quê), se ainda está trancada.
     pub fn progress(&self, skin: Skin) -> Option<(u32, u32, &'static str)> {
         if self.unlocked(skin) {
@@ -100,6 +129,8 @@ impl Record {
             Need::Streak(k) => (self.streak, k, "seguidas"),
             Need::Juggles(k) => (self.juggle_best, k, "no ar"),
             Need::Titles(k) => (self.titles, k, "torneio"),
+            Need::Wars(k) => (self.war_wins, k, if k == 1 { "guerra" } else { "guerras" }),
+            Need::WarPractice(k) => (self.war_practice, k, "do robô"),
         })
     }
 }
@@ -160,6 +191,17 @@ mod tests {
         assert_eq!(r.record(false, Result::Win), vec![Skin::Fire]);
         r.record(false, Result::Loss);
         assert!(r.unlocked(Skin::Fire), "liberou, fica");
+    }
+
+    #[test]
+    fn wars_unlock_their_own_skins() {
+        let mut r = Record::default();
+        let got: Vec<Skin> = (0..10).flat_map(|_| r.war(true, Result::Win)).collect();
+        assert_eq!(got, vec![Skin::Helmet, Skin::Pirate, Skin::Worm]);
+        assert!(r.war(false, Result::Loss).is_empty() && r.war(true, Result::Loss).is_empty());
+        let got: Vec<Skin> = (0..10).flat_map(|_| r.war(false, Result::Win)).collect();
+        assert_eq!(got, vec![Skin::Viking, Skin::Astronaut, Skin::General]);
+        assert_eq!((r.war_wins, r.war_losses, r.war_practice, r.wins), (10, 1, 10, 0));
     }
 
     #[test]
