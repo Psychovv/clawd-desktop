@@ -15,6 +15,7 @@ mod canvas;
 #[cfg(test)]
 mod demo;
 mod duel;
+mod field;
 mod geom;
 mod inbox;
 mod life;
