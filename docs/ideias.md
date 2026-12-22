@@ -87,6 +87,18 @@ desfaz na hora.
 Crescer com os dias, bateria do notebook, PC pesado, internet caiu, pose no print, lixeira, pegadas,
 aniversários, tchau ao desligar.
 
+## Guerra de Clawds
+
+Feito ✅: 3 contra 3 por turnos contra o computador, em cima das janelas, com bazuca, granada, empurrão e
+gatinho-bomba.
+
+Próximos passos:
+
+- **Contra um colega**, pela rede: por turnos, sofre pouco com atraso.
+- **Mais armas**: passarinho que mergulha, bomba que divide em três, corda para se pendurar.
+- **Caixas** caindo de paraquedas com vida ou arma.
+- **Skin** para quem vencer no difícil.
+
 ## Depois
 
 - **Pular em coisas dentro das páginas e dos apps** (pop-up de um site, caixa de diálogo, botão

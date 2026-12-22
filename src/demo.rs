@@ -770,3 +770,60 @@ fn sheet(out: &str, frames: &[Frame], scale: f32, cols: usize) {
     }
     std::fs::write(out, bytes).unwrap();
 }
+
+/// Uma Guerra de Clawds de verdade (computador contra computador) em cima de janelas de mentira.
+///
+/// `CLAWD_WAR_DIR=pasta cargo test --release war_preview -- --ignored`, duas vezes, com
+/// `python3 tools/war_gif.py pasta` entre elas, e depois `python3 tools/war_gif.py pasta docs`.
+#[test]
+#[ignore]
+fn war_preview() {
+    use crate::field::{Field, Info, Side};
+    use crate::war::{self, Bot, Level, Phase, War};
+    let Ok(dir) = std::env::var("CLAWD_WAR_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let num = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (w, h, s, seed, turns) = (480, 270, 2, num("CLAWD_WAR_SEED", 4), num("CLAWD_WAR_TURNS", 5) as u32);
+    let arena = Rect::new(0.0, 0.0, (w * s) as f32, (h * s) as f32);
+    let wins = [Rect::new(90.0, 230.0, 430.0, 440.0), Rect::new(360.0, 170.0, 800.0, 400.0)];
+    let mut war = War::new(w, h, war::ledges(&wins, &arena, s as f32), seed);
+    let mut field = Field::new(&war, s);
+    let mut bot = Bot::new(Level::Hard, seed);
+    let side = |name: &str, color, kind| Side { name: name.into(), color, kind, skin: sprite::Skin::None };
+    let sides = [side("Vini", sprite::ORANGE, sprite::Kind::Clawd), side("Computador", sprite::PALETTE[0], sprite::Kind::Cat)];
+    let mut c = Canvas::new(1, 1);
+    let mut bin = Vec::new();
+    let (mut frames, mut slowest) = (0, 0);
+    for i in 0.. {
+        if war.turn > turns || matches!(war.phase, Phase::Over { at, .. } if war.now > at + 2000) {
+            break;
+        }
+        let input = bot.input(&war);
+        war.step(input);
+        if i % 5 > 0 {
+            continue;
+        }
+        let t = std::time::Instant::now();
+        field.draw(&mut c, &mut war, &Info { sides: &sides, focused: true, note: None }, &mut glyphs);
+        slowest = slowest.max(t.elapsed().as_micros());
+        // o fundo: papel de parede e as janelas (a da frente é a primeira)
+        let mut bg = Canvas::new(c.w, c.h);
+        bg.fill(0, 0, c.w as i32, c.h as i32, 0xff24304a);
+        for r in wins.iter().rev() {
+            let (x0, y0, x1, y1) = (r.left as i32, r.top as i32, r.right as i32, r.bottom as i32);
+            bg.fill(x0, y0, x1, y1, 0xffe9ecf3);
+            bg.fill(x0, y0, x1, y0 + 24, 0xffc3cad8);
+            for l in 0..8 {
+                bg.fill(x0 + 16, y0 + 40 + l * 20, x1 - 40 - (l * 37) % 90, y0 + 48 + l * 20, 0xffcfd5e2);
+            }
+        }
+        bg.draw_over(&c, 0, 0);
+        bin.extend(bg.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        frames += 1;
+    }
+    eprintln!("{frames} quadros, desenhar no máximo {slowest} µs, {} turnos", war.turn);
+    std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
+    std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": w * s, "h": h * s, "frames": frames }).to_string()).unwrap();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
+}

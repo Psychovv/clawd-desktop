@@ -59,7 +59,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 - **Clique no ícone** do Clawd perto do relógio: abre o **painel**, uma janela escura e minimalista com
   todas as configurações. Arraste pela parte de cima; **Esc** ou o **X** fecha.
 - **Botão direito** no ícone ou no Clawd: o **menu rápido**, só com o que se usa toda hora: abrir o
-  painel, pausar, treinar luta, **Colegas** (com o modo online ligado), chamar o Clawd de volta (quando
+  painel, pausar, treinar luta, **Guerra de Clawds**, **Colegas** (com o modo online ligado), chamar o Clawd de volta (quando
   ele está fora), atualizar (quando tem versão nova) e sair. No Windows 10 (versão 1903 em diante) e no
   11 o menu também fica escuro.
 
@@ -349,6 +349,39 @@ No nocaute, o perdedor sai voando, cai achatado com olhos de X e estrelinhas gir
 comemora. **Clique num lutador para torcer**: o próximo golpe dele fica mais forte (até 3 cliques
 acumulam).
 
+### Guerra de Clawds 💣 (3 contra 3, por turnos)
+
+A sua tela vira o campo de batalha: uma ilha de terra que quebra, o mar embaixo e **as janelas abertas como
+plataforma**. Menu rápido → **Guerra de Clawds** → fácil, normal ou difícil. Por enquanto é contra o
+computador.
+
+![Guerra de Clawds: dois times trocam tiros em cima das janelas](docs/guerra.gif)
+
+| Tecla | O quê |
+| --- | --- |
+| **A / D** (ou ← →) | andar |
+| **W / S** (ou ↑ ↓) | mirar |
+| **Enter** | pular |
+| **Espaço** | segurar dá força, soltar atira |
+| **1 a 4** | trocar de arma |
+| **P** | passar a vez |
+| **Esc** | sair |
+
+| Arma | Como é |
+| --- | --- |
+| **1. Bazuca** | explode no que encostar; o vento empurra |
+| **2. Granada** | quica e explode em 3 segundos; o vento não mexe |
+| **3. Empurrão** | tira pouca vida, mas joga longe quem está colado (na água, de preferência) |
+| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Um por time |
+
+- Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair da tela elimina; cair de muito alto
+  machuca. Quem fica sem vida explode, e pode levar os vizinhos junto.
+- Do turno 16 em diante a **maré sobe** a cada vez.
+- Clicou em outra janela? O jogo **pausa** até você clicar na terra. Se mexer ou fechar uma janela, quem
+  estava em cima cai.
+- Janela maximizada não vira plataforma (não sobra espaço em cima), mas as ilhas sempre aparecem.
+- Durante a guerra os visitantes voltam para casa, e os avisos do Clawd aparecem embaixo do placar.
+
 ### Duelo 🎮 (vocês controlam)
 
 Aqui quem luta é você, pelo teclado, num mini jogo de luta. Aparece um **ringue em cima da barra de
@@ -581,6 +614,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/summary.rs` | O resumo do dia do agente: tempo trabalhando, tarefas e pedidos de permissão |
 | `src/sound.rs` | Os sons, gerados na hora (WAV) |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
+| `src/war.rs` | Guerra de Clawds: o terreno, as armas, os turnos, a maré e o computador |
+| `src/field.rs` | O campo da Guerra de Clawds: terra, mar, times, explosões e o placar |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
 | `src/netcheck.rs` | O teste de conexão: regras do firewall, os códigos de erro e o relatório |
