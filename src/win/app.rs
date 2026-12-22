@@ -103,7 +103,7 @@ mod cmd {
     pub const WAR_QUIT: usize = 93;
     /// O mapa do dia.
     pub const WAR_DAILY: usize = 94;
-    pub const SKIN: usize = 80; // 80 + posição da skin (0 = nenhuma)
+    pub const SKIN: usize = 200; // 200 + posição da skin (0 = nenhuma)
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const KIND: usize = 70; // 70 + posição do bichinho
     pub const UPDATE_CHECK: usize = 60;
@@ -130,6 +130,8 @@ mod cmd {
     /// Chamar para a Guerra de Clawds.
     pub const WAR: usize = 9;
     pub const QUIT: usize = 99;
+    // as faixas não podem passar por cima de outro comando
+    const _: () = assert!(COLOR + crate::sprite::COLORS.len() <= UPDATE_CHECK && KIND + crate::sprite::KINDS.len() <= WAR_EASY && SKIN + crate::sprite::SKINS.len() < PEER);
 }
 
 /// Quantos Clawds de colegas cabem na tela ao mesmo tempo.
