@@ -308,6 +308,13 @@ impl App {
     }
 
     /// Ctrl + roda do mouse: aproxima ou afasta o mapa, sem mudar a janela.
+    /// A roda do mouse, com a granada na mão: o pavio.
+    pub(super) fn war_fuse(&mut self, more: bool) {
+        let Some(w) = self.war.as_mut().filter(|w| !w.folded && w.game.acting().team == w.me && w.game.weapon == war::Weapon::Grenade) else { return };
+        let fuse = if more { w.game.fuse + 1 } else { w.game.fuse.saturating_sub(1) };
+        w.keys.fuse = fuse.clamp(*war::FUSES.start(), *war::FUSES.end());
+    }
+
     pub(super) fn war_zoom(&mut self, closer: bool) {
         let Some(w) = self.war.as_mut().filter(|w| !w.folded) else { return };
         let (cw, ch) = w.cam.size();
@@ -509,7 +516,7 @@ impl App {
             if l.turn != w.game.turn {
                 l.turn = w.game.turn;
                 if !l.host {
-                    w.keys.weapon = None;
+                    (w.keys.weapon, w.keys.fuse) = (None, 0);
                 }
             }
             if l.host {
@@ -537,7 +544,11 @@ impl App {
                 w.bot.input(&w.game)
             };
             w.keys.weapon = None;
+            let turn = w.game.turn;
             w.game.step(input);
+            if w.game.turn != turn {
+                w.keys.fuse = 0;
+            }
         }
         if let Some(l) = w.link.as_mut().filter(|l| l.host && !l.gone && now >= l.sent_at + 30) {
             l.sent_at = now;
@@ -818,7 +829,7 @@ impl App {
         let Some(w) = self.war.as_mut() else { return false };
         if down {
             // mexeu no jogo: a câmera volta para ele
-            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C);
+            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_SHIFT);
             if w.menu && vk == VK_ESCAPE {
                 w.menu = false;
                 return true;
@@ -875,6 +886,9 @@ impl App {
             VK_RETURN => k.jump = down,
             VK_BACK => k.hop = down,
             VK_SPACE => k.fire = down,
+            VK_SHIFT => k.fine = down,
+            // com a granada na mão, 2 muda o pavio
+            VK_2 | VK_NUMPAD2 if down && w.game.weapon == war::Weapon::Grenade => k.fuse = w.game.fuse % war::FUSES.end() + 1,
             VK_1..=VK_9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
             VK_NUMPAD1..=VK_NUMPAD9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
             VK_0 | VK_NUMPAD0 if down => k.weapon = Some(war::Weapon::Jet),
@@ -883,6 +897,7 @@ impl App {
             VK_F if down => k.weapon = Some(war::Weapon::Drill),
             VK_V if down => k.weapon = Some(war::Weapon::Fan),
             VK_C if down => k.weapon = Some(war::Weapon::Rope),
+            VK_E if down => k.weapon = Some(war::Weapon::Shotgun),
             _ => return false,
         }
         true

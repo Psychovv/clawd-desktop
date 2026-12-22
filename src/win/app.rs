@@ -4701,10 +4701,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_MOUSEWHEEL if with_app(|a| a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) => {
-            // com Ctrl: aproxima e afasta o mapa
-            if wp & 0x0008 != 0 {
-                with_app(|a| a.war_zoom((wp >> 16) as u16 as i16 > 0));
-            }
+            // com Ctrl: aproxima e afasta o mapa; sem: o pavio da granada
+            let up = (wp >> 16) as u16 as i16 > 0;
+            with_app(|a| if wp & 0x0008 != 0 { a.war_zoom(up) } else { a.war_fuse(up) });
             return 0;
         }
         WM_LBUTTONDOWN => {

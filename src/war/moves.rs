@@ -70,6 +70,9 @@ impl War {
             self.fighters[self.active].walking = false;
             return;
         }
+        if input.fire && !self.prev.fire {
+            self.drop_tools();
+        }
         self.steer(input);
         if input.left != input.right || input.jump || input.hop || !self.acting().grounded {
             self.gait.moved_at = self.now;
@@ -99,6 +102,11 @@ impl War {
         } else {
             (input.hop && !self.prev.hop).then_some(Hop::Up)
         };
+        if ask.is_some() && self.rope.is_some() && !self.acting().grounded {
+            // Enter também solta a corda (com outra arma na mão, é o jeito)
+            self.rope = None;
+            return;
+        }
         let f = &mut self.fighters[self.active];
         f.walking = false;
         if f.grounded {

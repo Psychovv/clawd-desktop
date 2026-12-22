@@ -386,13 +386,14 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | Tecla | O quê |
 | --- | --- |
 | **A / D** (ou ← →) | andar |
-| **W / S** (ou ↑ ↓) | mirar |
+| **W / S** (ou ↑ ↓) | mirar; com **Shift**, bem devagar |
 | **Enter** | pular para a frente |
 | **Enter duas vezes** | mortal para trás: o pulo mais alto, para subir paredões de costas |
 | **Backspace** | pulo reto, para cima |
 | **Espaço** | segurar dá força, soltar atira |
 | **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
-| **1 a 9, 0, -, =, F, V e C** (ou clique na barra) | trocar de arma |
+| **1 a 9, 0, -, =, F, V, C e E** (ou clique na barra) | trocar de arma |
+| **roda do mouse** (ou **2** de novo) | com a granada na mão: pavio de 1 a 5 segundos |
 | **P** (duas vezes) | passar a vez |
 | **H** | recolher |
 | **Esc** (duas vezes) | sair |
@@ -400,24 +401,26 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 - Um toque em A ou D só vira o Clawd; segurando, ele pega o passo. Ladeira é mais devagar.
 - Encostado num degrau, o pulo guarda o embalo e sobe.
 - Depois do tiro você tem **3 segundos para fugir** (se ficar parado, a vez passa logo). Quem se machucou não foge.
+- Na mira ficam marcados o ângulo e a força do último tiro daquele Clawd, para corrigir em cima dele.
 
 | Arma | Como é |
 | --- | --- |
 | **1. Bazuca** | explode no que encostar; o vento empurra |
-| **2. Granada** | quica e explode em 3 segundos; o vento não mexe |
+| **2. Granada** | quica e explode quando o pavio acaba (1 a 5 segundos, você escolhe); o vento não mexe. Dá para soltar pendurado na corda ou voando |
 | **3. Empurrão** | tira pouca vida, mas joga longe quem está colado (na água, de preferência) |
-| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Começa com 1 |
+| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Só a partir da segunda rodada. Começa com 1 |
 | **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 2 |
 | **6. Bomba tripla** | explode e solta três pedaços que explodem também. Começa com 1 |
-| **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Começa com 1 |
-| **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali. Começa com 1 |
+| **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Também cai da corda e da mochila. Começa com 1 |
+| **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali; o vento empurra um pouco. Só a partir da segunda rodada. Começa com 1 |
 | **9. Teleporte** | clique num lugar livre e ele aparece lá. Gasta a vez. Começa com 2 |
 | **0. Mochila a jato** | segure W para subir e A/D para os lados, até acabar o combustível; depois ainda dá para atirar. Começa com 2 |
 | **-. Estátua** | clique no mapa: um Clawd de concreto cai do céu e atravessa tudo. Só vem em caixa |
 | **=. Parede** | clique perto dele: sobe uma parede de pedra, para se esconder ou fazer ponte. A vez continua. Começa com 2 |
 | **F. Furadeira** | abre um túnel para onde você mira (W/S fazem a curva, Espaço para). A vez continua. Começa com 2 |
 | **V. Ventilador** | segure Espaço para dar força: ele sopra para onde o Clawd olha, e o vento fica assim por 3 vezes. A vez continua. Começa com 1 |
-| **C. Corda** | prende onde a mira aponta: A/D balançam, W sobe, S desce, Espaço solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
+| **C. Corda** | prende onde a mira aponta: A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
+| **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 2 |
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
 
@@ -441,6 +444,8 @@ explodem quando alguém chega perto) e **barris** (explodem com qualquer explos�
 
 - Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair do mapa elimina; cair de muito alto
   machuca. Quem fica sem vida explode, e pode levar os vizinhos junto.
+- Do meio da partida em diante **a maré sobe**, cada vez mais depressa. Antes disso aparece uma linha laranja tracejada: é
+  até onde a água vai estar quando esse mesmo Clawd jogar de novo. Quem estiver abaixo dela tem que subir.
 
 **Contra um colega**: com o modo online ligado, **Chamar** na aba Guerra, ou menu rápido → **Colegas** → pessoa →
 **Chamar para a Guerra de Clawds**. Ele tem 30 segundos para aceitar. Cada um joga na sua janelinha, no mesmo mapa.
