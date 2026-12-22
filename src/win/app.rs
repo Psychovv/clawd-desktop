@@ -101,6 +101,8 @@ mod cmd {
     pub const WAR_NORMAL: usize = 91;
     pub const WAR_HARD: usize = 92;
     pub const WAR_QUIT: usize = 93;
+    /// O mapa do dia.
+    pub const WAR_DAILY: usize = 94;
     pub const SKIN: usize = 80; // 80 + posição da skin (0 = nenhuma)
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const KIND: usize = 70; // 70 + posição do bichinho
@@ -545,6 +547,10 @@ struct App {
     war: Option<WarRun>,
     /// Convite de guerra que você mandou: (para quem, prazo, o que ofereceu).
     war_out: Option<(u64, u64, net::WarOffer)>,
+    /// Parte aberta da aba Guerra (0: jogar, 1: regras e nomes).
+    war_page: u8,
+    /// Placar do mapa do dia dos colegas que apareceram hoje: (dia, [(quem, nome, pontos)]).
+    war_scores: (u32, Vec<(u64, String, u32)>),
     /// Onde você deixou a janelinha da guerra (canto de cima, à direita).
     war_at: Option<(i32, i32)>,
     /// Convite que chegou: (de quem, visual, prazo, o que ofereceu).
@@ -843,6 +849,8 @@ pub fn run() {
             war: None,
             war_out: None,
             war_at: None,
+            war_page: 0,
+            war_scores: (0, Vec::new()),
             war_in: None,
             tourney: None,
             tourney_at: 0,
@@ -905,6 +913,8 @@ impl App {
             titles: self.cfg.record.titles,
             war_wins: self.cfg.record.war_wins,
             war_losses: self.cfg.record.war_losses,
+            daily: self.cfg.daily,
+            daily_day: self.cfg.daily_day,
         };
         let dueling = self.duel.as_ref().and_then(|d| match d.role {
             Role::Host(foe) => Some((self.lan_id, foe)),
@@ -1373,6 +1383,7 @@ impl App {
     /// A cada segundo: placar, torneio, conquistas, foco e resumo.
     fn team_tick(&mut self, now: u64) {
         self.sync_board();
+        self.note_daily();
         self.check_beaten(now);
         self.tourney_tick(now);
         self.focus_tick(now);
@@ -3417,6 +3428,7 @@ impl App {
             cmd::WAR_EASY => self.start_war(war::Level::Easy),
             cmd::WAR_NORMAL => self.start_war(war::Level::Normal),
             cmd::WAR_HARD => self.start_war(war::Level::Hard),
+            cmd::WAR_DAILY => self.start_daily(),
             cmd::WAR_QUIT => self.quit_war(Some("saí da guerra"), now),
             cmd::PRACTICE => self.practice(1),
             cmd::PRACTICE3 => self.practice(3),
@@ -3497,6 +3509,11 @@ impl App {
             warring: self.war.is_some(),
             war_map: self.cfg.war_map,
             war_size: self.cfg.war_size,
+            war_page: self.war_page,
+            war_rules: self.cfg.war_rules,
+            war_names: self.cfg.war_names.clone(),
+            war_today: war::daily::pick(local_now().day).0.code(),
+            war_scores: self.daily_rows(),
             agents_busy: self.setup_running,
             autostart: self.panel.as_ref().is_some_and(|p| p.autostart),
             update_busy: self.update_busy,
@@ -4109,6 +4126,7 @@ fn show_menu() {
             item(levels, MF_STRING, cmd::WAR_EASY, "Fácil");
             item(levels, MF_STRING, cmd::WAR_NORMAL, "Normal");
             item(levels, MF_STRING, cmd::WAR_HARD, "Difícil");
+            item(levels, MF_STRING, cmd::WAR_DAILY, "Mapa do dia");
             let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
             item(menu, MF_POPUP | blocked, levels as usize, "Guerra de Clawds 💣");
         }
@@ -4367,6 +4385,23 @@ fn panel_act(act: Act) {
         Act::QuitDuel => run_command(cmd::DUEL_QUIT),
         Act::War(n) => run_command(cmd::WAR_EASY + n.min(2) as usize),
         Act::QuitWar => run_command(cmd::WAR_QUIT),
+        Act::WarDaily => run_command(cmd::WAR_DAILY),
+        Act::WarPage(n) => {
+            with_app(|a| a.war_page = n);
+        }
+        Act::WarRule(rule, pick) => {
+            with_app(|a| {
+                a.cfg.war_rules.set(rule as usize, pick);
+                a.cfg.save();
+            });
+        }
+        Act::WarRulesReset => {
+            with_app(|a| {
+                a.cfg.war_rules = war::Rules::default();
+                a.cfg.save();
+            });
+        }
+        Act::WarNames => guerra::ask_names(),
         Act::WarMap(n) => {
             with_app(|a| {
                 a.cfg.war_map = n;
@@ -4691,7 +4726,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_RBUTTONUP if with_app(|a| a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) => {
-            with_app(|a| a.mouse_up(hwnd));
+            with_app(|a| {
+                a.war_right_up();
+                a.mouse_up(hwnd);
+            });
             ReleaseCapture();
             return 0;
         }

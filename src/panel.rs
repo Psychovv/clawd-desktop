@@ -10,6 +10,7 @@ use crate::netcheck::{Check, Level};
 use crate::render::TextRaster;
 use crate::skins::{self, Record};
 use crate::sprite::{self, Kind, Painter, Skin};
+use crate::war::{self, Rules};
 
 /// Tamanho do cartão (a janela tem ainda a sombra em volta).
 pub const W: f32 = 780.0;
@@ -93,7 +94,7 @@ impl Tab {
             Tab::Reminders => "Avisos de ponto, água e reuniões.",
             Tab::Online => "Colegas na mesma rede: visitas, batalhas e duelos.",
             Tab::Duel => "Seu placar, o treino, o torneio e os controles da luta.",
-            Tab::War => "3 contra 3, por turnos, numa janelinha. Escolha o mapa e contra quem.",
+            Tab::War => "Dois times, por turnos, numa janelinha. Escolha o mapa e contra quem.",
             Tab::Team => "O placar dos colegas na rede. Dá para assistir aos duelos deles.",
             Tab::Medals => "Medalhas pelas coisas que vocês fazem juntos.",
             Tab::System => "Agentes de IA, inicialização e atualizações.",
@@ -162,6 +163,14 @@ pub enum Act {
     War(u8),
     WarAsk(u64),
     QuitWar,
+    /// Jogar no mapa do dia.
+    WarDaily,
+    /// Jogar (0) ou regras e nomes (1).
+    WarPage(u8),
+    /// Regra (posição em `war::RULES`) e a opção; voltar às normais; os nomes do time.
+    WarRule(u8, u8),
+    WarRulesReset,
+    WarNames,
     /// Assistir ao duelo de um colega (0 = parar de assistir).
     Watch(u64),
     /// Começar ou parar o modo foco (pomodoro).
@@ -172,6 +181,9 @@ pub enum Act {
     NetCopy,
     NetBack,
 }
+
+/// Posição do mapa do dia na aba Guerra (depois do sorteado e dos mapas).
+pub const WAR_DAILY: u8 = crate::warmap::MAPS.len() as u8 + 1;
 
 /// Uma linha do placar da equipe.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -188,6 +200,14 @@ pub struct TeamRow {
     pub me: bool,
     /// Está num duelo que dá para assistir (id de quem roda o duelo).
     pub watch: Option<u64>,
+}
+
+/// Uma linha do placar do mapa do dia.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DailyRow {
+    pub name: String,
+    pub score: u32,
+    pub me: bool,
 }
 
 /// Um colega na lista do painel.
@@ -248,6 +268,13 @@ pub struct State {
     pub warring: bool,
     pub war_map: u8,
     pub war_size: u8,
+    /// Parte aberta da aba, as regras, os nomes do time e em que mapa cai o de hoje (posição em `MAPS`).
+    pub war_page: u8,
+    pub war_rules: Rules,
+    pub war_names: [String; war::MAX_TEAM],
+    pub war_today: u8,
+    /// Placar do mapa de hoje, do maior para o menor.
+    pub war_scores: Vec<DailyRow>,
     pub agents_busy: bool,
     pub autostart: bool,
     pub update_busy: bool,
@@ -1200,11 +1227,17 @@ fn thumbs(w: usize, h: usize) -> std::sync::MutexGuard<'static, Vec<Canvas>> {
 }
 
 fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    let pages = [("Jogar", Act::WarPage(0), st.war_page == 0), ("Regras e nomes", Act::WarPage(1), st.war_page != 0)];
+    let w = pages.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
+    cx.segments(W - 64.0 - w, 26.0, &pages);
+    if st.war_page != 0 {
+        return war_rules(cx, st);
+    }
     // o mapa
     let (cols, gap, th, pic) = (5usize, 6.0, 58.0, 36.0);
     let tw = (CW - gap * (cols - 1) as f32) / cols as f32;
     let (pw, ph) = (((tw - 6.0) * cx.s).round() as usize, (pic * cx.s).round() as usize);
-    for i in 0..=crate::warmap::MAPS.len() {
+    for i in 0..=WAR_DAILY as usize {
         let (x, y) = (CX + (i % cols) as f32 * (tw + gap), TOP + (i / cols) as f32 * (th + gap));
         let (act, on) = (Act::WarMap(i as u8), st.war_map as usize == i);
         let hover = !on && cx.hovered(act);
@@ -1214,9 +1247,17 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
             cx.write_center("🎲", x + tw / 2.0, y + 21.0, 18.0, TEXT, false);
             "Sorteado"
         } else {
+            let daily = i == WAR_DAILY as usize;
+            let map = if daily { st.war_today as usize % crate::warmap::MAPS.len() } else { i - 1 };
             let (dx, dy) = (cx.d(x + 3.0).round() as i32, cx.d(y + 3.0).round() as i32);
-            cx.c.draw_over(&thumbs(pw, ph)[i - 1], dx, dy);
-            crate::warmap::MAPS[i - 1].name()
+            cx.c.draw_over(&thumbs(pw, ph)[map], dx, dy);
+            if daily {
+                cx.rect(x + tw - 27.0, y + 5.0, 22.0, 18.0, 6.0, CARD);
+                cx.write_center("📅", x + tw - 16.0, y + 14.0, 11.0, TEXT, false);
+                "Mapa do dia"
+            } else {
+                crate::warmap::MAPS[map].name()
+            }
         };
         cx.write_center(name, x + tw / 2.0, y + 48.0, 11.5, if on { ACCENT } else { TEXT }, on);
         if !on {
@@ -1231,14 +1272,20 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         cx.label(ys[0], 54.0, "Guerra acontecendo", "Esc na janelinha também sai; H recolhe.", CW - 160.0);
         let w = cx.button_w("Sair da guerra");
         cx.button(CX + CW - 18.0 - w, ys[0] + 11.0, "Sair da guerra", Look::Danger, Act::QuitWar, true);
+    } else if st.war_map == WAR_DAILY {
+        let best = st.war_scores.iter().find(|r| r.me).map_or(0, |r| r.score);
+        let about = if best > 0 { format!("Seu melhor hoje: {best} pontos.") } else { "Igual para todos, contra o robô.".to_string() };
+        cx.label(ys[0], 54.0, "Mapa do dia", &about, CW - 270.0);
+        let w = cx.button_w("Jogar");
+        cx.button(CX + CW - 146.0 - w, ys[0] + 11.0, "Jogar", Look::Primary, Act::WarDaily, st.can_duel);
+        sizes(cx, st, ys[0]);
     } else {
         cx.write("Contra o robô", CX + 18.0, ys[0] + 18.0, 14.0, TEXT, true, None);
         let mut x = CX + 132.0;
         for (i, label) in ["Fácil", "Normal", "Difícil"].into_iter().enumerate() {
             x += cx.button(x, ys[0] + 11.0, label, if i == 1 { Look::Primary } else { Look::Secondary }, Act::War(i as u8), st.can_duel) + 6.0;
         }
-        let sizes: Vec<(&str, Act, bool)> = ["P", "M", "G"].iter().enumerate().map(|(i, l)| (*l, Act::WarSize(i as u8), st.war_size as usize == i)).collect();
-        cx.segments(CX + CW - 134.0, ys[0] + 12.0, &sizes);
+        sizes(cx, st, ys[0]);
     }
 
     // colegas à esquerda, ranking à direita
@@ -1246,7 +1293,8 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let (lw, rx) = (226.0, CX + 240.0);
     let rw = CW - 240.0;
     cx.write("Chamar um colega", CX + 2.0, y, 13.0, MUTED, true, None);
-    cx.write("Ranking", rx + 2.0, y, 13.0, MUTED, true, None);
+    let daily = st.war_map == WAR_DAILY;
+    cx.write(if daily { "Placar de hoje" } else { "Ranking" }, rx + 2.0, y, 13.0, MUTED, true, None);
     let (top, rh, max) = (y + 24.0, 38.0, 4usize);
     let peers: Vec<&Peer> = st.people.iter().filter(|p| p.id.is_some()).take(max).collect();
     if peers.is_empty() {
@@ -1262,10 +1310,19 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
             cx.button(CX + lw - 8.0 - w, ry + 3.0, "Chamar", Look::Primary, Act::WarAsk(p.id.unwrap_or(0)), st.can_duel);
         }
     }
-    let mut rows: Vec<&TeamRow> = st.team.iter().collect();
-    rows.sort_by(|a, b| b.war.cmp(&a.war).then(a.war_losses.cmp(&b.war_losses)).then(b.me.cmp(&a.me)));
+    // (nome, você, pontos, já pontuou)
+    let rows: Vec<(&str, bool, String, bool)> = if daily {
+        st.war_scores.iter().map(|d| (d.name.as_str(), d.me, format!("{} pts", d.score), true)).collect()
+    } else {
+        let mut rows: Vec<&TeamRow> = st.team.iter().collect();
+        rows.sort_by(|a, b| b.war.cmp(&a.war).then(a.war_losses.cmp(&b.war_losses)).then(b.me.cmp(&a.me)));
+        rows.iter().map(|r| (r.name.as_str(), r.me, format!("{}V {}D", r.war, r.war_losses), r.war > 0)).collect()
+    };
+    if daily && rows.is_empty() {
+        cx.write("Ninguém jogou o mapa de hoje ainda.", rx + 2.0, top + 4.0, 12.0, FAINT, false, Some(rw));
+    }
     // você sempre aparece, mesmo lá embaixo
-    let mine = rows.iter().position(|r| r.me);
+    let mine = rows.iter().position(|r| r.1);
     let mut shown: Vec<usize> = (0..rows.len().min(max)).collect();
     if let (Some(m), Some(last)) = (mine.filter(|m| *m >= max), shown.last_mut()) {
         *last = m;
@@ -1274,20 +1331,51 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         cx.framed(rx, top, rw, rh * shown.len() as f32, 12.0, CARD, BORDER);
     }
     for (i, &place) in shown.iter().enumerate() {
-        let (row, cy) = (rows[place], top + (i as f32 + 0.5) * rh);
-        let medal = ["🥇", "🥈", "🥉"].get(place).filter(|_| row.war > 0).map_or(format!("{}.", place + 1), |m| m.to_string());
+        let ((name, me, score, scored), cy) = (&rows[place], top + (i as f32 + 0.5) * rh);
+        let medal = ["🥇", "🥈", "🥉"].get(place).filter(|_| *scored).map_or(format!("{}.", place + 1), |m| m.to_string());
         cx.write_mid(&medal, rx + 12.0, cy, 13.0, MUTED, false);
-        let name: String = row.name.chars().take(13).collect();
-        let name = if row.me { format!("{name} (você)") } else { name };
-        cx.write_mid(&name, rx + 40.0, cy, 13.0, if row.me { ACCENT } else { TEXT }, row.me);
-        let score = format!("{}V {}D", row.war, row.war_losses);
-        let w = cx.measure(&score, 12.0, true).0;
-        cx.write_mid(&score, rx + rw - 14.0 - w, cy, 12.0, MUTED, true);
+        let name: String = name.chars().take(13).collect();
+        let name = if *me { format!("{name} (você)") } else { name };
+        cx.write_mid(&name, rx + 40.0, cy, 13.0, if *me { ACCENT } else { TEXT }, *me);
+        let w = cx.measure(score, 12.0, true).0;
+        cx.write_mid(score, rx + rw - 14.0 - w, cy, 12.0, MUTED, true);
     }
     let r = &st.record;
     let y = top + rh * max as f32 + 10.0;
     cx.write(&format!("Contra o robô: {} · 1, 5 e 10 vitórias liberam skins; vencer colegas também.", plural(r.war_practice, "vitória", "vitórias")), CX + 2.0, y, 12.0, MUTED, false, Some(CW));
-    cx.write("A/D andar · W/S mirar · Enter pular · Espaço atira · arraste o mapa · H recolhe · Esc sai", CX + 2.0, y + 20.0, 11.5, FAINT, false, Some(CW));
+    cx.write("A/D andar · W/S mirar · Enter pular · Espaço atira · botão direito: armas · H recolhe · Esc sai", CX + 2.0, y + 20.0, 11.5, FAINT, false, Some(CW));
+}
+
+/// Tamanho da janelinha, à direita do cartão de jogar.
+fn sizes<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
+    let sizes: Vec<(&str, Act, bool)> = ["P", "M", "G"].iter().enumerate().map(|(i, l)| (*l, Act::WarSize(i as u8), st.war_size as usize == i)).collect();
+    cx.segments(CX + CW - 134.0, y + 12.0, &sizes);
+}
+
+/// As regras da partida e os nomes do time.
+fn war_rules<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
+    let rh = 54.0;
+    let ys = cx.card(TOP, &[rh; war::RULES.len()]);
+    let picks = st.war_rules.picks();
+    for (i, (rule, y)) in war::RULES.iter().zip(ys).enumerate() {
+        let options: Vec<(&str, Act, bool)> = rule.options.iter().enumerate().map(|(n, l)| (*l, Act::WarRule(i as u8, n as u8), picks[i] as usize == n)).collect();
+        let w = options.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
+        cx.label(y, rh, rule.name, rule.about, CW - w - 48.0);
+        cx.segments(CX + CW - 18.0 - w, y + 12.0, &options);
+    }
+    let y = TOP + rh * war::RULES.len() as f32 + 10.0;
+    let normal = st.war_rules == Rules::default();
+    let w = cx.button_w("Voltar às normais");
+    cx.write(if normal { "Regras normais." } else { "Valem contra o robô e quando você chama um colega." }, CX + 2.0, y + 8.0, 12.0, MUTED, false, Some(CW - w - 20.0));
+    cx.button(CX + CW - w, y, "Voltar às normais", Look::Secondary, Act::WarRulesReset, !normal);
+
+    let y = y + 46.0;
+    let ys = cx.card(y, &[62.0]);
+    let names: Vec<&str> = st.war_names.iter().zip(war::NAMES[0]).map(|(n, old)| if n.is_empty() { old } else { n }).collect();
+    let w = cx.button_w("Trocar");
+    cx.label(ys[0], 62.0, "Seu time", &names.join(", "), CW - w - 60.0);
+    cx.button(CX + CW - 18.0 - w, ys[0] + 15.0, "Trocar", Look::Secondary, Act::WarNames, true);
+    cx.write("O mapa do dia é sempre com as regras normais, para o placar ser justo.", CX + 2.0, y + 74.0, 12.0, FAINT, false, Some(CW));
 }
 
 fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
@@ -1426,6 +1514,7 @@ mod tests {
             name: "Vini".into(),
             people: (0..5).map(|i| Peer { name: format!("Pessoa {i}"), detail: "192.168.0.2".into(), id: (i != 4).then_some(i) }).collect(),
             can_duel: true,
+            war_scores: vec![DailyRow { name: "Ana".into(), score: 812, me: false }, DailyRow { name: "Vini".into(), score: 340, me: true }],
             team: vec![
                 TeamRow { name: "Ana".into(), wins: 20, juggle: 9, hoop: 3, titles: 1, war: 1, war_losses: 0, me: false, watch: Some(7) },
                 TeamRow { name: "Vini".into(), wins: 12, juggle: 4, hoop: 2, titles: 0, war: 0, war_losses: 0, me: true, watch: None },
@@ -1450,8 +1539,11 @@ mod tests {
     #[test]
     fn every_tab_draws_and_its_hits_stay_on_the_card() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
-            for st in [State::default(), busy_state()] {
-                for tab in TABS {
+            let page = |war_map, war_page| State { war_map, war_page, ..busy_state() };
+            for st in [State::default(), busy_state(), page(WAR_DAILY, 0), page(0, 1)] {
+                // essas duas só mudam a aba Guerra
+                let only = st.war_map == WAR_DAILY || st.war_page > 0;
+                for tab in TABS.into_iter().filter(|t| !only || *t == Tab::War) {
                     let ui = Ui { tab, hover: None, t: 1234 };
                     let (c, hits) = render(&st, &ui, scale);
                     assert_eq!((c.w as i32, c.h as i32), size(scale));
@@ -1506,6 +1598,14 @@ mod tests {
             assert!(got.contains(&a), "{a:?}");
         }
         assert!(!got.contains(&Act::WarMap(0)), "o escolhido não clica de novo");
+        let daily = State { war_map: WAR_DAILY, ..st.clone() };
+        assert!(acts(&daily).contains(&Act::WarDaily) && !acts(&daily).contains(&Act::War(0)));
+        let rules = State { war_page: 1, ..st.clone() };
+        let got = acts(&rules);
+        for a in [Act::WarPage(0), Act::WarRule(0, 0), Act::WarRule(4, 2), Act::WarNames] {
+            assert!(got.contains(&a), "{a:?}");
+        }
+        assert!(!got.contains(&Act::WarRulesReset), "já são as normais");
         let on = State { warring: true, ..st };
         assert!(acts(&on).contains(&Act::QuitWar) && !acts(&on).contains(&Act::War(0)));
     }

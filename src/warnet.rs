@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Noise, Phase, Prop, Shell, Thing, War, Weapon, MAX_HP, JET_FUEL, WEAPONS};
+use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, News, Noise, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -127,7 +127,10 @@ pub fn state_json(war: &War, known: usize) -> Value {
     };
     let from = known.min(war.holes.len());
     let holes: Vec<Value> = war.holes[from..].iter().take(HOLES).map(|&(x, y, r)| json!([t(x), t(y), t(r)])).collect();
+    let news = war.news.filter(|n| ago(n.at) < 10_000).map(|n| [n.talk.code() as u64, n.who as u64, n.foe as u64, n.n as u64, ago(n.at)]);
+    let rope = war.rope.map(|r| [t(r.x), t(r.y)]);
     json!({
+        "ns": news, "ro": rope, "dr": war.drill.is_some(), "tr": war.throws,
         "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
         "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
         "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
@@ -161,7 +164,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         fighters.push(Fighter {
             x: f.tenth(0, x0, x1)?,
             y: f.tenth(1, y0, y1)?,
-            hp: f.u(2, MAX_HP as u64)? as i32,
+            hp: f.u(2, war.rules.hp() as u64)? as i32,
             aim: f.f(3, -90.0, 90.0)?,
             alive: flags & 1 != 0,
             grounded: flags & 2 != 0,
@@ -220,11 +223,19 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         }
     }
     let jet = Some(num("j")? as f32 / 100.0).filter(|j| *j >= 0.0).map(|j| j.min(JET_FUEL));
+    let news = list(v, "ns").and_then(|k| {
+        let k = Nums(k);
+        let i = |at: usize| k.u(at, n as u64 - 1).map(|i| i as usize);
+        Some(News { talk: Talk::from_code(k.u(0, 255)?)?, who: i(1)?, foe: i(2)?, n: k.u(3, 255)? as u8, at: ago(k.u(4, 10_000)?) })
+    });
+    let rope = list(v, "ro").and_then(|k| Some(Rope { x: Nums(k).tenth(0, x0, x1)?, y: Nums(k).tenth(1, y0, y1)?, len: 0.0 }));
+    let drill = v.get("dr").and_then(Value::as_bool).unwrap_or(false).then_some(1.0);
+    let throws = v.get("tr").and_then(Value::as_u64).unwrap_or(0).min(9) as u8;
     let first = v.get("hf")?.as_u64()? as usize;
     let mut holes = Vec::new();
     for hole in list(v, "h")?.iter().take(HOLES) {
         let k = Nums(hole.as_array()?);
-        holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, 0.0, 40.0)?));
+        holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, -1.0, 40.0)?));
     }
     let active = (v.get("a")?.as_u64()? as usize).min(n - 1);
     let turn = v.get("tn")?.as_u64()?.min(u32::MAX as u64) as u32;
@@ -263,6 +274,10 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.ammo = ammo;
     war.props = props;
     war.jet = jet;
+    war.news = news;
+    war.rope = rope;
+    war.drill = drill;
+    war.throws = throws;
     war.world.sea = sea;
     war.active = active;
     war.turn = turn;
@@ -280,7 +295,8 @@ mod tests {
     use crate::warmap::Map;
 
     fn start() -> War {
-        War::new(Map::Volcano, 11)
+        // o pacote maior: quatro por time e fartura de armas
+        War::with_rules(Map::Volcano, 11, crate::war::Rules::from_picks([3, 1, 1, 1, 2]))
     }
 
     /// Partida inteira com a rede perdendo metade dos pacotes: o outro PC termina igual.
@@ -320,6 +336,24 @@ mod tests {
         assert!(noises > 10);
         // cabe num pacote sem a rede precisar partir
         assert!(biggest < 1400, "{biggest} bytes");
+    }
+
+    /// Parede, corda, furadeira e a notícia chegam do outro lado.
+    #[test]
+    fn the_tools_and_the_news_travel() {
+        let (mut host, mut guest) = (start(), start());
+        host.dig(300.3, 100.7, -1.0);
+        host.rope = Some(Rope { x: 200.0, y: 50.0, len: 33.0 });
+        host.drill = Some(12.0);
+        host.throws = 3;
+        host.news = Some(News { talk: Talk::Swim, who: 1, foe: 6, n: 2, at: host.now });
+        let text = state_json(&host, 0).to_string();
+        apply(&mut guest, &serde_json::from_str(&text).unwrap()).unwrap();
+        assert!(host.world.land == guest.world.land && guest.world.land.at(300, 100));
+        assert_eq!(guest.rope.map(|r| (r.x, r.y)), Some((200.0, 50.0)));
+        assert!(guest.drill.is_some() && guest.throws == 3);
+        assert_eq!(guest.news, host.news);
+        assert_eq!(guest.news.unwrap().feed(&guest), host.news.unwrap().feed(&host));
     }
 
     #[test]

@@ -26,7 +26,8 @@ def build(dir, out):
     out.mkdir(parents=True, exist_ok=True)
     slug = {"Aparência": "aparencia", "Comportamento": "comportamento", "Lembretes": "lembretes",
             "Online": "online", "Duelo": "duelo", "Guerra": "guerra", "Sistema": "sistema", "Equipe": "equipe",
-            "Conquistas": "conquistas", "Teste": "teste-conexao"}
+            "Conquistas": "conquistas", "Teste": "teste-conexao",
+            "Regras": "guerra-regras", "Mapa do dia": "guerra-dia"}
     for i, name in enumerate(meta["tabs"]):
         img = Image.frombytes("RGB", (w, h), data[i * size:(i + 1) * size])
         path = out / f"painel-{slug.get(name, str(i))}.png"

@@ -580,6 +580,9 @@ fn panel_preview() {
             Peer { name: "Carla".into(), detail: "192.168.0.40 · por IP".into(), id: Some(3) },
         ],
         can_duel: true,
+        war_scores: [("Vini", 934, true), ("Ana", 812, false), ("Carla", 455, false)].map(|(n, score, me)| panel::DailyRow { name: n.into(), score, me }).to_vec(),
+        war_names: ["Ana", "Bia", "Caio", "Duda"].map(String::from),
+        war_today: 5,
         autostart: true,
         juggle_best: 11,
         seasons: true,
@@ -626,7 +629,9 @@ fn panel_preview() {
         });
         State { net_test: Some(panel::NetTest { busy: false, can_fix: can_fix(&checks), checks }), ..st.clone() }
     };
-    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing)]) {
+    let rules = State { war_page: 1, ..st.clone() };
+    let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::War, "Regras", &rules), (Tab::War, "Mapa do dia", &daily)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
         panel::draw(&mut canvas, &mut backdrop, scale, st, &ui, &mut glyphs);
         let mut scene = Canvas::new(w, h);
@@ -778,6 +783,80 @@ fn sheet(out: &str, frames: &[Frame], scale: f32, cols: usize) {
     std::fs::write(out, bytes).unwrap();
 }
 
+/// As novidades da guerra paradas numa folha: o menu de armas, a corda, a furadeira, a parede e uma
+/// fala. `CLAWD_WAR_DIR=pasta cargo test --release war_moments -- --ignored`, duas vezes, com
+/// `python3 tools/war_gif.py pasta` no meio, e depois `python3 tools/war_gif.py pasta docs novidades`.
+#[test]
+#[ignore]
+fn war_moments() {
+    use crate::field::{Cam, Field, Info, Side};
+    use crate::war::{Input, War, Weapon};
+    let Ok(dir) = std::env::var("CLAWD_WAR_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let side = |name: &str, color, kind, skin| Side { name: name.into(), color, kind, skin };
+    let sides = [side("Vini", sprite::ORANGE, sprite::Kind::Clawd, sprite::Skin::Helmet), side("Ana", sprite::PALETTE[1], sprite::Kind::Cat, sprite::Skin::Pirate)];
+    let none = Input::default();
+    let (mut bin, mut size) = (Vec::new(), (0, 0));
+    for scene in 0..6 {
+        let mut war = War::new(crate::warmap::Map::Cave, 4);
+        war.rename(0, &["Ana", "Bia", "Caio"].map(String::from));
+        let run = |war: &mut War, n: usize, i: Input| (0..n).for_each(|_| war.step(i));
+        while war.acting().team != 0 {
+            run(&mut war, 1, Input { skip: true, ..none });
+            run(&mut war, 1, none);
+        }
+        run(&mut war, 200, none);
+        let pick = [Weapon::Grenade, Weapon::Rope, Weapon::Drill, Weapon::Wall, Weapon::Grenade, Weapon::Fan][scene];
+        let mut target = None;
+        run(&mut war, 3, Input { weapon: Some(pick), ..none });
+        let me = war.active;
+        match scene {
+            1 => {
+                war.fighters[me].aim = 65.0;
+                run(&mut war, 1, Input { fire: true, ..none });
+                run(&mut war, 30, Input { up: true, right: true, ..none });
+                run(&mut war, 25, Input { right: true, ..none });
+            }
+            2 => {
+                war.fighters[me].aim = -35.0;
+                run(&mut war, 1, Input { fire: true, ..none });
+                run(&mut war, 55, none);
+            }
+            3 => {
+                let (x, y) = (war.fighters[me].x, war.fighters[me].y);
+                target = Some((x + 20.0, y - 11.0));
+                run(&mut war, 1, Input { fire: true, target, ..none });
+                run(&mut war, 20, none);
+                target = Some((x - 20.0, y - 11.0));
+            }
+            4 => {
+                war.fighters[me].aim = -80.0;
+                run(&mut war, 3, Input { fire: true, ..none });
+                for _ in 0..2000 {
+                    run(&mut war, 1, none);
+                    if war.news.is_some() {
+                        break;
+                    }
+                }
+                run(&mut war, 10, none);
+            }
+            _ => {}
+        }
+        let mut cam = Cam::new(std::env::var("CLAWD_WAR_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(1), 2);
+        (0..200).for_each(|_| cam.follow(&war));
+        let mut field = Field::new(&war, &cam);
+        let mut c = Canvas::new(1, 1);
+        let mouse = (scene == 0).then(|| (cam.size().0 / 2, cam.size().1 / 2 - 14));
+        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target, menu: scene == 0, mouse }, &cam, &mut glyphs);
+        size = (c.w, c.h);
+        bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+    }
+    std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
+    std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": size.0, "h": size.1, "frames": 6 }).to_string()).unwrap();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
+}
+
 /// Uma Guerra de Clawds de verdade (computador contra computador) na janelinha.
 ///
 /// `CLAWD_WAR_DIR=pasta cargo test --release war_preview -- --ignored`, duas vezes, com
@@ -826,7 +905,7 @@ fn war_preview() {
         let t = std::time::Instant::now();
         field.repaint(&war);
         war.dirty.clear();
-        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target };
+        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, menu: false, mouse: None };
         field.draw(&mut c, &war, &info, &cam, &mut glyphs);
         slowest = slowest.max(t.elapsed().as_micros());
         bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));

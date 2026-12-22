@@ -60,6 +60,14 @@ pub(super) struct WarRun {
     pub(super) mouse: Option<(i32, i32)>,
     /// O clique segura o tiro até aqui, para um toque rápido não se perder na rede.
     pub(super) fire_until: u64,
+    /// Menu de armas aberto.
+    pub(super) menu: bool,
+    /// Onde o botão direito desceu (se não arrastar, abre o menu).
+    pub(super) press: Option<(i32, i32)>,
+    /// A tecla M está apertada.
+    pub(super) held_m: bool,
+    /// Valendo o mapa do dia (AAAAMMDD).
+    pub(super) daily: Option<u32>,
     /// Recolhida na tirinha.
     pub(super) folded: bool,
     /// Até quando o jogo já andou (o resto vai para o próximo quadro).
@@ -71,23 +79,41 @@ pub(super) struct WarRun {
 impl App {
     /// O mapa escolhido no painel (ou um sorteado).
     pub(super) fn war_map(&self, seed: u64) -> warmap::Map {
+        if self.cfg.war_map == panel::WAR_DAILY {
+            return war::daily::pick(local_now().day).0;
+        }
         let pick = self.cfg.war_map as u64;
         let any = (seed ^ seed >> 17) % warmap::MAPS.len() as u64;
         warmap::Map::from_code(pick.checked_sub(1).unwrap_or(any)).unwrap_or(warmap::Map::Isles)
     }
 
-    /// Menu e painel: 3 contra 3 por turnos contra o computador.
+    /// Menu e painel: contra o computador, com as regras escolhidas.
     pub(super) fn start_war(&mut self, level: war::Level) {
+        let seed = self.now() ^ self.lan_id.rotate_left(23) ^ unix_now();
+        self.play_robot(War::with_rules(self.war_map(seed), seed, self.cfg.war_rules), level, seed);
+    }
+
+    /// O mapa do dia: tudo sai da data, para o placar ser justo.
+    pub(super) fn start_daily(&mut self) {
+        let day = local_now().day;
+        if self.play_robot(war::daily::war(day), war::Level::Normal, day.into()) {
+            if let Some(w) = self.war.as_mut() {
+                w.daily = Some(day);
+            }
+        }
+    }
+
+    fn play_robot(&mut self, mut game: War, level: war::Level, seed: u64) -> bool {
         let now = self.now();
         if let Some(why) = self.duel_busy() {
             self.home.sim.say(why, now);
-            return;
+            return false;
         }
         let foe = sprite::PALETTE.iter().copied().find(|&c| c != self.war_side().color).unwrap_or(sprite::PALETTE[0]);
         let foe_kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
         let sides = [self.war_side(), field::Side { name: "Robô".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None }];
-        let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
-        self.open_war(War::new(self.war_map(seed), seed), war::Bot::new(level, seed), None, 0, sides, now);
+        game.rename(0, &self.cfg.war_names);
+        self.open_war(game, war::Bot::new(level, seed), None, 0, sides, now)
     }
 
     /// O seu lado na guerra.
@@ -149,6 +175,10 @@ impl App {
             drag: WarDrag::None,
             mouse: None,
             fire_until: 0,
+            menu: false,
+            press: None,
+            held_m: false,
+            daily: None,
             folded: false,
             at: now,
             drawn_at: 0,
@@ -184,10 +214,10 @@ impl App {
             return;
         }
         let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
-        let offer = net::WarOffer { map: self.war_map(seed), seed };
+        let offer = net::WarOffer { map: self.war_map(seed), seed, rules: self.cfg.war_rules, names: self.cfg.war_names.to_vec() };
         let name = self.peer_name(to);
         let Some(lan) = self.lan.as_mut() else { return };
-        if lan.send_war_ask(to, offer, now) {
+        if lan.send_war_ask(to, offer.clone(), now) {
             self.war_out = Some((to, now + DUEL_ASK_MS, offer));
             self.home.sim.say(&format!("chamei {name} pra guerra! 💣 esperando…"), now);
         }
@@ -198,7 +228,7 @@ impl App {
         let busy = self.duel_busy().is_some() || self.duel_in.is_some() || self.duel_out.is_some() || self.war_in.is_some() || self.war_out.is_some();
         if busy || v != net::WAR_VERSION {
             if let Some(lan) = self.lan.as_mut() {
-                lan.send_war_reply(from, false, now);
+                lan.send_war_reply(from, false, Vec::new(), now);
             }
             let why = if busy { "mas agora não dá" } else { "mas as nossas versões do Clawd são diferentes" };
             self.home.sim.say(&format!("{name} me chamou pra guerra, {why}"), now);
@@ -221,20 +251,24 @@ impl App {
         let busy = self.duel_busy();
         let ok = accept && busy.is_none();
         let Some(lan) = self.lan.as_mut() else { return };
-        lan.send_war_reply(from, ok, now);
+        lan.send_war_reply(from, ok, self.cfg.war_names.to_vec(), now);
         if ok {
-            self.start_net_war(from, false, look, offer, now);
+            let names = [offer.names.clone(), self.cfg.war_names.to_vec()];
+            self.start_net_war(from, false, look, offer, names, now);
         } else if let Some(why) = busy.filter(|_| accept) {
             self.home.sim.say(why, now);
         }
     }
 
     /// O colega respondeu.
-    pub(super) fn war_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, v: u8, now: u64) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn war_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, v: u8, names: Vec<String>, now: u64) {
         let asked = self.war_out.take_if(|(id, ..)| *id == from);
+        let waiting = asked.is_some();
         let ready = asked.filter(|_| accept && v == net::WAR_VERSION && self.duel_busy().is_none());
         if let Some((_, _, offer)) = ready {
-            self.start_net_war(from, true, look, offer, now);
+            let names = [offer.names.clone(), names];
+            self.start_net_war(from, true, look, offer, names, now);
             return;
         }
         if accept {
@@ -242,14 +276,15 @@ impl App {
             if let Some(lan) = self.lan.as_mut() {
                 lan.send_war_quit(from, now);
             }
-        } else if asked.is_some() {
+        } else if waiting {
             let line = if v == net::WAR_VERSION { format!("{name} não pode guerrear agora…") } else { format!("{name} precisa atualizar o Clawd pra guerra!") };
             self.home.sim.say(&line, now);
         }
     }
 
-    /// Começa a guerra pela rede: os dois geram o mesmo mapa.
-    pub(super) fn start_net_war(&mut self, peer: u64, host: bool, look: Option<net::Look>, offer: net::WarOffer, now: u64) {
+    /// Começa a guerra pela rede: os dois geram o mesmo mapa. `names`: os de quem chamou e os de quem
+    /// aceitou.
+    pub(super) fn start_net_war(&mut self, peer: u64, host: bool, look: Option<net::Look>, offer: net::WarOffer, names: [Vec<String>; 2], now: u64) {
         let me = usize::from(!host);
         let look = foe_look(peer, look);
         let mine = self.war_side();
@@ -261,7 +296,11 @@ impl App {
         let sides = if host { [mine, foe] } else { [foe, mine] };
         let link = WarLink { peer, host, sent: 0, got: 0, heard_at: now, sent_at: 0, order: Default::default(), gone: false, turn: 0 };
         let bot = war::Bot::new(war::Level::Easy, offer.seed);
-        if !self.open_war(War::new(offer.map, offer.seed), bot, Some(link), me, sides, now) {
+        let mut game = War::with_rules(offer.map, offer.seed, offer.rules);
+        for (team, names) in names.iter().enumerate() {
+            game.rename(team, names);
+        }
+        if !self.open_war(game, bot, Some(link), me, sides, now) {
             if let Some(lan) = self.lan.as_mut() {
                 lan.send_war_quit(peer, now);
             }
@@ -382,6 +421,8 @@ impl App {
                 notice: waiting.then_some("conectando…"),
                 focused: w.focused,
                 target: w.keys.target,
+                menu: w.menu,
+                mouse: w.mouse,
             };
             w.cam.follow(&w.game);
             w.field.repaint(&w.game);
@@ -399,6 +440,7 @@ impl App {
         let done = w.game.finished();
         let foe = w.sides[1 - me].name.clone();
         let online = w.link.is_some();
+        let daily = w.daily.map(|day| (day, w.game.score(me)));
         if let Some(winner) = done {
             let result = match winner {
                 Some(t) if t == me => skins::Result::Win,
@@ -412,9 +454,58 @@ impl App {
                 Some(_) => "o robô ganhou a guerra… revanche!".to_string(),
                 None => "não sobrou ninguém! 💥".to_string(),
             };
+            let line = match daily {
+                Some((day, score)) => self.count_daily(day, score),
+                None => line,
+            };
             self.end_war(Some(&line), now);
             self.count_war(!online, result, now);
         }
+    }
+
+    /// Guarda o melhor placar do mapa do dia e diz como foi.
+    fn count_daily(&mut self, day: u32, score: u32) -> String {
+        if day < self.cfg.daily_day {
+            // virou a noite jogando: o de hoje já é outro
+            return format!("fiz {score} pontos no mapa de ontem!");
+        }
+        let best = if self.cfg.daily_day == day { self.cfg.daily } else { 0 };
+        if score <= best {
+            return format!("fiz {score} pontos no mapa do dia. O recorde de hoje ainda é {best}");
+        }
+        (self.cfg.daily_day, self.cfg.daily) = (day, score);
+        // quem grava e avisa os colegas é o `count_war`, logo depois
+        format!("{score} pontos no mapa do dia! 📅 Meu melhor de hoje")
+    }
+
+    /// Anota o placar dos colegas online, para continuar na lista depois que eles saírem.
+    pub(super) fn note_daily(&mut self) {
+        let day = local_now().day;
+        if self.war_scores.0 != day {
+            self.war_scores = (day, Vec::new());
+        }
+        let Some(lan) = &self.lan else { return };
+        for p in lan.peers() {
+            let Some(b) = p.board.filter(|b| b.daily_day == day && b.daily > 0) else { continue };
+            match self.war_scores.1.iter_mut().find(|s| s.0 == p.id) {
+                Some(s) => (s.1, s.2) = (p.name.clone(), b.daily),
+                None => self.war_scores.1.push((p.id, p.name.clone(), b.daily)),
+            }
+        }
+    }
+
+    /// Placar do mapa de hoje (você incluído), do maior para o menor.
+    pub(super) fn daily_rows(&self) -> Vec<panel::DailyRow> {
+        let day = local_now().day;
+        let mut rows: Vec<panel::DailyRow> = Vec::new();
+        if self.cfg.daily_day == day && self.cfg.daily > 0 {
+            rows.push(panel::DailyRow { name: self.cfg.name.clone(), score: self.cfg.daily, me: true });
+        }
+        if self.war_scores.0 == day {
+            rows.extend(self.war_scores.1.iter().map(|(_, name, score)| panel::DailyRow { name: name.clone(), score: *score, me: false }));
+        }
+        rows.sort_by(|a, b| b.score.cmp(&a.score).then(b.me.cmp(&a.me)));
+        rows
     }
 
     /// Conta a guerra no placar e avisa se liberou skin.
@@ -441,6 +532,20 @@ impl App {
             w.folded = false;
             w.drawn_at = 0;
             return;
+        }
+        if w.menu {
+            // escolheu uma arma, ou clicou fora: fecha
+            w.menu = false;
+            w.drawn_at = 0;
+            if let Some(k) = w.cam.menu_hit(x, y).filter(|_| !right) {
+                w.keys.weapon = Some(k);
+                return;
+            }
+            if !matches!(w.cam.hit(x, y), field::Spot::Close | field::Spot::Fold | field::Spot::Bar) {
+                return;
+            }
+        } else if right && matches!(w.cam.hit(x, y), field::Spot::Field(..) | field::Spot::Weapon(_)) {
+            w.press = Some((x, y));
         }
         w.drag = match w.cam.hit(x, y) {
             field::Spot::Close => {
@@ -471,10 +576,22 @@ impl App {
         unsafe { SetCapture(w.win.hwnd) };
     }
 
+    /// Soltou o botão direito: se não arrastou o mapa, abre o menu de armas.
+    pub(super) fn war_right_up(&mut self) {
+        let Some(w) = self.war.as_mut() else { return };
+        if w.press.take().is_some() && !w.folded {
+            w.menu = true;
+            w.drawn_at = 0;
+        }
+    }
+
     pub(super) fn war_mouse_move(&mut self, x: i32, y: i32) {
         let c = self.desk.cursor();
         let Some(w) = self.war.as_mut() else { return };
         w.mouse = Some((x, y));
+        if w.press.is_some_and(|(px, py)| (x - px).abs().max((y - py).abs()) > 3 * w.cam.s) {
+            w.press = None;
+        }
         match w.drag {
             WarDrag::Window(dx, dy) => {
                 w.corner = (c.0 as i32 - dx + w.canvas.w as i32, c.1 as i32 - dy);
@@ -499,6 +616,8 @@ impl App {
     pub(super) fn fold_war(&mut self) {
         let Some(w) = self.war.as_mut() else { return };
         w.folded = true;
+        w.menu = false;
+        w.press = None;
         w.drag = WarDrag::None;
         w.keys = war::Input::default();
         w.drawn_at = 0;
@@ -525,7 +644,13 @@ impl App {
         let Some(w) = self.war.as_mut() else { return false };
         if down {
             // mexeu no jogo: a câmera volta para ele
-            w.cam.free &= matches!(vk, VK_SPACE | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS);
+            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C);
+            if w.menu && vk == VK_ESCAPE {
+                w.menu = false;
+                return true;
+            }
+            // qualquer outra tecla do jogo fecha o menu
+            w.menu &= vk == VK_M;
         }
         let k = &mut w.keys;
         match vk {
@@ -533,6 +658,13 @@ impl App {
                 if down {
                     self.fold_war();
                 }
+            }
+            // segurar M repete a tecla: só vale quando acabou de apertar
+            VK_M => {
+                if down && !w.held_m {
+                    w.menu = !w.menu;
+                }
+                w.held_m = down;
             }
             VK_ESCAPE => {
                 if down {
@@ -550,6 +682,10 @@ impl App {
             VK_NUMPAD1..=VK_NUMPAD9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
             VK_0 | VK_NUMPAD0 if down => k.weapon = Some(war::Weapon::Jet),
             VK_OEM_MINUS | VK_SUBTRACT if down => k.weapon = Some(war::Weapon::Statue),
+            VK_OEM_PLUS | VK_ADD if down => k.weapon = Some(war::Weapon::Wall),
+            VK_F if down => k.weapon = Some(war::Weapon::Drill),
+            VK_V if down => k.weapon = Some(war::Weapon::Fan),
+            VK_C if down => k.weapon = Some(war::Weapon::Rope),
             _ => return false,
         }
         true
@@ -567,7 +703,7 @@ impl App {
                 }
             }
             Event::WarAsk { from, look, v, offer } => self.war_asked(from.id, &from.name, look, v, offer, now),
-            Event::WarReply { from, accept, look, v } => self.war_replied(from.id, &from.name, accept, look, v, now),
+            Event::WarReply { from, accept, look, v, names } => self.war_replied(from.id, &from.name, accept, look, v, names, now),
             Event::WarQuit { from } => self.war_gone(from.id, now),
             Event::WarOrder { from, n, order } => {
                 if let Some(l) = self.war.as_mut().and_then(|w| w.link.as_mut()).filter(|l| l.host && l.peer == from.id && n > l.got) {
@@ -590,14 +726,27 @@ impl App {
     }
 }
 
+/// Painel: os nomes dos Clawds do seu time.
+pub(super) fn ask_names() {
+    let Some(names) = with_app(|a| a.cfg.war_names.join(", ")) else { return };
+    let names = names.trim_matches([',', ' ']).to_string();
+    if let Some(text) = prompt::ask("Clawd — seu time", "Nomes dos Clawds, separados por vírgula (até 4):", &names) {
+        with_app(|a| {
+            let mut list = text.split(',').map(|n| net::clean(n.trim(), war::MAX_NAME));
+            a.cfg.war_names = std::array::from_fn(|_| list.next().unwrap_or_default());
+            a.cfg.save();
+        });
+    }
+}
+
 /// Chegou convite para a guerra: pergunta se aceita.
 pub(super) fn war_invite_dialog() {
-    let Some((from, name, map)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map))).flatten() else {
+    let Some((from, name, map, rules)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map, o.rules.line()))).flatten() else {
         return;
     };
     let text = format!(
         "{name} chamou você para a Guerra de Clawds! 💣\n\n\
-         São 3 contra 3, por turnos, numa janelinha (H recolhe). Mapa: {}.\n\n{}\n\nAceitar?",
+         É por turnos, numa janelinha (H recolhe). Mapa: {}. Regras: {rules}.\n\n{}\n\nAceitar?",
         map.name(),
         field::KEYS_HINT
     );

@@ -350,9 +350,9 @@ No nocaute, o perdedor sai voando, cai achatado com olhos de X e estrelinhas gir
 comemora. **Clique num lutador para torcer**: o próximo golpe dele fica mais forte (até 3 cliques
 acumulam).
 
-### Guerra de Clawds 💣 (3 contra 3, por turnos)
+### Guerra de Clawds 💣 (por turnos)
 
-Inspirada em Worms: dois times de três num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
+Inspirada em Worms: dois times de um a quatro Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
 tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guerra**, escolha o mapa e clique em
 **Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
 
@@ -387,7 +387,8 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **W / S** (ou ↑ ↓) | mirar |
 | **Enter** | pular |
 | **Espaço** | segurar dá força, soltar atira |
-| **1 a 9, 0 e -** (ou clique) | trocar de arma |
+| **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
+| **1 a 9, 0, -, =, F, V e C** (ou clique na barra) | trocar de arma |
 | **P** | passar a vez |
 | **H** | recolher |
 | **Esc** | sair |
@@ -405,6 +406,26 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **9. Teleporte** | clique num lugar livre e ele aparece lá. Gasta a vez. Começa com 2 |
 | **0. Mochila a jato** | segure W para subir e A/D para os lados, até acabar o combustível; depois ainda dá para atirar. Começa com 2 |
 | **-. Estátua** | clique no mapa: um Clawd de concreto cai do céu e atravessa tudo. Só vem em caixa |
+| **=. Parede** | clique perto dele: sobe uma parede de pedra, para se esconder ou fazer ponte. A vez continua. Começa com 2 |
+| **F. Furadeira** | abre um túnel para onde você mira (W/S fazem a curva, Espaço para). A vez continua. Começa com 2 |
+| **V. Ventilador** | segure Espaço para dar força: ele sopra para onde o Clawd olha, e o vento fica assim por 3 vezes. A vez continua. Começa com 1 |
+| **C. Corda** | prende onde a mira aponta: A/D balançam, W sobe, S desce, Espaço solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
+
+![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
+
+**Regras da partida**: na aba **Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
+tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
+quando é você que chama o colega: o convite já diz as regras.
+
+**Nomes e falas**: no mesmo lugar dá para batizar os Clawds do seu time. O jogo conta o que cada um fez ("Ana acertou o
+próprio pé") e eles comentam.
+
+![Aba Guerra: regras da partida e nomes do time](docs/painel-guerra-regras.png)
+
+**Mapa do dia** 📅: o último quadradinho da aba Guerra. A data escolhe o terreno, o vento e as caixas, iguais para todo
+mundo, sempre contra o robô normal e com as regras normais. Vale 1 ponto por dano causado; quem ganha leva mais 500, o
+dobro da vida que sobrou no time e um bônus por acabar rápido. Pode tentar quantas vezes quiser: fica o melhor do dia. O
+**Placar de hoje** mostra você e os colegas que apareceram online hoje.
 
 **Caixas de paraquedas** 📦 caem de vez em quando: a branca dá 30 de vida, a de madeira dá mais uma arma
 limitada. É só encostar. Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
@@ -669,6 +690,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sound.rs` | Os sons, gerados na hora (WAV) |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
+| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`) e o mapa do dia (`daily`) |
+| `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |

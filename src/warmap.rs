@@ -11,6 +11,10 @@ use crate::rng::Rng;
 pub const W: i32 = 960;
 pub const H: i32 = 360;
 
+/// Tamanho da parede que se põe no jogo.
+pub const WALL_W: i32 = 8;
+pub const WALL_H: i32 = 28;
+
 /// Do que é feito cada pixel. `GROUND` tem a cor do tema; o resto é igual em todo mapa.
 pub const GROUND: u8 = 1;
 pub const WOOD: u8 = 2;
@@ -150,6 +154,18 @@ impl Land {
         for yy in y..y + h {
             for xx in x..x + w {
                 self.set(xx, yy, m);
+            }
+        }
+    }
+
+    /// Parede com o meio em (cx, cy), só onde é ar.
+    pub fn wall(&mut self, cx: f32, cy: f32) {
+        let (x0, y0) = (cx as i32 - WALL_W / 2, cy as i32 - WALL_H / 2);
+        for y in y0..y0 + WALL_H {
+            for x in x0..x0 + WALL_W {
+                if !self.at(x, y) {
+                    self.set(x, y, STONE);
+                }
             }
         }
     }

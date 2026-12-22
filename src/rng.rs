@@ -1,5 +1,6 @@
 //! Sorteio pequeno e previsível (xorshift), sem dependências.
 
+#[derive(Clone)]
 pub struct Rng(u64);
 
 impl Rng {

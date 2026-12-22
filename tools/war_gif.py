@@ -38,9 +38,23 @@ def build(dir, out, name):
     print(path, len(shots), "quadros", path.stat().st_size)
 
 
+def sheet(dir, out):
+    """As cenas de `war_moments` lado a lado."""
+    shots, gap = list(frames(dir)), 8
+    (w, h), rows = shots[0].size, (len(shots) + 1) // 2
+    page = Image.new("RGB", (w * 2 + gap, h * rows + gap * (rows - 1)), (14, 12, 20))
+    for i, shot in enumerate(shots):
+        page.paste(shot, (i % 2 * (w + gap), i // 2 * (h + gap)))
+    path = out / "guerra-novidades.png"
+    page.quantize(128, dither=Image.Dither.NONE).save(path, optimize=True)
+    print(path, path.stat().st_size)
+
+
 if __name__ == "__main__":
     d = Path(sys.argv[1])
-    if len(sys.argv) > 2:
+    if sys.argv[3:] == ["novidades"]:
+        sheet(d, Path(sys.argv[2]))
+    elif len(sys.argv) > 2:
         build(d, Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "guerra")
     else:
         print(glyphs(d), "textos")

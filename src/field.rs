@@ -6,7 +6,7 @@ use crate::behavior::Action;
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, JET_FUEL, MAX_HP, TEAM, WEAPONS};
+use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, JET_FUEL, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
@@ -113,7 +113,20 @@ fn theme(map: Map) -> &'static Theme {
     }
 }
 
-pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · Espaço (segurar) atira · 1 a 9, 0 e - ou clique: arma · P passa a vez · H recolhe · Esc sai";
+pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular · Espaço (segurar) atira · botão direito ou M: armas · P passa a vez · H recolhe · Esc sai";
+
+/// Tecla de cada arma, na ordem de `WEAPONS`.
+pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C"];
+
+/// Quanto a notícia e a fala ficam na tela.
+const FEED_MS: u64 = 3800;
+const SPEECH_MS: u64 = 2400;
+
+/// Menu de armas: colunas, tamanho de cada quadradinho, margem e o rodapé com o nome.
+const MENU_COLS: i32 = 5;
+const MENU_CELL: (i32, i32) = (26, 21);
+const MENU_PAD: i32 = 4;
+const MENU_FOOT: i32 = 17;
 
 /// Tamanhos da janela: quanto do mapa aparece (em pixels do sprite).
 pub const SIZES: [(i32, i32); 3] = [(230, 132), (310, 180), (430, 246)];
@@ -186,6 +199,11 @@ impl Cam {
                 }
             }
             Phase::Settle { .. } => {
+                // alguém tem algo a dizer
+                let talking = war.news.filter(|n| war.now < n.at + SPEECH_MS).and_then(|n| n.speech(war));
+                if let Some((i, _)) = talking {
+                    return (war.fighters[i].x, war.fighters[i].y - 14.0);
+                }
                 if let Some(f) = war.fighters.iter().filter(|f| f.alive && !f.grounded).max_by(|a, b| a.vx.abs().total_cmp(&b.vx.abs())) {
                     return (f.x, f.y);
                 }
@@ -237,6 +255,29 @@ impl Cam {
         (3 * self.s + i as i32 * 12 * self.s, self.top() + self.vh * self.s + 3 * self.s / 2)
     }
 
+    /// Canto e tamanho do menu de armas, em pixels.
+    fn menu(&self) -> (i32, i32, i32, i32) {
+        let rows = (WEAPONS.len() as i32 + MENU_COLS - 1) / MENU_COLS;
+        let w = (MENU_COLS * MENU_CELL.0 + 2 * MENU_PAD) * self.s;
+        let h = (rows * MENU_CELL.1 + 2 * MENU_PAD + MENU_FOOT) * self.s;
+        ((self.vw * self.s - w) / 2, self.top() + (self.vh * self.s - h) / 2, w, h)
+    }
+
+    fn menu_cell(&self, i: usize) -> (i32, i32) {
+        let (x, y, ..) = self.menu();
+        let i = i as i32;
+        (x + (MENU_PAD + i % MENU_COLS * MENU_CELL.0) * self.s, y + (MENU_PAD + i / MENU_COLS * MENU_CELL.1) * self.s)
+    }
+
+    /// Com o menu aberto: a arma embaixo do mouse. `None`: fora de todas.
+    pub fn menu_hit(&self, x: i32, y: i32) -> Option<Weapon> {
+        let (w, h) = (MENU_CELL.0 * self.s, MENU_CELL.1 * self.s);
+        (0..WEAPONS.len()).find(|&i| {
+            let (cx, cy) = self.menu_cell(i);
+            (cx..cx + w).contains(&x) && (cy..cy + h).contains(&y)
+        }).map(|i| WEAPONS[i])
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Spot {
         let s = self.s;
         let (w, h) = self.size();
@@ -283,6 +324,9 @@ pub struct Info<'a> {
     pub focused: bool,
     /// Onde o mouse está no mapa (para as armas de clicar).
     pub target: Option<(f32, f32)>,
+    /// Menu de armas aberto, e onde o mouse está na janela.
+    pub menu: bool,
+    pub mouse: Option<(i32, i32)>,
 }
 
 /// O mapa inteiro já pintado: só o que explodiu é refeito.
@@ -373,6 +417,7 @@ impl Field {
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             fighter(c, war, i, f, &info.sides[f.team], s);
         }
+        rope(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
@@ -381,8 +426,9 @@ impl Field {
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             tag(c, war, i, f, info.sides[f.team].color, s, text);
         }
+        speech(c, war, s, text);
         if let Phase::Turn { .. } = war.phase {
-            if war.jet.is_none() {
+            if war.jet.is_none() && war.rope.is_none() {
                 aim(c, war, info, s);
             }
         }
@@ -391,7 +437,11 @@ impl Field {
         self.minimap(c, war, info, cam);
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
+        feed(c, war, cam, text);
         banner(c, war, info, cam, text);
+        if info.menu {
+            menu(c, war, info, cam, text);
+        }
     }
 
     fn minimap(&self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam) {
@@ -614,6 +664,15 @@ fn fighter(c: &mut Canvas, war: &War, i: usize, f: &Fighter, side: &Side, s: i32
     p.kind = side.kind;
     p.skin = side.skin;
     sprite::draw(&mut p, action, t, (0.0, 0.0));
+    if war.drill.is_some() && i == war.active {
+        // a broca girando
+        let ((cx, cy), (dx, dy)) = (f.center(), f.aim_dir());
+        for k in 0..4 {
+            let d = 6.0 + k as f32 * 2.0;
+            let spin = if (war.now / 60 + k).is_multiple_of(2) { 0xffcbd5e1 } else { 0xff6b7280 };
+            dot(c, cx + dx * d, cy + dy * d, 5.0 - k as f32, spin, s);
+        }
+    }
     if let Some(fuel) = war.jet.filter(|_| i == war.active) {
         // a mochila, o fogo e o combustível
         let back = f.x - f.dir * 6.0;
@@ -628,6 +687,41 @@ fn fighter(c: &mut Canvas, war: &War, i: usize, f: &Fighter, side: &Side, s: i32
         c.fill(x, y, x + 14 * s, y + 2 * s, DARK);
         c.fill(x, y, x + (14.0 * s as f32 * fuel / JET_FUEL) as i32, y + 2 * s, YELLOW);
     }
+}
+
+/// A corda, do gancho até a mão.
+fn rope(c: &mut Canvas, war: &War, s: i32) {
+    let Some(r) = war.rope else { return };
+    let (cx, cy) = war.acting().center();
+    let n = ((r.x - cx).hypot(r.y - cy) / 2.0).ceil().max(1.0);
+    for i in 0..=n as i32 {
+        let k = i as f32 / n;
+        dot(c, cx + (r.x - cx) * k, cy + (r.y - cy) * k, 1.4, if i % 2 == 0 { 0xffd6a868 } else { 0xff9a6b35 }, s);
+    }
+    dot(c, r.x, r.y, 3.0, OUTLINE, s);
+    dot(c, r.x, r.y, 2.0, 0xffcbd5e1, s);
+}
+
+/// O que alguém tem a dizer sobre a última jogada, num balão.
+fn speech(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
+    let Some((i, line)) = war.news.filter(|n| war.now < n.at + SPEECH_MS).and_then(|n| n.speech(war)) else { return };
+    let f = &war.fighters[i];
+    let size = (4 * s).max(11);
+    let m = text.mask(line, size, 90 * s);
+    let (w, h) = (m.w as i32 + 6 * s, m.h as i32 + 3 * s);
+    // em cima do nome dele, sem sair da janela
+    let cx = px(f.x, s);
+    if cx < c.ox - 8 * s || cx > c.ox + c.w as i32 + 8 * s {
+        return;
+    }
+    let x = (cx - w / 2 - c.ox).clamp(2, (c.w as i32 - w - 2).max(2)) + c.ox;
+    let y = px(f.y - 15.0, s) - size - size / 3 - 4 * s - h;
+    c.fill(x, y + s, x + w, y + h - s, WHITE);
+    c.fill(x + s, y, x + w - s, y + h, WHITE);
+    for k in 0..3 {
+        c.fill(cx - (2 - k) * s, y + h + k * s, cx + (3 - k) * s, y + h + (k + 1) * s, WHITE);
+    }
+    c.blit_mask(x + 3 * s, y + (h - m.h as i32) / 2, &m, DARK);
 }
 
 /// Mina (com a luzinha) ou barril.
@@ -762,7 +856,7 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             p.body = 0xff9aa0ab;
             sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
         }
-        Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet => {}
+        Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope => {}
     }
 }
 
@@ -855,10 +949,10 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, tex
     }
     let half = 7 * s;
     c.fill(cx - half - 1, top - 1, cx + half + 1, top + 2 * s + 1, DARK);
-    let w = 2 * half * f.hp / MAX_HP;
+    let w = 2 * half * f.hp / war.rules.hp();
     c.fill(cx - half, top, cx - half + w, top + 2 * s, color);
     let size = (4 * s).max(11);
-    outlined(c, text, f.name, size, cx, top - size - size / 3 - 1, WHITE);
+    outlined(c, text, &f.name, size, cx, top - size - size / 3 - 1, WHITE);
     let mine = i == war.active && matches!(war.phase, Phase::Turn { .. });
     if mine && (war.now < war.turn_at + 4000) {
         let bob = ((war.now as f32 / 180.0).sin() * 2.0).round() as i32;
@@ -874,7 +968,13 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
     if war.weapon.targets() {
         // o alvo vai junto com o mouse
         let Some((x, y)) = info.target.filter(|_| f.team == info.me) else { return };
-        let color = if war.weapon == Weapon::Teleport && !war.can_warp(x, y) { RED } else { YELLOW };
+        let good = war.can_aim(x, y);
+        let color = if good { YELLOW } else { RED };
+        if war.weapon == Weapon::Wall {
+            // a parede como vai ficar
+            let (hw, hh) = (warmap::WALL_W as f32 / 2.0, warmap::WALL_H as f32 / 2.0);
+            c.fill(px(x - hw, s), px(y - hh, s), px(x + hw, s), px(y + hh, s), 0x90000000 | (if good { 0x8b8fa3 } else { 0xef4444 }));
+        }
         for (dx, dy, w, h) in [(-9.0, -0.5, 6.0, 1.0), (3.0, -0.5, 6.0, 1.0), (-0.5, -9.0, 1.0, 6.0), (-0.5, 3.0, 1.0, 6.0)] {
             c.fill(px(x + dx, s) - 1, px(y + dy, s) - 1, px(x + dx + w, s) + 1, px(y + dy + h, s) + 1, OUTLINE);
             c.fill(px(x + dx, s), px(y + dy, s), px(x + dx + w, s), px(y + dy + h, s), color);
@@ -886,7 +986,7 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
     }
     let (cx, cy) = f.center();
     let (dx, dy) = f.aim_dir();
-    let far = if war.weapon == Weapon::Shove { 15.0 } else { 34.0 };
+    let far = if matches!(war.weapon, Weapon::Shove | Weapon::Drill) { 15.0 } else { 34.0 };
     let mut d = 12.0;
     while d < far {
         dot(c, cx + dx * d, cy + dy * d, 1.8, OUTLINE, s);
@@ -986,6 +1086,39 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(1, -3, 1, 2, DARK);
             r(-5, 2, 10, 2, 0xff7b818c);
         }
+        Weapon::Wall => {
+            r(-3, -5, 6, 10, 0xff8b8fa3);
+            r(-3, -2, 6, 1, 0xff4b5068);
+            r(-3, 1, 6, 1, 0xff4b5068);
+            r(0, -5, 1, 3, 0xff4b5068);
+            r(-1, -1, 1, 2, 0xff4b5068);
+            r(1, 2, 1, 3, 0xff4b5068);
+        }
+        Weapon::Drill => {
+            r(-5, -2, 5, 4, YELLOW);
+            r(-4, 2, 2, 3, 0xffca8a04);
+            r(0, -2, 2, 4, 0xffcbd5e1);
+            r(2, -1, 2, 2, 0xff9ca3af);
+            r(4, -1, 1, 1, WHITE);
+        }
+        Weapon::Fan => {
+            r(-1, -5, 2, 4, 0xff7dd3fc);
+            r(-1, 0, 2, 4, 0xff7dd3fc);
+            r(-5, -1, 4, 2, 0xffbae6fd);
+            r(1, -1, 4, 2, 0xffbae6fd);
+            r(-1, -1, 2, 2, WHITE);
+            r(-2, 4, 4, 1, 0xff9ca3af);
+        }
+        Weapon::Rope => {
+            r(-4, 0, 6, 1, 0xffd6a868);
+            r(-4, 4, 6, 1, 0xffd6a868);
+            r(-5, 1, 1, 3, 0xffd6a868);
+            r(2, 1, 1, 3, 0xffd6a868);
+            r(1, -2, 1, 2, 0xffd6a868);
+            r(2, -4, 1, 2, 0xffd6a868);
+            r(2, -5, 3, 1, 0xffcbd5e1);
+            r(4, -4, 1, 2, 0xffcbd5e1);
+        }
     }
 }
 
@@ -1011,7 +1144,7 @@ fn top_bar(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Te
         c.blit_mask(if left { x0 } else { x1 - name.w as i32 }, s / 2, &name, if war.acting().team == team { WHITE } else { HINT });
         let y = h - 4 * s;
         c.fill(x0, y, x1, y + 2 * s, DARK);
-        let full = bar * war.team_hp(team) / (MAX_HP * TEAM as i32);
+        let full = bar * war.team_hp(team) / (war.rules.hp() * war.rules.team() as i32);
         let (a, b) = if left { (x1 - full, x1) } else { (x0, x0 + full) };
         c.fill(a, y, b, y + 2 * s, side.color);
     }
@@ -1049,8 +1182,7 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
             c.fill(x, y, x + slot, y + slot, 0xc00e0b18);
             continue;
         }
-        let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-"][i];
-        let n = text.mask(key, tiny, slot);
+        let n = text.mask(KEYS[i], tiny, slot);
         c.blit_mask(x + 1, y - s / 2, &n, HINT);
         let left = war.ammo[team][i];
         if left != ENDLESS {
@@ -1077,6 +1209,56 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     c.fill(wx - reach, y - 2 * s, wx + reach, y + 2 * s, DARK);
     c.fill(wx.min(wx + gust), y - 2 * s, wx.max(wx + gust), y + 2 * s, if war.wind.abs() > 0.66 { ORANGE } else { SKY });
     c.fill(wx - s / 2, y - 3 * s, wx + (s / 2).max(1), y + 3 * s, WHITE);
+}
+
+/// A notícia da última jogada, no alto (sem passar por baixo do minimapa).
+fn feed(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let Some(n) = war.news.filter(|n| war.now < n.at + FEED_MS) else { return };
+    let s = cam.s;
+    let room = cam.mini().0 - 6 * s;
+    let m = text.mask(&n.feed(war), (4 * s).max(11), room - 6 * s);
+    let (w, h) = (m.w as i32 + 6 * s, m.h as i32 + 3 * s);
+    let (x, y) = (3 * s, cam.top() + 3 * s);
+    c.fill(x, y, x + w, y + h, 0xd01b1730);
+    c.blit_mask(x + 3 * s, y + (h - m.h as i32) / 2, &m, YELLOW);
+}
+
+/// Menu de armas: todas de uma vez, com o nome e como usar a que está embaixo do mouse.
+fn menu(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
+    let s = cam.s;
+    let (x, y, w, h) = cam.menu();
+    let team = info.me;
+    c.fill(0, cam.top(), c.w as i32, c.h as i32 - 14 * s, 0x90000000);
+    c.rounded(x, y, x + w, y + h, 3 * s, PANEL, PANEL_EDGE);
+    let over = info.mouse.and_then(|(mx, my)| cam.menu_hit(mx, my));
+    let tiny = (3 * s).max(9);
+    let (cw, ch) = (MENU_CELL.0 * s - s, MENU_CELL.1 * s - s);
+    for (i, k) in WEAPONS.into_iter().enumerate() {
+        let (x, y) = cam.menu_cell(i);
+        let gone = !war.has(team, k);
+        if over == Some(k) || (over.is_none() && k == war.weapon && war.acting().team == team) {
+            c.fill(x - 1, y - 1, x + cw + 1, y + ch + 1, if gone { PANEL_EDGE } else { YELLOW });
+        }
+        c.fill(x, y, x + cw, y + ch, SLOT);
+        icon(c, k, x + cw / 2, y + ch / 2, s);
+        if gone {
+            c.fill(x, y, x + cw, y + ch, 0xc00e0b18);
+        }
+        let n = text.mask(KEYS[i], tiny, cw);
+        c.blit_mask(x + s, y, &n, HINT);
+        let left = war.ammo[team][i];
+        if left != ENDLESS {
+            let n = text.mask(&format!("x{left}"), tiny, cw);
+            c.blit_mask(x + cw - n.w as i32 - s, y + ch - n.h as i32, &n, if left > 0 { YELLOW } else { HINT });
+        }
+    }
+    let k = over.unwrap_or(war.weapon);
+    let (tx, ty) = (x + MENU_PAD * s, y + h - (MENU_FOOT + 1) * s);
+    let small = (4 * s).max(11);
+    let name = text.mask(k.name(), small, w - 2 * MENU_PAD * s);
+    c.blit_mask(tx, ty, &name, WHITE);
+    let about = text.mask(k.about(), (7 * s / 2).max(10), w - 2 * MENU_PAD * s);
+    c.blit_mask(tx, ty + 8 * s, &about, HINT);
 }
 
 /// Os avisos grandes no meio.
@@ -1107,7 +1289,7 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
             outlined(c, text, war.map.tide_line(), small, cx, y + big * 3 / 2, SKY);
         }
     } else if war.weapon.targets() && war.acting().team == info.me && matches!(war.phase, Phase::Turn { .. }) {
-        outlined(c, text, "clique no mapa · arraste com o botão direito", small, cx, c.h as i32 - 24 * s, HINT);
+        outlined(c, text, if war.weapon == Weapon::Wall { "clique perto do seu Clawd" } else { "clique no mapa" }, small, cx, c.h as i32 - 24 * s, HINT);
     }
 }
 
@@ -1152,7 +1334,7 @@ mod tests {
     }
 
     fn info(sides: &[Side; 2]) -> Info<'_> {
-        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)) }
+        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)), menu: false, mouse: None }
     }
 
     /// Um jogo inteiro desenhado em cada mapa, do começo ao resultado; a câmera nunca sai do mapa.
@@ -1169,7 +1351,7 @@ mod tests {
                 let input = bot.input(&war);
                 war.step(input);
                 if i % 240 == 0 {
-                    let info = Info { online: i % 2 > 0, focused: i % 3 > 0, ..info(&sides) };
+                    let info = Info { online: i % 480 > 0, focused: i % 720 > 0, menu: i % 960 == 0, mouse: Some((60, 60)), ..info(&sides) };
                     cam.follow(&war);
                     field.repaint(&war);
                     war.dirty.clear();
@@ -1222,6 +1404,22 @@ mod tests {
             let (mx, my, mw, mh) = cam.mini();
             assert!(matches!(cam.hit(mx + mw / 2, my + mh / 2), Spot::Mini(x, _) if (x - 480.0).abs() < 10.0));
             assert!(matches!(cam.hit(10, h / 2), Spot::Field(..)));
+        }
+    }
+
+    #[test]
+    fn the_weapon_menu_fits_and_every_weapon_is_clickable() {
+        for size in 0..SIZES.len() {
+            for s in 1..4 {
+                let cam = Cam::new(size, s);
+                let (x, y, w, h) = cam.menu();
+                assert!(x >= 0 && y >= cam.top() && x + w <= cam.size().0 && y + h <= cam.size().1 - 14 * s, "{size} {s}");
+                for (i, k) in WEAPONS.into_iter().enumerate() {
+                    let (x, y) = cam.menu_cell(i);
+                    assert_eq!(cam.menu_hit(x + 3, y + 3), Some(k));
+                }
+                assert_eq!(cam.menu_hit(1, y), None);
+            }
         }
     }
 
