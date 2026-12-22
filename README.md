@@ -363,7 +363,7 @@ computador.
 | **W / S** (ou ↑ ↓) | mirar |
 | **Enter** | pular |
 | **Espaço** | segurar dá força, soltar atira |
-| **1 a 4** | trocar de arma |
+| **1 a 7** | trocar de arma |
 | **P** | passar a vez |
 | **Esc** | sair |
 
@@ -372,7 +372,13 @@ computador.
 | **1. Bazuca** | explode no que encostar; o vento empurra |
 | **2. Granada** | quica e explode em 3 segundos; o vento não mexe |
 | **3. Empurrão** | tira pouca vida, mas joga longe quem está colado (na água, de preferência) |
-| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Um por time |
+| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Começa com 1 |
+| **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 2 |
+| **6. Bomba tripla** | explode e solta três pedaços que explodem também. Começa com 1 |
+| **7. Dinamite** | cai no seu pé e explode em 4 segundos, a mais forte de todas: solte e **corra**. Começa com 1 |
+
+**Caixas de paraquedas** 📦 caem de vez em quando: a branca dá 30 de vida, a de madeira dá mais uma arma
+limitada (4 a 7). É só encostar. Se uma explosão pegar a caixa, ela explode junto.
 
 - Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair da tela elimina; cair de muito alto
   machuca. Quem fica sem vida explode, e pode levar os vizinhos junto.

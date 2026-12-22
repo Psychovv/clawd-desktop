@@ -89,14 +89,13 @@ aniversários, tchau ao desligar.
 
 ## Guerra de Clawds
 
-Feito ✅: 3 contra 3 por turnos contra o computador, em cima das janelas, com bazuca, granada, empurrão e
-gatinho-bomba.
+Feito ✅: 3 contra 3 por turnos contra o computador, em cima das janelas, com bazuca, granada, empurrão,
+gatinho-bomba, passarinho, bomba tripla, dinamite e caixas de paraquedas com vida ou arma.
 
 Próximos passos:
 
 - **Contra um colega**, pela rede: por turnos, sofre pouco com atraso.
-- **Mais armas**: passarinho que mergulha, bomba que divide em três, corda para se pendurar.
-- **Caixas** caindo de paraquedas com vida ou arma.
+- **Corda** para se pendurar e **teleporte**.
 - **Skin** para quem vencer no difícil.
 
 ## Depois
