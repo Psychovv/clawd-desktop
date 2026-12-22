@@ -13,6 +13,9 @@ pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
+    /// Coluna do desenho que cai na coluna 0 (para mostrar só um pedaço de algo mais largo).
+    /// Vale para `fill` e `blit_mask`.
+    pub ox: i32,
 }
 
 /// Cor 0xAARRGGBB (alfa direto) → pré-multiplicada.
@@ -44,7 +47,7 @@ fn over(dst: u32, src: u32) -> u32 {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Canvas { w, h, px: vec![0; w * h] }
+        Canvas { w, h, px: vec![0; w * h], ox: 0 }
     }
 
     pub fn resize(&mut self, w: usize, h: usize) {
@@ -59,6 +62,7 @@ impl Canvas {
 
     /// Retângulo [x0, x1) × [y0, y1) em pixels.
     pub fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, argb: u32) {
+        let (x0, x1) = (x0 - self.ox, x1 - self.ox);
         let (x0, x1) = (x0.max(0) as usize, (x1.max(0) as usize).min(self.w));
         let (y0, y1) = (y0.max(0) as usize, (y1.max(0) as usize).min(self.h));
         if x0 >= x1 || y0 >= y1 {
@@ -76,6 +80,7 @@ impl Canvas {
     }
 
     pub fn blit_mask(&mut self, x: i32, y: i32, mask: &Mask, argb: u32) {
+        let x = x - self.ox;
         for my in 0..mask.h {
             let py = y + my as i32;
             if py < 0 || py as usize >= self.h {

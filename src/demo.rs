@@ -810,7 +810,9 @@ fn war_preview() {
             continue;
         }
         let t = std::time::Instant::now();
-        field.draw(&mut c, &mut war, &Info { sides: &sides, focused: true, note: None }, &mut glyphs);
+        field.repaint(&war);
+        war.dirty.clear();
+        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, note: None }, &mut glyphs);
         slowest = slowest.max(t.elapsed().as_micros());
         // o fundo: papel de parede e as janelas (a da frente é a primeira)
         let mut bg = Canvas::new(c.w, c.h);
@@ -830,5 +832,95 @@ fn war_preview() {
     eprintln!("{frames} quadros, desenhar no máximo {slowest} µs, {} turnos, {} caixas, {shots:?}", war.turn, war.crates.len());
     std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
     std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": w * s, "h": h * s, "frames": frames }).to_string()).unwrap();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
+}
+
+/// A guerra pela rede vista dos dois PCs: à esquerda o monitor de quem convidou, à direita o do
+/// colega (que só sabe o que chega nos pacotes). Reduzido a um terço para o GIF.
+///
+/// Igual a `war_preview`, com `war_net_preview` e `python3 tools/war_gif.py pasta docs guerra-online`.
+#[test]
+#[ignore]
+fn war_net_preview() {
+    use crate::field::{Far, Field, Info, Side};
+    use crate::war::{self, Bot, Level, Phase, Setup, War};
+    let Ok(dir) = std::env::var("CLAWD_WAR_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let num = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (s, cols, rows, turns) = (4, 480, 252, num("CLAWD_WAR_TURNS", 4) as u32);
+    let setup = Setup { halves: [cols, cols], h: rows, host_left: true, seed: num("CLAWD_WAR_SEED", 4) };
+    let arena = Rect::new(0.0, 0.0, (cols * s) as f32, (rows * s) as f32);
+    let wins = [vec![Rect::new(520.0, 420.0, 1300.0, 820.0)], vec![Rect::new(300.0, 520.0, 900.0, 860.0), Rect::new(780.0, 380.0, 1560.0, 760.0)]];
+    let mut games = [War::online(&setup), War::online(&setup)];
+    for (team, w) in wins.iter().enumerate() {
+        let x0 = setup.half(team).0 as f32;
+        games[0].world.ledges.extend(war::ledges(w, &arena, s as f32).into_iter().map(|l| war::Ledge { x0: l.x0 + x0, x1: l.x1 + x0, y: l.y }));
+    }
+    let mut fields = [0, 1].map(|i| Field::part(&games[i], s, setup.half(i)));
+    let mut fars = [0, 1].map(|i| Far::new(&games[i], s, setup.half(1 - i)));
+    let side = |name: &str, color, kind| Side { name: name.into(), color, kind, skin: sprite::Skin::None };
+    let sides = [side("Vini", sprite::ORANGE, sprite::Kind::Clawd), side("Ana", sprite::PALETTE[1], sprite::Kind::Cat)];
+    let mut bot = Bot::new(Level::Hard, setup.seed);
+    let (gap, third) = (8usize, s as usize - 1);
+    let (w, h) = ((cols * s) as usize / third, (rows * s) as usize / third);
+    let (mut bin, mut frames, mut slowest, mut shots) = (Vec::new(), 0, 0, Vec::new());
+    for i in 0.. {
+        if games[0].turn > turns || matches!(games[0].phase, Phase::Over { at, .. } if games[0].now > at + 2000) {
+            break;
+        }
+        let input = bot.input(&games[0]);
+        let turning = matches!(games[0].phase, Phase::Turn { .. });
+        games[0].step(input);
+        if turning && games[0].phase == Phase::Flying {
+            shots.push(games[0].weapon.name());
+        }
+        if i % 7 > 0 {
+            continue;
+        }
+        let state = crate::warnet::state_json(&games[0], games[1].holes.len());
+        crate::warnet::apply(&mut games[1], &state).unwrap();
+        let mut row = vec![0u8; (2 * w + gap) * h * 3];
+        for me in 0..2 {
+            let war = &mut games[me];
+            let mut c = Canvas::new(1, 1);
+            let info = Info { sides: &sides, me, online: true, notice: None, focused: true, note: None };
+            let t = std::time::Instant::now();
+            fields[me].repaint(war);
+            fars[me].repaint(war);
+            war.dirty.clear();
+            fields[me].draw(&mut c, war, &info, &mut glyphs);
+            fars[me].draw(&mut c, war, &info, s, &mut glyphs);
+            slowest = slowest.max(t.elapsed().as_micros());
+            let mut bg = Canvas::new(c.w, c.h);
+            bg.fill(0, 0, c.w as i32, c.h as i32, [0xff24304a, 0xff3a2a4a][me]);
+            for r in wins[me].iter().rev() {
+                let (x0, y0, x1, y1) = (r.left as i32, r.top as i32, r.right as i32, r.bottom as i32);
+                bg.fill(x0, y0, x1, y1, 0xffe9ecf3);
+                bg.fill(x0, y0, x1, y0 + 40, 0xffc3cad8);
+            }
+            bg.draw_over(&c, 0, 0);
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = [0u32; 3];
+                    for (dx, dy) in (0..third).flat_map(|a| (0..third).map(move |b| (a, b))) {
+                        let p = bg.px[(y * third + dy) * bg.w + x * third + dx];
+                        for (k, v) in sum.iter_mut().enumerate() {
+                            *v += (p >> (16 - 8 * k)) & 255;
+                        }
+                    }
+                    let at = (y * (2 * w + gap) + x + me * (w + gap)) * 3;
+                    for k in 0..3 {
+                        row[at + k] = (sum[k] / (third * third) as u32) as u8;
+                    }
+                }
+            }
+        }
+        bin.extend(row);
+        frames += 1;
+    }
+    eprintln!("{frames} quadros, desenhar no máximo {slowest} µs, {} turnos, {shots:?}", games[0].turn);
+    std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
+    std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": 2 * w + gap, "h": h, "frames": frames, "ms": 112 }).to_string()).unwrap();
     std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
 }
