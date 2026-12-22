@@ -767,6 +767,7 @@ pub fn run() {
             std::thread::sleep(std::time::Duration::from_millis(200));
         };
         updater::clean_up();
+        super::setup_win::refresh_hook_exe();
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 

@@ -17,25 +17,40 @@ pub const ASSET: &str = "clawd.exe";
 pub struct Release {
     pub tag: String,
     pub url: String,
+    /// SHA-256 do exe, calculado pelo GitHub quando a CI o anexou.
+    pub sha256: [u8; 32],
 }
 
-/// Lê a resposta de `releases/latest`: o nome da release e o link do clawd.exe.
+/// "sha256:<64 dígitos hexa>" → os 32 bytes.
+fn parse_digest(s: &str) -> Option<[u8; 32]> {
+    let hex = s.strip_prefix("sha256:")?;
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Lê a resposta de `releases/latest`: o nome da release, o link e a soma do clawd.exe.
+/// Sem a soma não serve: não daria para conferir o download.
 pub fn parse_latest(body: &[u8]) -> Option<Release> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let tag = v.get("tag_name")?.as_str()?.trim().to_string();
-    let url = v
+    let asset = v
         .get("assets")?
         .as_array()?
         .iter()
-        .find(|a| a.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(ASSET)))?
-        .get("browser_download_url")?
-        .as_str()?
-        .to_string();
+        .find(|a| a.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(ASSET)))?;
+    let url = asset.get("browser_download_url")?.as_str()?.to_string();
+    let sha256 = parse_digest(asset.get("digest")?.as_str()?)?;
     // só baixa do próprio GitHub
     if tag.is_empty() || !url.starts_with("https://github.com/") {
         return None;
     }
-    Some(Release { tag, url })
+    Some(Release { tag, url, sha256 })
 }
 
 /// Números da versão: "v1.10.2" → [1, 10, 2]. Sem números: vazio.
@@ -92,15 +107,21 @@ mod tests {
 
     #[test]
     fn reads_the_latest_release() {
-        let body = br#"{"tag_name":"1.3","assets":[
+        let body = r#"{"tag_name":"1.3","assets":[
             {"name":"outro.zip","browser_download_url":"https://github.com/x/y/releases/download/1.3/outro.zip"},
-            {"name":"clawd.exe","browser_download_url":"https://github.com/Psychovv/clawd-desktop/releases/download/1.3/clawd.exe"}]}"#;
-        let r = parse_latest(body).unwrap();
+            {"name":"clawd.exe","digest":"sha256:DIGEST","browser_download_url":"https://github.com/Psychovv/clawd-desktop/releases/download/1.3/clawd.exe"}]}"#;
+        let with = |digest: &str| parse_latest(body.replace("DIGEST", digest).as_bytes());
+        let r = with(&"0f".repeat(32)).unwrap();
+        assert_eq!(r.sha256, [15; 32]);
+        // soma torta ou faltando: não atualiza
+        assert_eq!(with("0f"), None);
+        assert_eq!(with(&"zz".repeat(32)), None);
+        assert_eq!(parse_latest(body.replace("\"digest\":\"sha256:DIGEST\",", "").as_bytes()), None);
         assert_eq!(r.tag, "1.3");
         assert!(r.url.ends_with("/1.3/clawd.exe"));
         // release ainda sem o exe (a CI não terminou), ou link fora do GitHub: nada
         assert_eq!(parse_latest(br#"{"tag_name":"1.4","assets":[]}"#), None);
-        assert_eq!(parse_latest(br#"{"tag_name":"1.4","assets":[{"name":"clawd.exe","browser_download_url":"https://evil.example/clawd.exe"}]}"#), None);
+        assert_eq!(parse_latest(br#"{"tag_name":"1.4","assets":[{"name":"clawd.exe","digest":"sha256:0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f","browser_download_url":"https://evil.example/clawd.exe"}]}"#), None);
         assert_eq!(parse_latest(b"{\"message\":\"Not Found\"}"), None);
     }
 

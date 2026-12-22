@@ -77,7 +77,8 @@ pub fn work_for_tool(name: &str) -> Work {
     }
 }
 
-fn is_idle_notice(kind: &str, message: &str) -> bool {
+/// Aviso de "esperando sua resposta" (e não um pedido de permissão).
+pub fn is_idle_notice(kind: &str, message: &str) -> bool {
     kind == "idle_prompt" || message.to_lowercase().contains("waiting for your input")
 }
 

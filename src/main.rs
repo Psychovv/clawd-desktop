@@ -36,6 +36,7 @@ mod sim;
 mod skins;
 mod sound;
 mod sprite;
+mod store;
 mod summary;
 mod toys;
 mod tourney;

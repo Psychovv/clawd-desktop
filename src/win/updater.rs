@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Networking::WinHttp::*;
+use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 
 use super::wide;
 use crate::update::{self, Release};
@@ -78,7 +79,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 /// Procura no GitHub. `Ok(Some)`: tem versão mais nova que esta.
 pub fn check() -> Result<Option<Release>, String> {
     let body = get(update::LATEST_URL)?;
-    let release = update::parse_latest(&body).ok_or("a release mais nova ainda não tem o clawd.exe (espere a compilação terminar)")?;
+    let release = update::parse_latest(&body).ok_or("a release mais nova ainda não tem o clawd.exe pronto (espere a compilação terminar)")?;
     Ok(update::is_newer(&release.tag, update::VERSION).then_some(release))
 }
 
@@ -88,11 +89,22 @@ fn exe_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     Ok((exe, dir.join("clawd.new.exe"), dir.join("clawd.old.exe")))
 }
 
+/// SHA-256 pelo próprio Windows (10 em diante).
+fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
+    let mut out = [0u8; 32];
+    let len = u32::try_from(bytes.len()).ok()?;
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, bytes.as_ptr(), len, out.as_mut_ptr(), out.len() as u32) };
+    (status == 0).then_some(out)
+}
+
 /// Baixa e troca o exe. Se algo der errado no meio, desfaz e o atual continua.
 pub fn install(release: &Release) -> Result<(), String> {
     let bytes = get(&release.url)?;
     if !update::looks_like_exe(&bytes) {
         return Err("o arquivo baixado não parece o clawd.exe".into());
+    }
+    if sha256(&bytes) != Some(release.sha256) {
+        return Err("o arquivo baixado não confere com o da release; tente de novo daqui a pouco".into());
     }
     let (exe, new, old) = exe_paths()?;
     std::fs::write(&new, &bytes).map_err(|e| format!("não consegui salvar a versão nova: {e}"))?;
@@ -133,4 +145,16 @@ pub fn clean_up() {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_like_everyone_else() {
+        let hex = |b: &[u8]| sha256(b).unwrap().iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    }
 }

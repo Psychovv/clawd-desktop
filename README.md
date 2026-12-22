@@ -606,6 +606,9 @@ Cada gancho grava um arquivo pequeno em `%LOCALAPPDATA%\Clawd\inbox` (no WSL, pe
 e sai na hora, em segundo plano, sem atrasar o agente. O Clawd lê e apaga esses arquivos. Não usa rede
 nem abre portas, então o firewall e a rede do WSL não atrapalham.
 
+O arquivo leva só o nome do evento, a sessão e a ferramenta: seus prompts, comandos e código não são
+gravados. Com o Clawd fechado, o próximo gancho apaga os eventos com mais de uns 2 minutos, para nada acumular.
+
 Para testar sem agente nenhum, no PowerShell:
 
 ```powershell
@@ -626,6 +629,7 @@ atualizado, sem precisar baixar nada pelo navegador. A pasta continua só com o 
 apagado), e se algo der errado no meio ele desfaz e continua na versão atual.
 
 Uma vez por dia ele também confere sozinho e só avisa ("tem versão nova!"). Nunca baixa sem você mandar.
+Antes de trocar, confere o SHA-256 do arquivo com o que o GitHub informa; se não bater, não instala.
 Funciona a partir da versão 1.4.
 
 ## Compilar
@@ -676,6 +680,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
+| `src/store.rs` | Lê e grava arquivos sem perder o que já existe (o `config.json`) |
 | `src/setup.rs` | Edita os arquivos de configuração dos agentes |
 | `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, o teclado e o som (`feel.rs`), WSL |
 

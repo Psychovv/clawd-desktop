@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::setup;
+use crate::{setup, store};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Fim dos "heredocs" que levam o conteúdo dos arquivos para dentro do WSL.
@@ -34,15 +34,28 @@ fn install_hook_exe() -> Result<String, String> {
     Ok(target.to_string_lossy().replace('\\', "/"))
 }
 
+/// Depois de atualizar o Clawd, atualiza também a cópia que os ganchos usam (se existe).
+pub fn refresh_hook_exe() {
+    std::thread::spawn(|| {
+        let target = crate::app_dir().join("clawd-hook.exe");
+        let (Ok(old), Ok(me)) = (fs::read(&target), std::env::current_exe()) else { return };
+        // em uso por um gancho agora: fica para a próxima vez que o Clawd abrir
+        if let Some(new) = fs::read(me).ok().filter(|new| *new != old) {
+            let _ = store::replace(&target, &new);
+        }
+    });
+}
+
 /// Lê, transforma e grava (com backup) um arquivo do Windows. `f` devolve `None` para não mexer.
 fn edit_file(path: &Path, f: impl FnOnce(Option<&str>) -> Result<Option<String>, String>) -> Result<bool, String> {
-    let old = fs::read_to_string(path).ok();
+    let old = store::read_existing(path)?;
     let Some(new) = f(old.as_deref())? else { return Ok(false) };
     if old.as_deref() == Some(new.as_str()) {
         return Ok(true);
     }
     if let Some(old) = &old {
-        let _ = fs::write(path.with_extension(format!("{}.clawd-backup", path.extension().and_then(|e| e.to_str()).unwrap_or(""))), old);
+        fs::write(path.with_extension(format!("{}.clawd-backup", path.extension().and_then(|e| e.to_str()).unwrap_or(""))), old)
+            .map_err(|e| format!("não consegui guardar a cópia de segurança ({e}); deixei como estava"))?;
     }
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
@@ -201,18 +214,19 @@ fn heredoc_write(path: &str, content: &str) -> String {
         content.push('\n');
     }
     let p = quote(path);
-    format!("mkdir -p \"$(dirname {p})\" && {{ [ -f {p} ] && cp {p} {p}.clawd-backup; cat > {p} <<'{EOF_MARK}'\n{content}{EOF_MARK}\n}} && echo ok\n")
+    format!("mkdir -p \"$(dirname {p})\" && {{ [ ! -f {p} ] || cp {p} {p}.clawd-backup; }} && {{ cat > {p} <<'{EOF_MARK}'\n{content}{EOF_MARK}\n}} && echo ok\n")
 }
 
 fn edit_wsl(distro: &str, path: &str, f: impl FnOnce(Option<&str>) -> Result<Option<String>, String>) -> Result<bool, String> {
     let p = quote(path);
-    let out = sh(distro, format!("if [ -f {p} ]; then printf Y; cat {p}; else printf N; fi\n")).ok_or("o WSL não respondeu")?;
+    let out = sh(distro, format!("if [ -f {p} ]; then if [ -r {p} ]; then printf Y; cat {p}; else printf E; fi; else printf N; fi\n")).ok_or("o WSL não respondeu")?;
     let old = match out.chars().next() {
         Some('Y') => Some(&out[1..]),
         Some('N') => None,
         _ => return Err("não consegui ler o arquivo".into()),
     };
-    if old.is_some_and(|o| o.contains(EOF_MARK)) {
+    // U+FFFD: não é UTF-8, e gravar de volta estragaria o texto
+    if old.is_some_and(|o| o.contains(EOF_MARK) || o.contains('\u{fffd}')) {
         return Err("arquivo com conteúdo inesperado".into());
     }
     let Some(new) = f(old)? else { return Ok(false) };

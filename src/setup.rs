@@ -121,7 +121,9 @@ pub fn remove_codex_notify(existing: &str) -> String {
 }
 
 /// Script do gancho para o WSL (e qualquer shell Unix): grava o evento na caixa de entrada do
-/// Clawd no Windows e sai na hora, sem segurar o agente.
+/// Clawd no Windows e sai na hora, sem segurar o agente. Grava só os campos que o app usa (nas
+/// strings do JSON as aspas vêm com barra, então `"campo":"` só casa com uma chave de verdade) e
+/// apaga o que venceu, para nada acumular com o app fechado.
 pub fn hook_script(inbox: &str) -> String {
     let inbox = inbox.replace('\'', "");
     format!(
@@ -134,8 +136,16 @@ if [ -n "$2" ]; then data="$2"; else data=$(cat); fi
 (
   name="$(date +%s)-$$"
   data=$(printf '%s' "$data" | tr -d '\r\n')
-  [ -n "$data" ] || data=null
-  printf '{{"agent":"%s","ts":%s,"data":%s}}\n' "$1" "$(date +%s)" "$data" > "$dir/$name.tmp" &&
+  fields=''
+  for key in hook_event_name session_id conversation_id tool_name type; do
+    pair=$(printf '%s' "$data" | grep -o "\"$key\" *: *\"[^\"\\\\]*\"" | head -n 1 | cut -c 1-300)
+    case "$pair" in *\") fields="$fields${{fields:+,}}$pair" ;; esac
+  done
+  if printf '%s' "$data" | grep -qi '"message" *: *"[^"]*waiting for your input\|"notification_type" *: *"idle_prompt"'; then
+    fields="$fields${{fields:+,}}\"notification_type\":\"idle_prompt\""
+  fi
+  find "$dir" -type f \( -name '*.json' -o -name '*.tmp' \) -mmin +2 -exec rm -f {{}} + 2>/dev/null
+  printf '{{"agent":"%s","ts":%s,"data":{{%s}}}}\n' "$1" "$(date +%s)" "$fields" > "$dir/$name.tmp" &&
     mv "$dir/$name.tmp" "$dir/$name.json"
 ) </dev/null >/dev/null 2>&1 &
 exit 0
@@ -229,21 +239,28 @@ mod tests {
         std::fs::write(&script, hook_script(inbox.to_str().unwrap())).unwrap();
 
         let mut child = Command::new("sh").arg(&script).arg("claude").stdin(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(b"{\"hook_event_name\":\"Stop\",\n\"session_id\":\"a\"}").unwrap();
+        let stop = r#"{"session_id":"a",
+ "note":"diz \"hook_event_name\":\"SessionEnd\" segredo","hook_event_name": "Stop","message":"segredo"}"#;
+        child.stdin.take().unwrap().write_all(stop.as_bytes()).unwrap();
         assert!(child.wait().unwrap().success());
         let status = Command::new("sh").arg(&script).arg("codex").arg(r#"{"type":"agent-turn-complete"}"#).status().unwrap();
         assert!(status.success());
+        let idle = r#"{"hook_event_name":"Notification","session_id":"a","message":"Claude is waiting for your input"}"#;
+        assert!(Command::new("sh").arg(&script).arg("claude").arg(idle).status().unwrap().success());
 
         let mut lines = Vec::new();
         for _ in 0..100 {
             lines.extend(crate::inbox::drain(&inbox));
-            if lines.len() >= 2 {
+            if lines.len() >= 3 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let events: Vec<_> = lines.iter().filter_map(|l| crate::agents::parse_event(l)).collect();
-        assert_eq!(events.len(), 2, "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(events.len(), 2, "o aviso de espera é ignorado: {lines:?}");
+        assert!(events.iter().any(|e| e.session == "a" && e.signal == crate::agents::Signal::Done), "{events:?}");
+        assert!(!lines.concat().contains("segredo"), "{lines:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
