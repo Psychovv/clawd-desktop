@@ -20,6 +20,7 @@ mod inbox;
 mod life;
 mod memory;
 mod net;
+mod netcheck;
 mod panel;
 mod play;
 mod ponto;

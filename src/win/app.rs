@@ -39,6 +39,7 @@ use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
 use crate::net::{self, Event, Flight, Kind, Lan, Side};
+use crate::netcheck::{self, Check};
 use crate::render::{self, Placed};
 use crate::rng::Rng;
 use crate::update::{self, Release};
@@ -50,6 +51,8 @@ const WM_SETUP_DONE: u32 = WM_APP + 2;
 const WM_UPDATE: u32 = WM_APP + 3;
 /// Chegou convite para duelo: pergunta fora do relógio (a caixa de pergunta segura a janela).
 const WM_DUEL_ASK: u32 = WM_APP + 4;
+/// Acabou o teste de conexão.
+const WM_NET_TEST: u32 = WM_APP + 5;
 /// Procura atualização sozinho uma vez por dia (só avisa, não baixa).
 const UPDATE_EVERY_S: u64 = 24 * 3600;
 const TIMER: usize = 1;
@@ -92,6 +95,8 @@ mod cmd {
     /// Dar um biscoito e pôr/tirar a cesta.
     pub const COOKIE: usize = 63;
     pub const HOOP: usize = 64;
+    /// Testar a conexão com os colegas.
+    pub const NET_TEST: usize = 65;
     /// Ações por colega: PEER + SLOTS * posição na lista + ação.
     pub const PEER: usize = 1000;
     pub const SLOTS: usize = 10;
@@ -113,15 +118,30 @@ const MAX_GUESTS: usize = 4;
 const AWAY_GIVE_UP_MS: u64 = 180_000;
 /// De quanto em quanto tempo relê as placas de rede (Wi-Fi trocou, cabo entrou…).
 const ADAPTERS_EVERY_MS: u64 = 30_000;
+/// Sozinho na rede por esse tempo: sugere o teste de conexão.
+const LONELY_MS: u64 = 15_000;
+/// O teste espera pelo menos isso pelas respostas da busca.
+const NET_TEST_MS: u64 = 4000;
 /// Visitas sozinho: de quanto em quanto tempo (sorteado entre os dois).
 const AUTO_VISIT_MIN_MS: u64 = 10 * 60_000;
 const AUTO_VISIT_MAX_MS: u64 = 20 * 60_000;
+
+/// O que a thread do teste de conexão descobriu.
+struct NetFacts {
+    nets: Vec<netcheck::NetIf>,
+    firewall: netcheck::Firewall,
+    targets: Vec<netcheck::Target>,
+    /// O que deu errado ao liberar no firewall, se tentou.
+    fix_error: Option<String>,
+}
 
 /// Uma linha da lista de colegas no menu.
 struct Person {
     id: Option<u64>,
     name: String,
     label: String,
+    /// "12 ms" (vazio se ainda não mediu).
+    link: String,
     ip: Option<IpAddr>,
     by_ip: bool,
     guest_here: bool,
@@ -441,6 +461,15 @@ struct App {
     setup_running: bool,
     lan: Option<Lan>,
     lan_id: u64,
+    /// Quando ligou o modo online, o IP daqui e por que não ligou (se não deu).
+    lan_since: u64,
+    my_ip: String,
+    net_error: Option<Check>,
+    /// Teste de conexão: o que aparece no painel, o relatório e o que a thread descobriu.
+    net_test: Option<panel::NetTest>,
+    net_busy: bool,
+    net_report: String,
+    net_slot: Arc<Mutex<Option<NetFacts>>>,
     away: Option<Away>,
     next_peer: usize,
     trip: Option<Trip>,
@@ -743,6 +772,13 @@ pub fn run() {
             setup_running: false,
             lan: None,
             lan_id,
+            lan_since: 0,
+            my_ip: String::new(),
+            net_error: None,
+            net_test: None,
+            net_busy: false,
+            net_report: String::new(),
+            net_slot: Arc::new(Mutex::new(None)),
             away: None,
             next_peer: 0,
             trip: None,
@@ -1693,12 +1729,17 @@ impl App {
                     }
                 }
                 self.lan = Some(lan);
+                self.lan_since = self.now();
                 self.last_adapters = 0;
+                self.net_error = None;
                 None
             }
             Err(e) => {
                 self.cfg.online = false;
-                Some(format!("Não consegui ligar o modo online (porta UDP {} ocupada?).\n\n{e}", net::PORT))
+                let why = netcheck::port_check(e.raw_os_error(), &e.to_string());
+                let text = format!("Não consegui ligar o modo online.\n\n{}: {}\n\n{}", why.code, why.title, why.fix);
+                self.net_error = Some(why);
+                Some(text)
             }
         }
     }
@@ -1721,6 +1762,7 @@ impl App {
             }
             lan.bye();
         }
+        self.net_test = None;
         if let Some(away) = self.away.take() {
             self.home.sim.come_back(&self.desk, away.side, now);
         }
@@ -1739,8 +1781,79 @@ impl App {
         }
         self.last_adapters = now.max(1);
         let mut list = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), net::PORT)];
-        list.extend(lan_win::broadcasts().into_iter().map(|ip| SocketAddr::new(IpAddr::V4(ip), net::PORT)));
+        let nets = lan_win::networks();
+        for ip in netcheck::usable(&nets).map(|n| n.broadcast()) {
+            let addr = SocketAddr::new(IpAddr::V4(ip), net::PORT);
+            if !list.contains(&addr) {
+                list.push(addr);
+            }
+        }
         lan.broadcasts = list;
+        self.my_ip = netcheck::usable(&nets).take(2).map(|n| n.ip.to_string()).collect::<Vec<_>>().join(" ou ");
+    }
+
+    /// "Testar conexão": procura Clawds IP por IP e, numa thread, olha o firewall e testa os
+    /// colegas. `fix`: antes, libera o Clawd no firewall (o Windows pede permissão).
+    fn start_net_test(&mut self, fix: bool) {
+        if self.lan.is_none() {
+            return;
+        }
+        if self.net_busy {
+            // voltou para a lista e pediu de novo: mostra o que já está rodando
+            self.net_test = Some(panel::NetTest { busy: true, ..Default::default() });
+            return;
+        }
+        self.last_adapters = 0;
+        let now = self.now();
+        self.refresh_broadcasts(now);
+        let nets = lan_win::networks();
+        let Some(lan) = self.lan.as_mut() else { return };
+        lan.search(netcheck::usable(&nets).flat_map(|n| n.neighbors()).collect::<Vec<_>>());
+        let mut ips: Vec<(Ipv4Addr, Option<String>)> = Vec::new();
+        let known = lan.peers().iter().map(|p| (p.addr.ip(), Some(p.name.clone())));
+        for (ip, name) in known.chain(lan.manual().into_iter().map(|ip| (ip, None))) {
+            if let IpAddr::V4(ip) = ip {
+                if ips.len() < 8 && !ips.iter().any(|(x, _)| *x == ip) {
+                    ips.push((ip, name));
+                }
+            }
+        }
+        self.net_busy = true;
+        self.net_test = Some(panel::NetTest { busy: true, ..Default::default() });
+        let (slot, tray, id) = (self.net_slot.clone(), self.tray as isize, self.lan_id);
+        std::thread::spawn(move || {
+            let fix_error = if fix { lan_win::open_firewall().err() } else { None };
+            let start = Instant::now();
+            let mut nets = nets;
+            lan_win::fill_profiles(&mut nets);
+            let firewall = lan_win::firewall(&nets);
+            let targets = lan_win::test_targets(&ips, &nets, id);
+            std::thread::sleep(std::time::Duration::from_millis(NET_TEST_MS).saturating_sub(start.elapsed()));
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(NetFacts { nets, firewall, targets, fix_error });
+            unsafe { PostMessageW(tray as HWND, WM_NET_TEST, 0, 0) };
+        });
+    }
+
+    /// A thread acabou: junta com o que a rede daqui viu. Devolve o erro para mostrar, se teve.
+    fn finish_net_test(&mut self) -> Option<String> {
+        self.net_busy = false;
+        let facts = self.net_slot.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        let now = self.now();
+        let lan = self.lan.as_ref()?;
+        let mut targets = facts.targets;
+        for t in &mut targets {
+            // pode ter aparecido durante o teste
+            t.online = lan.peers().iter().find(|p| p.addr.ip() == IpAddr::V4(t.ip)).map(|p| p.name.clone());
+        }
+        let peers = lan.peers().iter().map(|p| (p.name.clone(), p.link.ms, p.link.lost_percent())).collect();
+        let health = lan.health();
+        let checks = netcheck::judge(&netcheck::Facts { nets: facts.nets, firewall: facts.firewall, targets, health, peers });
+        self.net_report = netcheck::report(&checks, &health, &lan.history(now));
+        if self.net_test.is_some() {
+            self.net_test = Some(panel::NetTest { busy: false, can_fix: netcheck::can_fix(&checks), checks });
+        }
+        self.redraw_panel(true);
+        facts.fix_error.map(|e| format!("Não consegui liberar no firewall: {e}."))
     }
 
     fn poll_lan(&mut self, now: u64) {
@@ -2612,19 +2725,21 @@ impl App {
                 let ip = p.addr.ip();
                 let by_ip = manual.contains(&ip);
                 let guest_here = self.guests.iter().any(|g| g.guest.as_ref().is_some_and(|x| x.from == p.id));
-                let mut label = format!("● {} ({ip}){}", p.name, if by_ip { " — por IP" } else { "" });
+                let link = p.link.label();
+                let time = if link.is_empty() { String::new() } else { format!(", {link}") };
+                let mut label = format!("● {} ({ip}{time}){}", p.name, if by_ip { " — por IP" } else { "" });
                 if self.away.as_ref().is_some_and(|a| a.to == p.id) {
                     label.push_str(" — seu Clawd está lá");
                 }
                 if guest_here {
                     label.push_str(" — o Clawd dele(a) está aqui");
                 }
-                Person { id: Some(p.id), name: p.name.clone(), label, ip: Some(ip), by_ip, guest_here }
+                Person { id: Some(p.id), name: p.name.clone(), label, link, ip: Some(ip), by_ip, guest_here }
             })
             .collect();
         for ip in manual {
             if !peers.iter().any(|p| p.addr.ip() == ip) {
-                out.push(Person { id: None, name: ip.to_string(), label: format!("○ {ip} — por IP, offline"), ip: Some(ip), by_ip: true, guest_here: false });
+                out.push(Person { id: None, name: ip.to_string(), label: format!("○ {ip} — por IP, offline"), link: String::new(), ip: Some(ip), by_ip: true, guest_here: false });
             }
         }
         out
@@ -2909,7 +3024,9 @@ impl App {
     fn online_line(&self) -> String {
         let Some(lan) = &self.lan else { return String::new() };
         let names: Vec<&str> = lan.peers().iter().map(|p| p.name.as_str()).collect();
-        if names.is_empty() {
+        if names.is_empty() && self.now().saturating_sub(self.lan_since) > LONELY_MS {
+            "Ninguém apareceu ainda. Clique em Testar conexão.".into()
+        } else if names.is_empty() {
             "Procurando colegas na rede…".into()
         } else {
             format!("Online: {}", names.join(", "))
@@ -3245,6 +3362,9 @@ impl App {
                     }
                     detail.push_str(s);
                 };
+                if !p.link.is_empty() {
+                    add(&p.link);
+                }
                 if p.id.is_none() {
                     add("offline");
                 } else if p.by_ip {
@@ -3283,6 +3403,9 @@ impl App {
             auto_visit: self.cfg.auto_visit,
             battle: self.cfg.battle,
             people,
+            my_ip: self.my_ip.clone(),
+            net_error: self.net_error.clone(),
+            net_test: self.net_test.clone(),
             can_duel: self.duel_busy().is_none() && self.duel_out.is_none(),
             dueling: self.duel.is_some(),
             agents_busy: self.setup_running,
@@ -3919,6 +4042,7 @@ fn show_menu() {
             }
             AppendMenuW(colleagues, MF_SEPARATOR, 0, null());
             item(colleagues, MF_STRING, cmd::ADD_IP, "Conectar por IP…");
+            item(colleagues, MF_STRING, cmd::NET_TEST, "Testar conexão…");
             item(menu, MF_POPUP, colleagues as usize, "Colegas");
             if st.away {
                 item(menu, MF_STRING, cmd::RECALL, "Chamar meu Clawd de volta");
@@ -3945,6 +4069,7 @@ fn show_menu() {
             with_app(|a| a.open_panel());
         }
         cmd::ADD_IP => ask_ip(),
+        cmd::NET_TEST => show_net_test(),
         n if n >= cmd::PEER && (n - cmd::PEER) / cmd::SLOTS < st.people.len() => {
             let person = &st.people[(n - cmd::PEER) / cmd::SLOTS];
             match ((n - cmd::PEER) % cmd::SLOTS, person.id, person.ip) {
@@ -4003,12 +4128,28 @@ fn ask_name() {
 fn ask_ip() {
     if let Some(text) = prompt::ask("Clawd — conectar por IP", "IP do PC do colega (ex.: 192.168.0.20):", "") {
         if text.is_empty() {
-        } else if let Ok(ip) = text.parse::<IpAddr>() {
+        } else if let Some(ip) = netcheck::parse_ip(&text) {
             with_app(|a| a.add_ip(ip));
+            // já conta se deu certo, e se não deu, por quê
+            show_net_test();
         } else {
             message("Esse IP não parece certo. Use algo como 192.168.0.20 (no PC do colega: ipconfig).");
         }
     }
+}
+
+/// Abre a aba Online e testa a conexão.
+fn show_net_test() {
+    with_app(|a| {
+        a.panel_tab = Tab::Online;
+        a.open_panel();
+        if let Some(p) = a.panel.as_mut() {
+            p.ui.tab = Tab::Online;
+            p.ui.hover = None;
+        }
+        a.start_net_test(false);
+        a.redraw_panel(true);
+    });
 }
 
 /// Botão "Duelo" do painel: pergunta quantos rounds num menu ali mesmo.
@@ -4123,6 +4264,30 @@ fn panel_act(act: Act) {
         Act::Hoop => run_command(cmd::HOOP),
         Act::Name => ask_name(),
         Act::AddIp => ask_ip(),
+        Act::NetTest => {
+            with_app(|a| a.start_net_test(false));
+        }
+        Act::NetBack => {
+            with_app(|a| a.net_test = None);
+        }
+        Act::NetCopy => {
+            if let Some(text) = with_app(|a| a.net_report.clone()) {
+                let ok = lan_win::copy_text(&text);
+                with_app(|a| {
+                    let now = a.now();
+                    a.home.sim.say(if ok { "copiei o relatório!" } else { "não consegui copiar…" }, now);
+                });
+            }
+        }
+        Act::NetFix => {
+            let text = "Liberar o Clawd no firewall do Windows?\n\n\
+                        Só o Clawd passa a receber mensagens, só na porta UDP 47474 e só da rede local. \
+                        As regras de entrada que já existem para este clawd.exe são trocadas por essa.\n\n\
+                        O Windows vai pedir permissão de administrador.";
+            if ask_yes_no(text) {
+                with_app(|a| a.start_net_test(true));
+            }
+        }
         Act::Visit(id) => {
             with_app(|a| a.visit_now(id));
         }
@@ -4427,6 +4592,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_UPDATE => {
             update_done();
+            return 0;
+        }
+        WM_NET_TEST => {
+            if let Some(Some(err)) = with_app(|a| a.finish_net_test()) {
+                message(&err);
+            }
             return 0;
         }
         WM_SETUP_DONE => {

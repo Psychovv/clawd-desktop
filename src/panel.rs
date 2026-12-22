@@ -6,6 +6,7 @@
 
 use crate::behavior::Action;
 use crate::canvas::{Canvas, Mask};
+use crate::netcheck::{Check, Level};
 use crate::render::TextRaster;
 use crate::skins::{self, Record};
 use crate::sprite::{self, Kind, Painter, Skin};
@@ -45,6 +46,7 @@ const BUTTON: u32 = 0xff3b3a37;
 const BUTTON_HOVER: u32 = 0xff474642;
 const DANGER: u32 = 0xfff2867a;
 const GREEN: u32 = 0xff5fc48a;
+const YELLOW: u32 = 0xffe5b454;
 const DIM: u32 = 0xa82f2f2c;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -154,6 +156,11 @@ pub enum Act {
     Watch(u64),
     /// Começar ou parar o modo foco (pomodoro).
     Focus,
+    /// Testar a conexão, e o que dá para fazer com o resultado.
+    NetTest,
+    NetFix,
+    NetCopy,
+    NetBack,
 }
 
 /// Uma linha do placar da equipe.
@@ -178,6 +185,15 @@ pub struct Peer {
     pub detail: String,
     /// Só tem quando está online.
     pub id: Option<u64>,
+}
+
+/// O teste de conexão na aba Online.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct NetTest {
+    pub busy: bool,
+    pub checks: Vec<Check>,
+    /// Dá para resolver com "Liberar no firewall".
+    pub can_fix: bool,
 }
 
 /// Tudo que o painel mostra (uma foto das configurações, tirada a cada quadro).
@@ -206,6 +222,12 @@ pub struct State {
     pub auto_visit: bool,
     pub battle: bool,
     pub people: Vec<Peer>,
+    /// "192.168.0.36", para passar ao colega.
+    pub my_ip: String,
+    /// Por que o modo online não ligou da última vez.
+    pub net_error: Option<Check>,
+    /// Teste de conexão aberto (toma o lugar da lista de colegas).
+    pub net_test: Option<NetTest>,
     /// Pode chamar colega para duelo agora (nada de luta ou convite no meio).
     pub can_duel: bool,
     pub dueling: bool,
@@ -960,6 +982,13 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         cx.write("Com o modo online ligado, o seu Clawd visita a tela dos colegas, leva recados,", CX + 2.0, y, 13.0, MUTED, false, Some(CW));
         cx.write("briga com o Clawd deles e vocês podem duelar pelo teclado.", CX + 2.0, y + 20.0, 13.0, MUTED, false, Some(CW));
         cx.write("Nada passa pela internet: só a rede local.", CX + 2.0, y + 48.0, 13.0, FAINT, false, Some(CW));
+        if let Some(e) = &st.net_error {
+            checks(cx, y + 88.0, std::slice::from_ref(e));
+        }
+        return;
+    }
+    if let Some(test) = &st.net_test {
+        net_test(cx, test);
         return;
     }
     let rh = 56.0;
@@ -967,7 +996,8 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.switch_row(ys[0], rh, "Modo online", &st.online_line, Switch::Online, true);
 
     let w = cx.button_w("Mudar");
-    cx.label(ys[1], rh, "Seu nome", &st.name, CW - w - 60.0);
+    let me = if st.my_ip.is_empty() { st.name.clone() } else { format!("{} · seu IP: {}", st.name, st.my_ip) };
+    cx.label(ys[1], rh, "Seu nome", &me, CW - w - 60.0);
     cx.button(CX + CW - 18.0 - w, ys[1] + (rh - 32.0) / 2.0, "Mudar", Look::Secondary, Act::Name, true);
 
     cx.switch_row(ys[2], rh, "Visitar colegas sozinho", "A cada 10 a 20 minutos, sem agente trabalhando.", Switch::AutoVisit, st.auto_visit);
@@ -977,6 +1007,8 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.section(y + 6.0, "Colegas");
     let w = cx.button_w("Conectar por IP");
     cx.button(CX + CW - w, y, "Conectar por IP", Look::Secondary, Act::AddIp, true);
+    let wt = cx.button_w("Testar conexão");
+    cx.button(CX + CW - w - 8.0 - wt, y, "Testar conexão", if st.people.is_empty() { Look::Primary } else { Look::Secondary }, Act::NetTest, true);
     let y = y + 14.0;
     let shown = 3;
     if st.people.is_empty() {
@@ -1002,6 +1034,70 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     if extra > 0 {
         let ry = ys[n - 1];
         cx.write_mid(&format!("+{extra} no menu do ícone → Colegas"), CX + 18.0, ry + 24.0, 12.0, MUTED, false);
+    }
+}
+
+/// Resultado do teste de conexão.
+fn net_test<T: TextRaster>(cx: &mut Ctx<T>, test: &NetTest) {
+    let mut x = CX;
+    x += cx.button(x, TOP, "Voltar", Look::Secondary, Act::NetBack, true) + 8.0;
+    x += cx.button(x, TOP, "Testar de novo", Look::Secondary, Act::NetTest, !test.busy) + 8.0;
+    if !test.checks.is_empty() {
+        x += cx.button(x, TOP, "Copiar", Look::Secondary, Act::NetCopy, true) + 8.0;
+    }
+    if test.can_fix {
+        cx.button(x, TOP, "Liberar no firewall", Look::Primary, Act::NetFix, !test.busy);
+    }
+    let y = TOP + 48.0;
+    if test.busy {
+        let ys = cx.card(y, &[ROW]);
+        cx.label(ys[0], ROW, "Testando…", "Firewall, ping e procurando Clawds na rede. Leva uns segundos.", CW - 40.0);
+    } else {
+        checks(cx, y, &test.checks);
+    }
+}
+
+/// Lista de resultados a partir de `y`; o que não couber fica para o relatório copiado.
+fn checks<T: TextRaster>(cx: &mut Ctx<T>, y: f32, list: &[Check]) {
+    let room = Some(CW - 58.0);
+    let bottom = H - 44.0;
+    let mut rows = Vec::new();
+    let mut at = y;
+    for c in list {
+        let title = if c.code.is_empty() { c.title.clone() } else { format!("{} · {}", c.code, c.title) };
+        // problema em destaque; o que está certo ocupa pouco
+        let title = cx.mask(&title, 13.0, c.level != Level::Ok, room);
+        let fix = (!c.fix.is_empty()).then(|| cx.mask(&c.fix, 12.0, false, room));
+        let th = title.h as f32 / cx.s;
+        let h = th + fix.as_ref().map_or(0.0, |m| m.h as f32 / cx.s + 3.0) + 18.0;
+        if at + h > bottom {
+            break;
+        }
+        at += h;
+        rows.push((c.level, title, th, fix, h));
+    }
+    if rows.is_empty() {
+        return;
+    }
+    let ys = cx.card(y, &rows.iter().map(|r| r.4).collect::<Vec<_>>());
+    for ((level, title, th, fix, _), ry) in rows.iter().zip(ys) {
+        let color = match level {
+            Level::Error => DANGER,
+            Level::Warn => YELLOW,
+            Level::Ok => GREEN,
+        };
+        cx.rect(CX + 18.0, ry + 14.0, 8.0, 8.0, 4.0, color);
+        let dx = cx.d(CX + 38.0).round() as i32;
+        let dy = cx.d(ry + 9.0).round() as i32;
+        cx.c.blit_mask(dx, dy, title, TEXT);
+        if let Some(m) = fix {
+            let dy = cx.d(ry + 12.0 + th).round() as i32;
+            cx.c.blit_mask(dx, dy, m, MUTED);
+        }
+    }
+    let left = list.len() - rows.len();
+    if left > 0 {
+        cx.write(&format!("+{left} no relatório: clique em Copiar"), CX + 2.0, at + 8.0, 12.0, MUTED, false, Some(CW));
     }
 }
 
@@ -1329,6 +1425,30 @@ mod tests {
         for a in [Act::Connect, Act::Disconnect, Act::Toggle(Switch::Autostart), Act::Update, Act::Quit] {
             assert!(system.contains(&a), "{a:?}");
         }
+    }
+
+    #[test]
+    fn the_connection_test_takes_over_the_online_tab() {
+        let acts = |st: &State| render(st, &Ui { tab: Tab::Online, hover: None, t: 0 }, 1.5).1;
+        let has = |st: &State, a: Act| acts(st).iter().any(|h| h.act == a);
+        assert!(has(&busy_state(), Act::NetTest));
+        let check = |level, code| Check { level, code, title: "x".repeat(60), fix: "y".repeat(120) };
+        let list: Vec<Check> = (0..20).map(|_| check(Level::Error, "E04")).collect();
+        let st = State { net_test: Some(NetTest { busy: false, checks: list, can_fix: true }), ..busy_state() };
+        for a in [Act::NetBack, Act::NetTest, Act::NetCopy, Act::NetFix] {
+            assert!(has(&st, a), "{a:?}");
+        }
+        assert!(!has(&st, Act::AddIp));
+        for h in acts(&st) {
+            assert!(inside(1.5, h.x0, h.y0) && inside(1.5, h.x1 - 1, h.y1 - 1), "{h:?}");
+        }
+        let busy = State { net_test: Some(NetTest { busy: true, ..NetTest::default() }), ..busy_state() };
+        assert!(has(&busy, Act::NetBack) && !has(&busy, Act::NetTest) && !has(&busy, Act::NetFix));
+        // não ligou: mostra o erro ali mesmo
+        let off = State { online: false, ..busy_state() };
+        let failed = State { net_error: Some(check(Level::Error, "E01")), ..off.clone() };
+        let ui = Ui { tab: Tab::Online, hover: None, t: 0 };
+        assert_ne!(render(&off, &ui, 1.0).0.fingerprint(), render(&failed, &ui, 1.0).0.fingerprint());
     }
 
     #[test]

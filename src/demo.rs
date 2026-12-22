@@ -572,10 +572,11 @@ fn panel_preview() {
         online: true,
         online_line: "Online: Ana, Bruno, Carla".into(),
         name: "Vini".into(),
+        my_ip: "192.168.0.36".into(),
         battle: true,
         people: vec![
-            Peer { name: "Ana".into(), detail: "192.168.0.21 · seu Clawd está lá".into(), id: Some(1) },
-            Peer { name: "Bruno".into(), detail: "192.168.0.34".into(), id: Some(2) },
+            Peer { name: "Ana".into(), detail: "192.168.0.21 · 14 ms · seu Clawd está lá".into(), id: Some(1) },
+            Peer { name: "Bruno".into(), detail: "192.168.0.34 · 22 ms".into(), id: Some(2) },
             Peer { name: "Carla".into(), detail: "192.168.0.40 · por IP".into(), id: Some(3) },
         ],
         can_duel: true,
@@ -613,9 +614,21 @@ fn panel_preview() {
     let (w, h) = (pw as usize + 48, ph as usize + 48);
     let mut shots = Vec::new();
     let (mut canvas, mut backdrop) = (Canvas::new(1, 1), Canvas::new(1, 1));
-    for tab in TABS {
+    // a aba Online mais uma vez, com o teste de conexão aberto
+    let testing = {
+        use crate::netcheck::{can_fix, judge, Facts, Firewall, NetIf, Profile, Target};
+        let ip = |n| std::net::Ipv4Addr::new(192, 168, 0, n);
+        let checks = judge(&Facts {
+            nets: vec![NetIf { index: 1, name: "Wi-Fi".into(), ip: ip(36), bits: 24, profile: Some(Profile::Public) }],
+            firewall: Firewall::Blocked,
+            targets: vec![Target { ip: ip(21), online: None, ping: Some((4, 0)), present: Some(true), probe: crate::net::Probe::Silent }],
+            ..Facts::default()
+        });
+        State { net_test: Some(panel::NetTest { busy: false, can_fix: can_fix(&checks), checks }), ..st.clone() }
+    };
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
-        panel::draw(&mut canvas, &mut backdrop, scale, &st, &ui, &mut glyphs);
+        panel::draw(&mut canvas, &mut backdrop, scale, st, &ui, &mut glyphs);
         let mut scene = Canvas::new(w, h);
         for y in 0..h {
             let q = y as f32 / h as f32;
@@ -627,7 +640,7 @@ fn panel_preview() {
         for p in &scene.px {
             rgb.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
         }
-        shots.push((tab.name().to_string(), rgb));
+        shots.push((name.to_string(), rgb));
     }
     // quanto custa um quadro animado (aba Aparência), com o fundo já pronto
     let start = std::time::Instant::now();

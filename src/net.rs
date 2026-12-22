@@ -4,8 +4,11 @@
 //!
 //! As mensagens importantes (ida e volta do Clawd) têm confirmação e são reenviadas se se perderem.
 
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -14,7 +17,6 @@ use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, St
 /// Porta de todos os Clawds (precisa ser a mesma em todo mundo para se acharem).
 pub const PORT: u16 = 47474;
 const HELLO_EVERY_MS: u64 = 2500;
-/// Sem aviso por esse tempo: o colega saiu.
 /// Sem notícia por esse tempo, o colega saiu (Wi-Fi às vezes perde alguns avisos seguidos).
 pub const PEER_TIMEOUT_MS: u64 = 15_000;
 const RETRY_MS: u64 = 300;
@@ -24,6 +26,10 @@ const MAX_NAME: usize = 20;
 const MAX_TEXT: usize = 80;
 /// Recado digitado por alguém.
 pub const MAX_NOTE: usize = 80;
+/// Quantos "oi" por quadro na busca IP por IP (para não mandar tudo de uma vez).
+const SEARCH_PER_POLL: usize = 24;
+/// Quantos acontecimentos guardar para o relatório do teste de conexão.
+const MAX_LOG: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Side {
@@ -101,6 +107,9 @@ pub enum Msg {
     Watch { id: u64 },
     /// Quem está lutando (para quem assiste): nomes e visual.
     DuelInfo { id: u64, names: [String; 2], looks: [Option<Look>; 2] },
+    /// "Está aí?" e a resposta, para medir a conexão (versões antigas não respondem).
+    Ping { id: u64, n: u32 },
+    Pong { id: u64, n: u32 },
 }
 
 /// Recordes de cada um, para o ranking da equipe.
@@ -379,6 +388,8 @@ pub fn encode(m: &Msg) -> String {
             look_into(&mut b, &looks[1]);
             json!({ "t": "duel-info", "id": id_str(id), "a": a, "b": b })
         }
+        Msg::Ping { id, n } => json!({ "t": "ping", "id": id_str(id), "n": n }),
+        Msg::Pong { id, n } => json!({ "t": "pong", "id": id_str(id), "n": n }),
     };
     v.to_string()
 }
@@ -449,6 +460,8 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             let (b, lb) = side("b")?;
             Msg::DuelInfo { id, names: [a, b], looks: [la, lb] }
         }
+        "ping" => Msg::Ping { id, n: v.get("n")?.as_u64()? as u32 },
+        "pong" => Msg::Pong { id, n: v.get("n")?.as_u64()? as u32 },
         _ => return None,
     })
 }
@@ -482,6 +495,107 @@ pub struct Peer {
     /// Recordes (para o ranking) e o duelo que está rodando lá (anfitrião, convidado).
     pub board: Option<Board>,
     pub duel: Option<(u64, u64)>,
+    pub link: Link,
+}
+
+/// Como está a conexão com um colega, medida pelos pings do próprio Clawd.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Link {
+    /// Tempo médio de ida e volta (inclui a espera até o outro Clawd olhar a rede).
+    pub ms: Option<u32>,
+    /// Ping esperando resposta: número e quando saiu.
+    waiting: Option<(u32, Instant)>,
+    /// Últimos pings, um bit cada (1 = se perdeu), e quantos valem.
+    lost: u32,
+    count: u32,
+}
+
+impl Link {
+    const KEEP: u32 = 20;
+
+    fn result(&mut self, lost: bool) {
+        self.lost = (self.lost << 1 | u32::from(lost)) & ((1 << Self::KEEP) - 1);
+        self.count = (self.count + 1).min(Self::KEEP);
+    }
+
+    fn sent(&mut self, n: u32) {
+        // quem nunca respondeu é de uma versão antiga: não conta como perda
+        if self.waiting.is_some() && self.ms.is_some() {
+            self.result(true);
+        }
+        self.waiting = Some((n, Instant::now()));
+    }
+
+    fn answered(&mut self, n: u32) {
+        let Some((_, at)) = self.waiting.take_if(|w| w.0 == n) else { return };
+        let ms = at.elapsed().as_millis().min(60_000) as u32;
+        self.ms = Some(self.ms.map_or(ms, |old| (old * 3 + ms) / 4));
+        self.result(false);
+    }
+
+    /// Quanto se perde, em % (só depois de alguns pings).
+    pub fn lost_percent(&self) -> u32 {
+        if self.count < 5 {
+            0
+        } else {
+            self.lost.count_ones() * 100 / self.count
+        }
+    }
+
+    /// "12 ms" ou "12 ms, perde 20%"; vazio enquanto não mediu.
+    pub fn label(&self) -> String {
+        match (self.ms, self.lost_percent()) {
+            (None, _) => String::new(),
+            (Some(ms), 0) => format!("{ms} ms"),
+            (Some(ms), lost) => format!("{ms} ms, perde {lost}%"),
+        }
+    }
+}
+
+/// Números da rede, para o teste de conexão.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Health {
+    pub sent: u32,
+    /// Mensagens de outros Clawds que chegaram.
+    pub heard: u32,
+    pub failed: u32,
+    /// Último erro do sistema ao enviar.
+    pub send_error: Option<i32>,
+}
+
+/// O que um PC respondeu quando perguntamos direto se tem um Clawd lá.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Probe {
+    /// Respondeu, em tantos ms.
+    Answer(u32),
+    /// O PC avisou que não tem ninguém nessa porta (Clawd fechado ou offline).
+    Refused,
+    /// Nada voltou.
+    Silent,
+}
+
+/// Pergunta direto a `addr` se tem um Clawd (espera até uns 2 segundos; use fora da janela).
+pub fn probe(addr: SocketAddr, id: u64) -> Probe {
+    const TRIES: u32 = 3;
+    let open = || -> io::Result<UdpSocket> {
+        let s = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))?;
+        s.connect(addr)?;
+        s.set_read_timeout(Some(Duration::from_millis(700)))?;
+        Ok(s)
+    };
+    let Ok(sock) = open() else { return Probe::Silent };
+    let mut buf = [0u8; 256];
+    for n in 0..TRIES {
+        let start = Instant::now();
+        let sent = sock.send(encode(&Msg::Ping { id, n }).as_bytes());
+        let got = sent.and_then(|_| sock.recv(&mut buf));
+        match got {
+            Ok(len) if matches!(decode(&buf[..len]), Some(Msg::Pong { .. })) => return Probe::Answer(start.elapsed().as_millis() as u32),
+            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionRefused) => return Probe::Refused,
+            _ => {}
+        }
+    }
+    Probe::Silent
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -550,6 +664,12 @@ pub struct Lan {
     /// Seus recordes e o duelo que você está hospedando (vão junto com o "oi").
     pub board: Board,
     pub dueling: Option<(u64, u64)>,
+    health: Cell<Health>,
+    /// Entradas, saídas e falhas, com a hora.
+    log: VecDeque<(u64, String)>,
+    /// Endereços que faltam na busca IP por IP.
+    searching: VecDeque<SocketAddr>,
+    ping_n: u32,
 }
 
 impl Lan {
@@ -574,6 +694,10 @@ impl Lan {
             hello_at: 0,
             board: Board::default(),
             dueling: None,
+            health: Cell::new(Health::default()),
+            log: VecDeque::new(),
+            searching: VecDeque::new(),
+            ping_n: 0,
         })
     }
 
@@ -600,7 +724,49 @@ impl Lan {
     }
 
     fn send_to(&self, addr: SocketAddr, m: &Msg) {
-        let _ = self.sock.send_to(encode(m).as_bytes(), addr);
+        self.send_raw(addr, encode(m).as_bytes());
+    }
+
+    fn send_raw(&self, addr: SocketAddr, bytes: &[u8]) {
+        let mut h = self.health.get();
+        match self.sock.send_to(bytes, addr) {
+            Ok(_) => h.sent = h.sent.wrapping_add(1),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => {
+                h.failed = h.failed.wrapping_add(1);
+                h.send_error = e.raw_os_error();
+            }
+        }
+        self.health.set(h);
+    }
+
+    pub fn health(&self) -> Health {
+        self.health.get()
+    }
+
+    fn note(&mut self, now: u64, line: String) {
+        if self.log.len() >= MAX_LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back((now, line));
+    }
+
+    /// O que aconteceu na rede ("há 12 s: Ana entrou"), do mais antigo para o mais novo.
+    pub fn history(&self, now: u64) -> Vec<String> {
+        self.log
+            .iter()
+            .map(|(at, line)| match now.saturating_sub(*at) / 1000 {
+                s @ 0..=119 => format!("há {s} s: {line}"),
+                s => format!("há {} min: {line}", s / 60),
+            })
+            .collect()
+    }
+
+    /// Procura colegas nesses IPs um por um, para redes que não entregam os avisos gerais.
+    pub fn search(&mut self, ips: impl IntoIterator<Item = Ipv4Addr>) {
+        let port = self.port;
+        self.searching = ips.into_iter().map(|ip| SocketAddr::new(IpAddr::V4(ip), port)).collect();
+        self.hello_at = 0;
     }
 
     /// "Oi" com a lista de visitantes daqui.
@@ -629,7 +795,7 @@ impl Lan {
         self.seq += 1;
         let seq = self.seq;
         let payload = encode(&make(seq));
-        let _ = self.sock.send_to(payload.as_bytes(), addr);
+        self.send_raw(addr, payload.as_bytes());
         self.pending.push(Pending { to, addr, seq, kind, payload, next_at: now + RETRY_MS, tries: 1 });
         true
     }
@@ -743,11 +909,30 @@ impl Lan {
             for p in &self.peers {
                 self.send_to(p.addr, &board);
             }
+            self.ping_n = self.ping_n.wrapping_add(1);
+            let ping = Msg::Ping { id: self.id, n: self.ping_n };
+            for i in 0..self.peers.len() {
+                self.peers[i].link.sent(self.ping_n);
+                self.send_to(self.peers[i].addr, &ping);
+            }
+        }
+        if !self.searching.is_empty() {
+            let hi = self.hello();
+            for _ in 0..SEARCH_PER_POLL {
+                let Some(addr) = self.searching.pop_front() else { break };
+                self.send_to(addr, &hi);
+            }
         }
 
         let mut buf = [0u8; MAX_PACKET + 1];
         for _ in 0..64 {
-            let Ok((n, src)) = self.sock.recv_from(&mut buf) else { break };
+            let (n, src) = match self.sock.recv_from(&mut buf) {
+                Ok(got) => got,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                // No Windows, um envio para um PC sem Clawd volta como erro aqui (10054), e um pacote
+                // grande demais também (10040): não são o fim da fila, continua lendo.
+                Err(_) => continue,
+            };
             let Some(msg) = decode(&buf[..n]) else { continue };
             self.handle(msg, src, now, &mut events);
         }
@@ -757,11 +942,18 @@ impl Lan {
             if now >= self.pending[i].next_at {
                 if self.pending[i].tries >= RETRIES {
                     let p = self.pending.remove(i);
+                    let what = match p.kind {
+                        Kind::Throw => "o Clawd",
+                        Kind::Back => "a volta do Clawd",
+                        Kind::Note => "o recado",
+                        Kind::Duel => "a mensagem do duelo",
+                    };
+                    self.note(now, format!("{} não confirmou {what} em {} tentativas", p.addr.ip(), p.tries));
                     events.push(Event::Undelivered { kind: p.kind, to: p.to });
                     continue;
                 }
+                self.send_raw(self.pending[i].addr, self.pending[i].payload.as_bytes());
                 let p = &mut self.pending[i];
-                let _ = self.sock.send_to(p.payload.as_bytes(), p.addr);
                 p.tries += 1;
                 p.next_at = now + RETRY_MS;
             }
@@ -771,6 +963,9 @@ impl Lan {
         let (gone, alive): (Vec<Peer>, Vec<Peer>) = self.peers.drain(..).partition(|p| now.saturating_sub(p.last_seen) > PEER_TIMEOUT_MS);
         self.peers = alive;
         self.remember_gone(&gone);
+        for p in &gone {
+            self.note(now, format!("{} ({}) parou de responder", p.name, p.addr.ip()));
+        }
         events.extend(gone.into_iter().map(Event::PeerDown));
         events
     }
@@ -792,15 +987,32 @@ impl Lan {
             | Msg::DuelState { id, .. }
             | Msg::Board { id, .. }
             | Msg::Watch { id }
-            | Msg::DuelInfo { id, .. } => *id,
+            | Msg::DuelInfo { id, .. }
+            | Msg::Ping { id, .. }
+            | Msg::Pong { id, .. } => *id,
         };
         if id == self.id {
+            return;
+        }
+        let h = self.health.get_mut();
+        h.heard = h.heard.wrapping_add(1);
+        // Ping não apresenta ninguém: o teste de conexão pergunta de outra porta.
+        if let Msg::Ping { n, .. } = msg {
+            self.send_to(src, &Msg::Pong { id: self.id, n });
+            return;
+        }
+        if let Msg::Pong { n, .. } = msg {
+            if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                p.last_seen = now;
+                p.link.answered(n);
+            }
             return;
         }
         if let Msg::Bye { .. } = msg {
             if let Some(i) = self.peers.iter().position(|p| p.id == id) {
                 let p = self.peers.remove(i);
                 self.remember_gone(std::slice::from_ref(&p));
+                self.note(now, format!("{} ({}) saiu", p.name, p.addr.ip()));
                 events.push(Event::PeerDown(p));
             }
             return;
@@ -833,7 +1045,8 @@ impl Lan {
                     _ => None,
                 };
                 let hosting_at = if hosting.is_some() { now } else { 0 };
-                let p = Peer { id, name, addr: src, last_seen: now, hosting, hosting_at, board: None, duel: None };
+                let p = Peer { id, name, addr: src, last_seen: now, hosting, hosting_at, board: None, duel: None, link: Link::default() };
+                self.note(now, format!("{} ({}) entrou", p.name, src.ip()));
                 self.gone.retain(|g| g.id != id);
                 self.peers.push(p.clone());
                 events.push(Event::PeerUp(p.clone()));
@@ -891,7 +1104,7 @@ impl Lan {
             Msg::Ack { seq, .. } => self.pending.retain(|p| !(p.to == id && p.seq == seq)),
             Msg::Watch { .. } => events.push(Event::Watch { from: peer }),
             Msg::DuelInfo { names, looks, .. } => events.push(Event::DuelInfo { from: peer, names, looks }),
-            Msg::Hi { .. } | Msg::Bye { .. } | Msg::Board { .. } => {}
+            Msg::Hi { .. } | Msg::Bye { .. } | Msg::Board { .. } | Msg::Ping { .. } | Msg::Pong { .. } => {}
         }
     }
 }
@@ -911,6 +1124,8 @@ mod tests {
             Msg::Board { id: 3, board: Board { wins: 4, juggle: 15, hoop: 3, duo: 9, titles: 1 }, duel: Some((3, u64::MAX)) },
             Msg::Board { id: 3, board: Board::default(), duel: None },
             Msg::Watch { id: 8 },
+            Msg::Ping { id: 8, n: 3 },
+            Msg::Pong { id: 8, n: u32::MAX },
             Msg::DuelInfo { id: 8, names: ["Ana".into(), "Bruno".into()], looks: [None, Some(Look { color: 0xff5b8def, size: 3, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Champion, wins: 2 })] },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
             Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31 }), battle: false },
@@ -1186,5 +1401,63 @@ mod tests {
         assert!(b.send_back(1, F, 0, 0, 0, None, now));
         let (ea, _) = settle(&mut a, &mut b, &mut now);
         assert!(ea.iter().any(|e| matches!(e, Event::Returned { .. })), "{ea:?}");
+    }
+
+    #[test]
+    fn colleagues_measure_the_connection() {
+        let (mut a, mut b) = pair(47891);
+        let mut now = 0;
+        settle(&mut a, &mut b, &mut now);
+        assert_eq!(a.peer(2).unwrap().link.label(), "", "ainda não mediu");
+        for _ in 0..6 {
+            now += HELLO_EVERY_MS;
+            settle(&mut a, &mut b, &mut now);
+        }
+        let link = a.peer(2).unwrap().link;
+        assert!(link.ms.is_some_and(|ms| ms < 500), "{link:?}");
+        assert_eq!(link.lost_percent(), 0);
+        // Beto parou de olhar a rede: os pings se perdem
+        for _ in 0..4 {
+            now += HELLO_EVERY_MS;
+            a.poll(now);
+        }
+        assert!(a.peer(2).unwrap().link.lost_percent() > 0);
+        assert!(a.health().sent > 0 && a.health().heard > 0);
+        assert!(a.history(now).iter().any(|l| l.contains("Beto") && l.contains("entrou")), "{:?}", a.history(now));
+    }
+
+    #[test]
+    fn a_probe_tells_open_from_closed_without_joining_the_list() {
+        let mut b = Lan::open(2, "Beto", 47901).unwrap();
+        b.broadcasts.clear();
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 47901);
+        let asking = std::thread::spawn(move || probe(addr, 1));
+        let start = Instant::now();
+        while !asking.is_finished() && start.elapsed() < Duration::from_secs(5) {
+            b.poll(start.elapsed().as_millis() as u64);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(asking.join().unwrap(), Probe::Answer(_)));
+        assert!(b.peers().is_empty(), "o teste não vira colega");
+        drop(b);
+        assert_eq!(probe(addr, 1), Probe::Refused);
+    }
+
+    #[test]
+    fn searching_finds_someone_the_broadcasts_miss() {
+        // os dois na mesma porta, em IPs diferentes do localhost
+        let mut a = Lan::open(1, "Ana", 47911).unwrap();
+        a.broadcasts.clear();
+        let sock = UdpSocket::bind("127.0.0.77:47912").unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        a.port = 47912;
+        a.search((1..=100).map(|n| Ipv4Addr::new(127, 0, 0, n)));
+        for i in 0..6 {
+            a.poll(i * 33);
+        }
+        let mut buf = [0u8; 512];
+        let (n, _) = sock.recv_from(&mut buf).unwrap();
+        assert!(matches!(decode(&buf[..n]), Some(Msg::Hi { id: 1, .. })));
+        assert!(a.searching.is_empty());
     }
 }

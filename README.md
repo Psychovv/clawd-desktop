@@ -437,11 +437,41 @@ Mais coisas:
   se ninguém receber o arremesso ou se um agente seu precisar de você.
 - **Meu nome** muda o nome que aparece para os colegas (começa com o seu usuário do Windows).
 - **Conectar por IP**: se o colega não aparecer (algumas redes bloqueiam os avisos), digite o IP dele
-  (no PC dele: `ipconfig`, linha "Endereço IPv4" do Wi-Fi ou Ethernet).
+  (aparece na aba **Online** dele, embaixo do nome). Depois de digitar, o teste de conexão abre sozinho.
+- Cada colega mostra o **tempo de resposta** ("14 ms") e quanto se perde no caminho, se perder.
 - O seu Clawd nunca fica perdido: o PC do colega avisa a cada 2,5 s quais Clawds estão com ele. Se o
   seu sumir de lá (o colega abriu um jogo em tela cheia, fechou o app, o Wi-Fi caiu…), ele volta sozinho
   em poucos segundos. **Chamar meu Clawd de volta** também traz ele em no máximo 6 segundos.
 - Usa a porta UDP 47474. Só funciona na mesma rede local, nada passa pela internet. Desligado por padrão.
+
+### Não conecta? Testar conexão
+
+Na aba **Online** (ou menu rápido → **Colegas** → **Testar conexão…**). Façam o teste **nos dois PCs**: o
+problema pode estar em só um deles. Ele procura Clawds em cada IP da rede (acha até quando o roteador não
+entrega os avisos gerais; em redes grandes, só nos 254 IPs mais perto), olha o firewall do Windows, dá ping
+nos colegas e mostra o que achou com um código:
+
+| Código | O que é | O que fazer |
+| --- | --- | --- |
+| E01 | A porta UDP 47474 já está em uso | Feche o outro Clawd ou programa, ou reinicie o PC |
+| E02 | O Windows não deixou usar a porta | Reinicie o PC; veja o antivírus |
+| E03 | O PC está sem rede ou sem IP | Conecte no mesmo Wi-Fi ou cabo do colega |
+| E04 | O firewall está bloqueando o Clawd | **Liberar no firewall** |
+| E05 | O firewall ainda não liberou o Clawd | **Liberar no firewall** |
+| E06 | O Windows bloqueia todas as conexões de entrada | Desligue essa opção em Segurança do Windows → Firewall |
+| E07 | A rede está marcada como pública (aviso) | Mude para rede privada, se for de confiança |
+| E08 | O IP digitado é o deste PC | Use o IP do colega |
+| E09 | O IP parece ser de outra rede | Entrem no mesmo Wi-Fi (rede de convidados, 4G e VPN separam) |
+| E10 | Nenhum aparelho respondeu nesse IP | Confira o IP; o roteador pode estar isolando os aparelhos |
+| E11 | O PC está lá, mas o Clawd não respondeu | No PC do colega: modo online, atualizar e liberar no firewall |
+| E12 | O PC está lá, com o Clawd fechado | O colega precisa abrir o Clawd e ligar o modo online |
+| E13 | Ninguém respondeu à busca | Conectem por IP e façam o teste nos dois PCs |
+| E14 | O Windows recusou envios (aviso) | Desligue a VPN ou o antivírus por um instante |
+| E15 | Conexão ruim com um colega (aviso) | Cheguem mais perto do roteador ou usem o cabo |
+
+**Liberar no firewall** pede permissão de administrador e troca as regras de entrada deste `clawd.exe` por uma
+só: UDP 47474, só da rede local. **Copiar** põe o relatório (com os IPs, os nomes e o que aconteceu) na área
+de transferência, para mandar para quem for ajudar.
 
 ### Equipe e torneio 🏆
 
@@ -553,6 +583,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
+| `src/netcheck.rs` | O teste de conexão: regras do firewall, os códigos de erro e o relatório |
 | `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
