@@ -40,6 +40,7 @@ mod toys;
 mod tourney;
 mod teams;
 mod update;
+mod war;
 #[cfg(windows)]
 mod win;
 
