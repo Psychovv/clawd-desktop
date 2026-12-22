@@ -121,6 +121,15 @@ impl Weapon {
         matches!(self, Weapon::Bazooka | Weapon::Grenade | Weapon::Bird | Weapon::Triple)
     }
 
+    /// Número da arma na rede.
+    pub fn code(self) -> u8 {
+        if self == Weapon::Shard { WEAPONS.len() as u8 } else { self.slot() as u8 }
+    }
+
+    pub fn from_code(n: u64) -> Weapon {
+        WEAPONS.get(n as usize).copied().unwrap_or(Weapon::Shard)
+    }
+
     /// Explode no que encostar.
     fn on_contact(self) -> bool {
         matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard)
@@ -188,7 +197,7 @@ pub fn ledges(wins: &[Rect], arena: &Rect, scale: f32) -> Vec<Ledge> {
 }
 
 /// O chão de terra, pixel por pixel do sprite.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Land {
     pub w: i32,
     pub h: i32,
@@ -243,6 +252,20 @@ impl Land {
                 for x in -half..=half {
                     land.set(cx as i32 + x, cy as i32 + y, true);
                 }
+            }
+        }
+        land
+    }
+
+    /// Duas ilhas lado a lado, uma por monitor, com um canal no meio.
+    fn beside(left: &Land, right: &Land) -> Land {
+        let mut land = Land::empty(left.w + right.w, left.h);
+        for y in 0..left.h {
+            for x in 0..left.w {
+                land.set(x, y, left.at(x, y));
+            }
+            for x in 0..right.w {
+                land.set(left.w + x, y, right.at(x, y));
             }
         }
         land
@@ -351,7 +374,7 @@ pub struct Shell {
     pub owner: usize,
     /// Passarinho mergulhando.
     pub dive: bool,
-    grounded: bool,
+    pub grounded: bool,
 }
 
 /// O que vem na caixa.
@@ -435,6 +458,25 @@ pub enum Phase {
 /// Pedaço de terra que mudou (x0, y0, x1, y1), para o desenho refazer só ele.
 pub type Dirty = (i32, i32, i32, i32);
 
+/// Guerra pela rede: o campo tem a largura dos dois monitores, um do lado do outro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    /// Largura de cada monitor, em pixels do sprite: o de quem convidou e o de quem aceitou.
+    pub halves: [i32; 2],
+    pub h: i32,
+    /// O monitor de quem convidou é o da esquerda.
+    pub host_left: bool,
+    pub seed: u64,
+}
+
+impl Setup {
+    /// Começo e largura do monitor do time (0: quem convidou).
+    pub fn half(&self, team: usize) -> (i32, i32) {
+        let left = (team == 0) == self.host_left;
+        (if left { 0 } else { self.halves[1 - team] }, self.halves[team])
+    }
+}
+
 pub struct War {
     pub world: World,
     pub fighters: Vec<Fighter>,
@@ -443,6 +485,10 @@ pub struct War {
     pub effects: Vec<Effect>,
     pub noises: Vec<Noise>,
     pub dirty: Vec<Dirty>,
+    /// Todos os buracos abertos até agora (x, y, raio): é assim que a terra viaja pela rede.
+    pub holes: Vec<(f32, f32, f32)>,
+    /// Velocidade do tiro mais forte: cresce com o campo.
+    force: f32,
     pub phase: Phase,
     /// De quem é a vez.
     pub active: usize,
@@ -472,6 +518,20 @@ impl War {
     pub fn new(w: i32, h: i32, ledges: Vec<Ledge>, seed: u64) -> War {
         let mut rng = Rng::new(seed);
         let land = Land::generate(w, h, &mut rng);
+        War::start(land, ledges, None, rng)
+    }
+
+    /// Campo de dois monitores: cada time nasce no seu.
+    pub fn online(setup: &Setup) -> War {
+        let mut rng = Rng::new(setup.seed);
+        let (a, b) = if setup.host_left { (0, 1) } else { (1, 0) };
+        let left = Land::generate(setup.halves[a], setup.h, &mut rng);
+        let right = Land::generate(setup.halves[b], setup.h, &mut rng);
+        War::start(Land::beside(&left, &right), Vec::new(), Some([setup.half(0), setup.half(1)]), rng)
+    }
+
+    fn start(land: Land, ledges: Vec<Ledge>, homes: Option<[(i32, i32); 2]>, rng: Rng) -> War {
+        let (w, h) = (land.w, land.h);
         let world = World { land, ledges, sea: h as f32 - SEA };
         let mut war = War {
             world,
@@ -481,6 +541,8 @@ impl War {
             effects: Vec::new(),
             noises: Vec::new(),
             dirty: Vec::new(),
+            holes: Vec::new(),
+            force: SHOT,
             phase: Phase::Flying,
             active: 0,
             turn: 0,
@@ -495,7 +557,11 @@ impl War {
             armed: false,
             rng,
         };
-        war.place();
+        if homes.is_some() {
+            // dá para acertar de uma ponta à outra
+            war.force = (w as f32 * GRAVITY * 0.95).sqrt().max(SHOT);
+        }
+        war.place(homes);
         let first = usize::from(war.rng.chance(0.5));
         war.active = TEAM * first;
         war.next[first] = 1;
@@ -504,7 +570,7 @@ impl War {
     }
 
     /// Espalha os times pelo campo, misturados e longe um do outro.
-    fn place(&mut self) {
+    fn place(&mut self, homes: Option<[(i32, i32); 2]>) {
         let n = TEAM * 2;
         let w = self.world.land.w as f32;
         let swap = usize::from(self.rng.chance(0.5));
@@ -512,9 +578,14 @@ impl War {
             // uma faixa do campo para cada um, alternando os times
             let slot = (i % TEAM * 2 + (i / TEAM + swap) % 2) as f32;
             let lane = w * 0.88 / n as f32;
+            let (start, lane) = match homes {
+                Some(h) => (h[i / TEAM].0 as f32 + h[i / TEAM].1 as f32 * 0.08, h[i / TEAM].1 as f32 * 0.84 / TEAM as f32),
+                None => (w * 0.06, lane),
+            };
+            let slot = if homes.is_some() { (i % TEAM) as f32 } else { slot };
             let mut spot = None;
             for try_ in 0..40 {
-                let x = (w * 0.06 + lane * (slot + 0.1 + 0.8 * self.rng.next())).round();
+                let x = (start + lane * (slot + 0.1 + 0.8 * self.rng.next())).round();
                 let tops = self.standing(x);
                 if !tops.is_empty() {
                     let pick = ((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1);
@@ -525,7 +596,7 @@ impl War {
                     }
                 }
             }
-            let (x, y) = spot.unwrap_or((w * 0.06 + lane * (slot + 0.5), 20.0));
+            let (x, y) = spot.unwrap_or((start + lane * (slot + 0.5), 20.0));
             self.fighters.push(Fighter {
                 team: i / TEAM,
                 name: NAMES[i / TEAM][i % TEAM],
@@ -795,7 +866,7 @@ impl War {
         if *left != ENDLESS {
             *left = left.saturating_sub(1);
         }
-        self.shells.push(shot(&f, i, self.weapon, power));
+        self.shells.push(shot(&f, i, self.weapon, power, self.force));
         self.phase = Phase::Flying;
     }
 
@@ -825,10 +896,28 @@ impl War {
         self.effect(Fx::Damage(dmg), x, y);
     }
 
-    fn explode(&mut self, x: f32, y: f32, r: f32, dmg: f32) {
+    /// Abre um buraco na terra.
+    pub fn dig(&mut self, x: f32, y: f32, r: f32) {
         self.world.land.carve(x, y, r);
         let e = r as i32 + 5;
         self.dirty.push((x as i32 - e, y as i32 - e, x as i32 + e, y as i32 + e));
+        self.holes.push((x, y, r));
+    }
+
+    /// O time desistiu: o outro ganha na hora.
+    pub fn forfeit(&mut self, team: usize) {
+        if !matches!(self.phase, Phase::Over { .. }) {
+            self.charge = None;
+            self.shells.clear();
+            self.phase = Phase::Over { winner: Some(1 - team), at: self.now };
+            self.noises.push(Noise::Over);
+        }
+    }
+
+    fn explode(&mut self, x: f32, y: f32, r: f32, dmg: f32) {
+        // arredonda como na rede, para o buraco sair igual nos dois PCs
+        let q = |v: f32| (v * 10.0).round() / 10.0;
+        self.dig(q(x), q(y), q(r));
         self.effect(Fx::Boom { r }, x, y);
         self.noises.push(Noise::Boom);
         for i in 0..self.fighters.len() {
@@ -1003,10 +1092,10 @@ fn step_along(world: &World, x: f32, y: f32, dx: f32) -> Option<(f32, f32)> {
     Some((nx, down.unwrap_or(ny)))
 }
 
-fn shot(f: &Fighter, owner: usize, weapon: Weapon, power: f32) -> Shell {
+fn shot(f: &Fighter, owner: usize, weapon: Weapon, power: f32, force: f32) -> Shell {
     let (dx, dy) = f.aim_dir();
     let (x, y) = f.muzzle();
-    let v = SHOT * (0.12 + 0.88 * power);
+    let v = force * (0.12 + 0.88 * power);
     if weapon == Weapon::Cat {
         return Shell { weapon, x: f.x + f.dir * 3.0, y: f.y, vx: f.dir * 58.0, vy: -40.0, age: 0, owner, dive: false, grounded: false };
     }
@@ -1419,7 +1508,7 @@ fn safe_run(war: &War, me: &Fighter, dir: f32, far: f32) -> bool {
 
 /// O melhor ponto para o passarinho mergulhar neste voo: (idade, onde explode).
 fn dive_at(war: &War, f: &Fighter, power: f32) -> Option<(u64, f32, f32)> {
-    let mut s = shot(f, war.active, Weapon::Bird, power);
+    let mut s = shot(f, war.active, Weapon::Bird, power, war.force);
     while fly(&war.world, &war.fighters, &mut s, war.wind) == Flight::On && s.age < 6000 {
         let above = |o: &Fighter| o.alive && o.team != f.team && (o.x - s.x).abs() < 4.0 && o.y > s.y + 14.0;
         if s.age > 250 && war.fighters.iter().any(above) {
@@ -1439,7 +1528,7 @@ fn dive_at(war: &War, f: &Fighter, power: f32) -> Option<(u64, f32, f32)> {
 
 /// Onde este tiro explodiria (`None`: some na água ou fora da tela).
 fn land_at(war: &War, f: &Fighter, weapon: Weapon, power: f32) -> Option<(f32, f32)> {
-    let mut s = shot(f, war.active, weapon, power);
+    let mut s = shot(f, war.active, weapon, power, war.force);
     for _ in 0..800 {
         match fly(&war.world, &war.fighters, &mut s, war.wind) {
             Flight::On => {}
@@ -1733,6 +1822,42 @@ mod tests {
             seen = seen.max(war.crates.len());
         }
         assert!((1..=MAX_CRATES).contains(&seen));
+    }
+
+    #[test]
+    fn online_teams_start_on_their_own_monitor_and_shots_cross() {
+        for seed in 0..30 {
+            for host_left in [true, false] {
+                let setup = Setup { halves: [480, 400], h: 240, host_left, seed };
+                let mut war = War::online(&setup);
+                assert_eq!((war.world.land.w, war.world.land.h), (880, 240));
+                run(&mut war, 60, none());
+                for f in &war.fighters {
+                    let (x0, w) = setup.half(f.team);
+                    assert!(f.alive && f.grounded && f.x > x0 as f32 && f.x < (x0 + w) as f32, "{seed} {f:?}");
+                }
+            }
+        }
+        // de uma ponta à outra
+        let mut war = War::online(&Setup { halves: [480, 480], h: 240, host_left: true, seed: 1 });
+        war.wind = 0.0;
+        war.world.land = Land::empty(960, 240);
+        for x in 0..960 {
+            war.world.land.set(x, 200, true);
+        }
+        let mut f = war.fighters[0].clone();
+        (f.x, f.y, f.aim, f.dir) = (40.0, 200.0, 45.0, 1.0);
+        war.fighters.clear();
+        war.fighters.push(f.clone());
+        war.active = 0;
+        assert!(land_at(&war, &f, Weapon::Bazooka, 0.96).unwrap().0 > 850.0);
+    }
+
+    #[test]
+    fn giving_up_loses() {
+        let mut war = flat();
+        war.forfeit(1);
+        assert!(matches!(war.phase, Phase::Over { winner: Some(0), .. }));
     }
 
     #[test]

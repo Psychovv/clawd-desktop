@@ -1,0 +1,361 @@
+//! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 30 vezes
+//! por segundo; quem aceitou manda as teclas e as janelas dele. Nada disso tem confirmação: o
+//! próximo pacote já corrige. A terra não vai inteira: os dois geram a mesma e só os buracos
+//! viajam, até o outro lado dizer que já tem.
+//!
+//! Posições vão em décimos de pixel do sprite. Tudo o que chega é conferido: número absurdo vira
+//! um válido, pacote torto é ignorado.
+
+use serde_json::{json, Value};
+
+use crate::war::{Crate, Effect, Fighter, Fx, Input, Ledge, Loot, Noise, Phase, Shell, War, Weapon, MAX_HP, WEAPONS};
+
+/// Quantos buracos e efeitos cabem num pacote.
+const HOLES: usize = 12;
+const EFFECTS: usize = 14;
+/// Topos de janela por monitor.
+pub const MAX_LEDGES: usize = 10;
+/// Relógio do jogo maior que isso é bobagem.
+const MAX_TIME: u64 = 1 << 40;
+
+/// O que quem aceitou manda.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Order {
+    pub input: Input,
+    /// Quantos buracos ele já abriu na terra dele.
+    pub holes: usize,
+    /// As janelas dele, contadas a partir da metade dele.
+    pub ledges: Vec<Ledge>,
+}
+
+fn t(x: f32) -> i64 {
+    (x * 10.0).round() as i64
+}
+
+fn ledges_json(list: &[Ledge], max: usize) -> Value {
+    json!(list.iter().take(max).map(|l| json!([l.x0 as i32, l.x1 as i32, l.y as i32])).collect::<Vec<_>>())
+}
+
+/// Lê uma lista de números curta.
+struct Nums<'a>(&'a [Value]);
+
+impl Nums<'_> {
+    fn f(&self, i: usize, min: f32, max: f32) -> Option<f32> {
+        Some((self.0.get(i)?.as_f64()? as f32).clamp(min, max))
+    }
+
+    /// Em décimos.
+    fn tenth(&self, i: usize, min: f32, max: f32) -> Option<f32> {
+        Some((self.0.get(i)?.as_f64()? as f32 / 10.0).clamp(min, max))
+    }
+
+    fn u(&self, i: usize, max: u64) -> Option<u64> {
+        Some(self.0.get(i)?.as_u64()?.min(max))
+    }
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> Option<&'a Vec<Value>> {
+    v.get(key)?.as_array()
+}
+
+fn ledges_from(v: &Value, max: usize) -> Option<Vec<Ledge>> {
+    list(v, "l")?
+        .iter()
+        .take(max)
+        .map(|l| {
+            let n = Nums(l.as_array()?);
+            Some(Ledge { x0: n.f(0, -50.0, 5000.0)?, x1: n.f(1, -50.0, 5000.0)?, y: n.f(2, 0.0, 5000.0)? })
+        })
+        .collect()
+}
+
+pub fn order_json(o: &Order) -> Value {
+    let i = &o.input;
+    let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip].iter().enumerate().fold(0u8, |k, (n, on)| k | (*on as u8) << n);
+    json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "l": ledges_json(&o.ledges, MAX_LEDGES) })
+}
+
+pub fn order_from(v: &Value) -> Option<Order> {
+    let k = v.get("k")?.as_u64()?;
+    let on = |n: u8| k & (1 << n) != 0;
+    let weapon = v.get("w")?.as_u64()?.checked_sub(1).and_then(|w| WEAPONS.get(w as usize).copied());
+    Some(Order {
+        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), weapon },
+        holes: v.get("h")?.as_u64()?.min(1 << 20) as usize,
+        ledges: ledges_from(v, MAX_LEDGES)?,
+    })
+}
+
+fn loot_code(l: Loot) -> u8 {
+    match l {
+        Loot::Health => 0,
+        Loot::Weapon(w) => w.code() + 1,
+    }
+}
+
+fn loot_from(n: u64) -> Loot {
+    match n {
+        0 => Loot::Health,
+        n => Loot::Weapon(Weapon::from_code(n - 1)),
+    }
+}
+
+/// Tudo o que o outro PC precisa para desenhar o jogo. `known`: quantos buracos ele já tem.
+pub fn state_json(war: &War, known: usize) -> Value {
+    let ago = |at: u64| war.now.saturating_sub(at);
+    let fighters: Vec<Value> = war
+        .fighters
+        .iter()
+        .map(|f| {
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3;
+            json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now)])
+        })
+        .collect();
+    let shells: Vec<Value> =
+        war.shells.iter().take(6).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8])).collect();
+    let crates: Vec<Value> = war.crates.iter().map(|c| json!([t(c.x), t(c.y), loot_code(c.loot), c.grounded as u8])).collect();
+    let skip = war.effects.len().saturating_sub(EFFECTS);
+    let effects: Vec<Value> = war.effects[skip..]
+        .iter()
+        .map(|e| {
+            let (kind, n) = match e.fx {
+                Fx::Boom { r } => (0, r as i32),
+                Fx::Splash => (1, 0),
+                Fx::Damage(d) => (2, d),
+                Fx::Puff => (3, 0),
+                Fx::Got(l) => (4, loot_code(l) as i32),
+            };
+            json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
+        })
+        .collect();
+    let phase = match war.phase {
+        Phase::Turn { until } => json!([0, until.saturating_sub(war.now)]),
+        Phase::Flying => json!([1, 0]),
+        Phase::Settle { .. } => json!([2, 0]),
+        Phase::Over { winner, at } => json!([3, ago(at), winner.map_or(2, |w| w)]),
+    };
+    let from = known.min(war.holes.len());
+    let holes: Vec<Value> = war.holes[from..].iter().take(HOLES).map(|&(x, y, r)| json!([t(x), t(y), t(r)])).collect();
+    json!({
+        "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
+        "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
+        "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
+        "l": ledges_json(&war.world.ledges, 2 * MAX_LEDGES), "hf": from, "h": holes,
+    })
+}
+
+/// Põe o jogo como quem convidou mandou. `None`: pacote torto, nada muda.
+pub fn apply(war: &mut War, v: &Value) -> Option<()> {
+    let (w, h) = (war.world.land.w as f32, war.world.land.h as f32);
+    let (x0, x1, y0, y1) = (-300.0, w + 300.0, -3000.0, h + 300.0);
+    let num = |k: &str| v.get(k).and_then(Value::as_f64);
+    let now = v.get("now")?.as_u64()?.min(MAX_TIME);
+    let ago = |ms: u64| now.saturating_sub(ms);
+
+    let p = Nums(list(v, "p")?);
+    let phase = match p.u(0, 3)? {
+        0 => Phase::Turn { until: now + p.u(1, 600_000)? },
+        1 => Phase::Flying,
+        2 => Phase::Settle { since: now, calm: now },
+        _ => Phase::Over { at: ago(p.u(1, 600_000)?), winner: Some(p.u(2, 2)? as usize).filter(|w| *w < 2) },
+    };
+    let (raw, n) = (list(v, "f")?, war.fighters.len());
+    if raw.len() != n {
+        return None;
+    }
+    let mut fighters: Vec<Fighter> = Vec::with_capacity(n);
+    for (old, f) in war.fighters.iter().zip(raw) {
+        let f = Nums(f.as_array()?);
+        let flags = f.u(4, 255)?;
+        fighters.push(Fighter {
+            x: f.tenth(0, x0, x1)?,
+            y: f.tenth(1, y0, y1)?,
+            hp: f.u(2, MAX_HP as u64)? as i32,
+            aim: f.f(3, -90.0, 90.0)?,
+            alive: flags & 1 != 0,
+            grounded: flags & 2 != 0,
+            walking: flags & 4 != 0,
+            dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
+            hurt_until: now + f.u(5, 700)?,
+            ..old.clone()
+        });
+    }
+    let mut shells = Vec::new();
+    for s in list(v, "sh")?.iter().take(6) {
+        let s = Nums(s.as_array()?);
+        shells.push(Shell {
+            weapon: Weapon::from_code(s.u(0, 255)?),
+            x: s.tenth(1, x0, x1)?,
+            y: s.tenth(2, y0, y1)?,
+            vx: s.f(3, -2000.0, 2000.0)?,
+            vy: s.f(4, -2000.0, 2000.0)?,
+            age: s.u(5, 60_000)?,
+            owner: s.u(6, n as u64 - 1)? as usize,
+            dive: s.u(7, 1)? == 1,
+            grounded: false,
+        });
+    }
+    let mut crates = Vec::new();
+    for c in list(v, "cr")?.iter().take(8) {
+        let c = Nums(c.as_array()?);
+        crates.push(Crate { x: c.tenth(0, x0, x1)?, y: c.tenth(1, y0, y1)?, loot: loot_from(c.u(2, 255)?), grounded: c.u(3, 1)? == 1 });
+    }
+    let mut effects = Vec::new();
+    for e in list(v, "e")?.iter().take(EFFECTS) {
+        let e = Nums(e.as_array()?);
+        let fx = match e.u(0, 9)? {
+            0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
+            1 => Fx::Splash,
+            2 => Fx::Damage(e.u(4, 999)? as i32),
+            3 => Fx::Puff,
+            _ => Fx::Got(loot_from(e.u(4, 255)?)),
+        };
+        effects.push(Effect { fx, x: e.f(1, x0, x1)?, y: e.f(2, y0, y1)?, at: ago(e.u(3, 5000)?) });
+    }
+    let mut ammo = war.ammo;
+    for (team, a) in ammo.iter_mut().zip(list(v, "am")?) {
+        let a = Nums(a.as_array()?);
+        for (i, left) in team.iter_mut().enumerate() {
+            *left = a.u(i, 255)? as u8;
+        }
+    }
+    let ledges = ledges_from(v, 2 * MAX_LEDGES)?;
+    let first = v.get("hf")?.as_u64()? as usize;
+    let mut holes = Vec::new();
+    for hole in list(v, "h")?.iter().take(HOLES) {
+        let k = Nums(hole.as_array()?);
+        holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, 0.0, 40.0)?));
+    }
+    let active = (v.get("a")?.as_u64()? as usize).min(n - 1);
+    let turn = v.get("tn")?.as_u64()?.min(u32::MAX as u64) as u32;
+    let turn_at = ago(v.get("ta")?.as_u64()?);
+    let weapon = Weapon::from_code(v.get("wp")?.as_u64()?);
+    let charge = Some(num("c")? as f32 / 100.0).filter(|c| *c >= 0.0).map(|c| c.min(1.0));
+    let wind = (num("wi")? as f32 / 100.0).clamp(-1.0, 1.0);
+    let sea = (num("s")? as f32 / 10.0).clamp(-100.0, h);
+
+    // conferido: agora vale. Os sons saem do que apareceu de novo
+    for e in effects.iter().filter(|e| e.at > war.now) {
+        match e.fx {
+            Fx::Boom { .. } => war.noises.push(Noise::Boom),
+            Fx::Splash => war.noises.push(Noise::Splash),
+            Fx::Got(_) => war.noises.push(Noise::Pick),
+            _ => {}
+        }
+    }
+    match (war.phase, phase) {
+        (Phase::Turn { .. }, Phase::Flying) => war.noises.push(Noise::Shot),
+        (Phase::Over { .. }, _) => {}
+        (_, Phase::Over { .. }) => war.noises.push(Noise::Over),
+        _ => {}
+    }
+    for (i, &(x, y, r)) in holes.iter().enumerate() {
+        if first.checked_add(i) == Some(war.holes.len()) {
+            war.dig(x, y, r);
+        }
+    }
+    war.now = now;
+    war.phase = phase;
+    war.fighters = fighters;
+    war.shells = shells;
+    war.crates = crates;
+    war.effects = effects;
+    war.ammo = ammo;
+    war.world.ledges = ledges;
+    war.world.sea = sea;
+    war.active = active;
+    war.turn = turn;
+    war.turn_at = turn_at;
+    war.weapon = weapon;
+    war.charge = charge;
+    war.wind = wind;
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::war::{Bot, Level, Setup};
+
+    fn setup() -> Setup {
+        Setup { halves: [480, 455], h: 242, host_left: true, seed: 11 }
+    }
+
+    /// Partida inteira com a rede perdendo metade dos pacotes: o outro PC termina igual.
+    #[test]
+    fn the_other_screen_ends_up_the_same_even_losing_packets() {
+        let mut host = War::online(&setup());
+        let mut guest = War::online(&setup());
+        assert!(host.world.land == guest.world.land);
+        let mut bot = Bot::new(Level::Normal, 3);
+        let mut rng = crate::rng::Rng::new(5);
+        let (mut known, mut biggest, mut noises) = (0, 0, 0);
+        for step in 0..400_000 {
+            let input = bot.input(&host);
+            host.step(input);
+            if step % 2 == 0 {
+                let ledges = vec![Ledge { x0: 1234.0, x1: 1288.0, y: 200.0 }; 20];
+                let real = std::mem::replace(&mut host.world.ledges, ledges);
+                biggest = biggest.max(state_json(&host, known).to_string().len());
+                host.world.ledges = real;
+                let last = matches!(host.phase, Phase::Over { .. }) && host.finished().is_some();
+                if last || rng.chance(0.5) {
+                    let text = state_json(&host, known).to_string();
+                    apply(&mut guest, &serde_json::from_str(&text).unwrap()).expect("pacote bom");
+                    noises += guest.noises.drain(..).count();
+                }
+                if rng.chance(0.5) {
+                    known = guest.holes.len();
+                }
+            }
+            if host.finished().is_some() && guest.finished().is_some() {
+                break;
+            }
+        }
+        assert!(host.finished().is_some() && host.finished() == guest.finished());
+        assert!(host.world.land == guest.world.land, "mesmos buracos");
+        assert_eq!(host.holes, guest.holes);
+        for (a, b) in host.fighters.iter().zip(&guest.fighters) {
+            assert!((a.x - b.x).abs() < 0.1 && a.hp == b.hp && a.alive == b.alive);
+        }
+        assert!(noises > 10);
+        // cabe num pacote sem a rede precisar partir
+        assert!(biggest < 1400, "{biggest} bytes");
+    }
+
+    #[test]
+    fn orders_round_trip() {
+        let o = Order {
+            input: Input { left: true, fire: true, skip: true, weapon: Some(Weapon::Dynamite), ..Input::default() },
+            holes: 9,
+            ledges: vec![Ledge { x0: 3.0, x1: 90.0, y: 44.0 }],
+        };
+        assert_eq!(order_from(&order_json(&o)), Some(o));
+        assert_eq!(order_from(&order_json(&Order::default())), Some(Order::default()));
+        assert!(order_from(&json!({ "k": 1 })).is_none());
+        let odd = order_from(&json!({ "k": 255, "w": 99, "h": 0, "l": [] })).unwrap();
+        assert_eq!(odd.input.weapon, None);
+    }
+
+    /// Lixo não derruba nem o jogo nem o desenho.
+    #[test]
+    fn wild_packets_are_harmless() {
+        let base = War::online(&setup());
+        let good = state_json(&base, 0);
+        let junk = [json!(null), json!(-1), json!(1e300), json!(u64::MAX), json!("x"), json!([]), json!([1e300, -1e300, 9, 9, 9, 9, 9, 9]), json!([[1, 2]])];
+        let mut taken = 0;
+        for key in good.as_object().unwrap().keys() {
+            for j in &junk {
+                let mut v = good.clone();
+                v[key] = j.clone();
+                let mut war = War::online(&setup());
+                if apply(&mut war, &v).is_some() {
+                    taken += 1;
+                    let _ = (war.acting(), war.finished(), war.team_hp(0));
+                    assert!(war.fighters.iter().all(|f| f.x.is_finite() && f.y.is_finite()));
+                }
+            }
+        }
+        assert!(taken > 0);
+    }
+}
