@@ -89,15 +89,14 @@ aniversários, tchau ao desligar.
 
 ## Guerra de Clawds
 
-Feito ✅: 3 contra 3 por turnos contra o computador, em cima das janelas, com bazuca, granada, empurrão,
-gatinho-bomba, passarinho, bomba tripla, dinamite e caixas de paraquedas com vida ou arma. E contra um colega, com o campo
-atravessando os dois monitores.
+Feito ✅: 3 contra 3 por turnos numa janelinha que recolhe, contra o computador ou um colega. Oito mapas maiores que a
+janela (câmera e minimapa), onze armas, caixas de paraquedas, minas e barris, ranking na aba Guerra e seis skins.
 
 Próximos passos:
 
-- **Mais de dois monitores**: um time por colega.
-- **Corda** para se pendurar e **teleporte**.
-- **Skin** para quem vencer no difícil.
+- **Mais de dois times**: um por colega.
+- **Corda** para se pendurar.
+- **Mapa do dia**: o mesmo terreno para a equipe toda, com placar próprio.
 
 ## Depois
 

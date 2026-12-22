@@ -69,11 +69,12 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
 | **Diversão** | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
 | **Coleção** | as coisinhas que ele achou pela tela |
-| **Conquistas** | as 18 medalhas, ganhas e por ganhar |
+| **Conquistas** | as 21 medalhas, ganhas e por ganhar |
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) e o modo foco (pomodoro) |
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Equipe** | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
 | **Duelo** | seu placar, o título, o treino contra o computador, o torneio e os controles |
+| **Guerra** | os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha e o ranking |
 | **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
 
 ![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
@@ -216,9 +217,9 @@ tampa um pedaço), nunca em reunião nem com app em tela cheia, nem com botão d
 
 ### Conquistas 🏅
 
-Dezoito medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
+Vinte e uma medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
 vezes, 10 recados, 10 visitas, 20 biscoitos, primeiro duelo, 50 vitórias, 15 embaixadinhas, 5 cestas
-seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros…
+seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros, guerras vencidas…
 Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Conquistas**.
 
 ### Sons 🔊
@@ -351,11 +352,34 @@ acumulam).
 
 ### Guerra de Clawds 💣 (3 contra 3, por turnos)
 
-A sua tela vira o campo de batalha: uma ilha de terra que quebra, o mar embaixo e **as janelas abertas como
-plataforma**. Menu rápido → **Guerra de Clawds** → fácil, normal ou difícil,
-para jogar contra o computador. Contra um colega, veja [nos dois monitores](#nos-dois-monitores-contra-um-colega).
+Inspirada em Worms: dois times de três num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
+tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guerra**, escolha o mapa e clique em
+**Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
 
-![Guerra de Clawds: dois times trocam tiros em cima das janelas](docs/guerra.gif)
+![Guerra de Clawds: a câmera segue os tiros pelo mapa de queijo](docs/guerra.gif)
+
+**A janelinha**
+
+- Arraste pela barra de cima. Os tamanhos P, M e G ficam na aba **Guerra**.
+- **H** (ou o **–**) recolhe numa tirinha que diz de quem é a vez. Clique nela para abrir de novo.
+- Clicou em outra janela? Ela fica mais apagada e, contra o robô, o jogo **pausa** até você voltar.
+- O mapa é bem maior que a janela: a câmera segue a ação, e o minimapa mostra o resto. Arraste o mapa (ou clique no
+  minimapa) para olhar em volta; andou ou mirou, ela volta para o seu Clawd.
+
+**Oito mapas**, com terreno novo a cada jogo:
+
+![Os oito mapas: ilhas, caverna, neve, deserto, lua, queijo, escritório e vulcão](docs/guerra-mapas.png)
+
+| Mapa | O que muda |
+| --- | --- |
+| **Ilhas** | praia, coqueiros, pontes e ilhotas |
+| **Caverna** | tem teto (sem ataque aéreo) e quase não venta |
+| **Neve** | gelo: quem é jogado escorrega longe |
+| **Deserto** | muito vento e areia movediça embaixo |
+| **Lua** | metade da gravidade e nenhum vento |
+| **Queijo** | cheio de buracos, num mar de molho |
+| **Escritório** | mesas, monitores e estantes, com café embaixo |
+| **Vulcão** | a lava começa a subir no turno 10 (nos outros, é no 16) |
 
 | Tecla | O quê |
 | --- | --- |
@@ -363,8 +387,9 @@ para jogar contra o computador. Contra um colega, veja [nos dois monitores](#nos
 | **W / S** (ou ↑ ↓) | mirar |
 | **Enter** | pular |
 | **Espaço** | segurar dá força, soltar atira |
-| **1 a 7** | trocar de arma |
+| **1 a 9, 0 e -** (ou clique) | trocar de arma |
 | **P** | passar a vez |
+| **H** | recolher |
 | **Esc** | sair |
 
 | Arma | Como é |
@@ -375,36 +400,31 @@ para jogar contra o computador. Contra um colega, veja [nos dois monitores](#nos
 | **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Começa com 1 |
 | **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 2 |
 | **6. Bomba tripla** | explode e solta três pedaços que explodem também. Começa com 1 |
-| **7. Dinamite** | cai no seu pé e explode em 4 segundos, a mais forte de todas: solte e **corra**. Começa com 1 |
+| **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Começa com 1 |
+| **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali. Começa com 1 |
+| **9. Teleporte** | clique num lugar livre e ele aparece lá. Gasta a vez. Começa com 2 |
+| **0. Mochila a jato** | segure W para subir e A/D para os lados, até acabar o combustível; depois ainda dá para atirar. Começa com 2 |
+| **-. Estátua** | clique no mapa: um Clawd de concreto cai do céu e atravessa tudo. Só vem em caixa |
 
 **Caixas de paraquedas** 📦 caem de vez em quando: a branca dá 30 de vida, a de madeira dá mais uma arma
-limitada (4 a 7). É só encostar. Se uma explosão pegar a caixa, ela explode junto.
+limitada. É só encostar. Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
+explodem quando alguém chega perto) e **barris** (explodem com qualquer explosão).
 
-- Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair da tela elimina; cair de muito alto
+- Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair do mapa elimina; cair de muito alto
   machuca. Quem fica sem vida explode, e pode levar os vizinhos junto.
-- Do turno 16 em diante a **maré sobe** a cada vez.
-- Clicou em outra janela? O jogo **pausa** até você clicar na terra. Se mexer ou fechar uma janela, quem
-  estava em cima cai.
-- Janela maximizada não vira plataforma (não sobra espaço em cima), mas as ilhas sempre aparecem.
-- Durante a guerra os visitantes voltam para casa, e os avisos do Clawd aparecem embaixo do placar.
 
-#### Nos dois monitores, contra um colega
+**Contra um colega**: com o modo online ligado, **Chamar** na aba Guerra, ou menu rápido → **Colegas** → pessoa →
+**Chamar para a Guerra de Clawds**. Ele tem 30 segundos para aceitar. Cada um joga na sua janelinha, no mesmo mapa.
 
-O campo tem **as duas telas**: metade é o seu monitor, metade é o do colega, com um canal de mar no meio. Cada
-time começa na sua tela, e os tiros (e os Clawds jogados longe) atravessam de um PC para o outro.
-
-![Os dois monitores lado a lado: o tiro sai de uma tela e explode na outra](docs/guerra-online.gif)
-
-- **Chamar**: com o modo online ligado, menu rápido → **Colegas** → pessoa → **Guerra de Clawds nos dois
-  monitores**, e diga se o monitor do colega fica à **direita** ou à **esquerda** do seu (se vocês sentam lado a
-  lado, o tiro sai pelo lado certo). O colega recebe o convite e tem 30 segundos para aceitar.
-- A **telinha** no canto mostra a outra tela ao vivo. Ela cresce quando tem tiro ou explosão lá, ou quando é a
-  vez de um Clawd seu que foi parar do outro lado.
-- As janelas de cada um viram plataforma **na metade dele**. Pela rede vai só a posição do topo delas, nunca o
-  conteúdo nem o título.
-- Aqui o jogo **não pausa**: se clicar em outra janela, o relógio da sua vez continua.
-- Sair no meio (Esc, pausar o Clawd) dá a vitória para o outro. Seis segundos sem conexão e a guerra acaba.
+- Aqui o jogo **não pausa**: recolhida, a tirinha conta quanto falta da sua vez.
+- Sair no meio (Esc, pausar o Clawd) conta como derrota e dá a vitória para o outro. Seis segundos sem conexão e a
+  guerra acaba sem contar.
 - Os dois precisam estar com a versão nova do Clawd.
+
+**Ranking e skins**: a aba **Guerra** mostra as vitórias e derrotas de todo mundo que está online, e as vitórias liberam
+[seis skins](#skins-).
+
+![Aba Guerra: os mapas, o robô, os colegas e o ranking](docs/painel-guerra.png)
 
 ### Duelo 🎮 (vocês controlam)
 
@@ -461,7 +481,7 @@ Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo
 
 #### Skins 🏆
 
-Vencer duelos (e fazer embaixadinhas) libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
+Vencer duelos e guerras (e fazer embaixadinhas) libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
 com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na tela deles e no duelo.
 
 | Skin | Como liberar |
@@ -474,6 +494,12 @@ com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na
 | Coroa | vencer 25 duelos |
 | Dourado | vencer 50 duelos |
 | Campeão (louros e medalha) | ganhar um torneio (veja **Equipe e torneio**) |
+| Soldado (capacete) | vencer 1 guerra contra o computador |
+| Pirata (chapéu e tapa-olho) | vencer 5 guerras contra o computador |
+| Minhoca | vencer 10 guerras contra o computador |
+| Viking (capacete com chifres) | vencer 1 guerra contra um colega |
+| Astronauta | vencer 3 guerras contra colegas |
+| General (quepe, ombreiras e medalhas) | vencer 10 guerras contra colegas |
 
 As vitórias contra colegas também dão um título que aparece no placar do duelo: **Novato** (1), **Briguento** (3),
 **Lutador** (10), **Faixa preta** (25) e **Lenda** (50). O placar fica salvo junto com as outras
@@ -638,8 +664,9 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/summary.rs` | O resumo do dia do agente: tempo trabalhando, tarefas e pedidos de permissão |
 | `src/sound.rs` | Os sons, gerados na hora (WAV) |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
-| `src/war.rs` | Guerra de Clawds: o terreno, as armas, os turnos, a maré e o computador |
-| `src/field.rs` | O campo da Guerra de Clawds: terra, mar, times, explosões e o placar |
+| `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
+| `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
+| `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
