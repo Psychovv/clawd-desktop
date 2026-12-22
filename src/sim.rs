@@ -1334,6 +1334,12 @@ impl Sim {
         self.bubble = Some((text.to_string(), now + BUBBLE_MS));
     }
 
+    /// O que ele está falando em `now` (mesmo escondido, sem `tick`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn speech(&self, now: u64) -> Option<&str> {
+        self.bubble.as_ref().filter(|(_, until)| *until > now).map(|(s, _)| s.as_str())
+    }
+
     /// Recado de gente (modo online): fica mais tempo e aparece mesmo no silencioso.
     pub fn note(&mut self, text: &str, now: u64) {
         self.bubble = Some((text.to_string(), now + NOTE_MS));

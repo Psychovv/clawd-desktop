@@ -12,6 +12,7 @@ mod system;
 mod text;
 mod toy_win;
 mod updater;
+mod war_win;
 
 pub use app::run;
 

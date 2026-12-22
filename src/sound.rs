@@ -11,6 +11,10 @@ pub enum Sound {
     Record,
     /// Cesta.
     Basket,
+    /// Guerra: tiro, explosão e caiu na água.
+    Shot,
+    Boom,
+    Splash,
 }
 
 const RATE: u32 = 22_050;
@@ -25,6 +29,9 @@ fn notes(s: Sound) -> Vec<(f32, u32)> {
         Sound::Hit => vec![(140.0, 60), (90.0, 50)],
         Sound::Record => vec![(523.0, 110), (659.0, 110), (784.0, 110), (1047.0, 240)],
         Sound::Basket => vec![(880.0, 60), (1175.0, 120)],
+        Sound::Shot => vec![(420.0, 40), (300.0, 50)],
+        Sound::Boom => vec![(110.0, 70), (75.0, 90), (52.0, 160)],
+        Sound::Splash => vec![(500.0, 40), (330.0, 50), (220.0, 90)],
     }
 }
 
@@ -69,7 +76,7 @@ mod tests {
 
     #[test]
     fn makes_valid_short_wavs() {
-        for s in [Sound::Juggle(1), Sound::Juggle(30), Sound::Hit, Sound::Record, Sound::Basket] {
+        for s in [Sound::Juggle(1), Sound::Juggle(30), Sound::Hit, Sound::Record, Sound::Basket, Sound::Shot, Sound::Boom, Sound::Splash] {
             let w = wav(s);
             assert_eq!(&w[0..4], b"RIFF");
             assert_eq!(&w[8..12], b"WAVE");

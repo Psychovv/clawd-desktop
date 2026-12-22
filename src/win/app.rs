@@ -26,6 +26,7 @@ use super::desktop::WinDesktop;
 use super::system::{self, count, Config};
 use super::panel_win::{self, PanelWin};
 use super::ring_win::RingWin;
+use super::war_win::WarWin;
 use super::text::GdiText;
 use super::toy_win::ToyWin;
 use super::{lan_win, prompt, setup_win, updater, wide};
@@ -34,6 +35,9 @@ use crate::play::{Game, Play};
 use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Rules, Stage, View};
 use crate::panel::{self, Act, Switch, Tab};
 use crate::ring;
+use crate::field::{self, Field};
+use crate::geom::Rect;
+use crate::war::{self, War};
 use crate::skins;
 use crate::agents::{parse_event, work_line, AgentEvent, Mood, Signal};
 use crate::behavior::{self, Action};
@@ -85,6 +89,11 @@ mod cmd {
     /// Treino em melhor de 3 e de 5.
     pub const PRACTICE3: usize = 48;
     pub const PRACTICE5: usize = 49;
+    /// Guerra de Clawds contra o computador (fácil, normal, difícil) e sair dela.
+    pub const WAR_EASY: usize = 90;
+    pub const WAR_NORMAL: usize = 91;
+    pub const WAR_HARD: usize = 92;
+    pub const WAR_QUIT: usize = 93;
     pub const SKIN: usize = 80; // 80 + posição da skin (0 = nenhuma)
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const KIND: usize = 70; // 70 + posição do bichinho
@@ -523,6 +532,8 @@ struct App {
     watchers: Vec<(u64, u64)>,
     /// Você assistindo ao duelo de um colega.
     watch: Option<WatchRun>,
+    /// Guerra de Clawds.
+    war: Option<WarRun>,
     /// Torneio, quando começa a próxima luta (0 = esperando a atual) e contra quem é a luta
     /// de agora (`Some(0)`: um robô).
     tourney: Option<crate::tourney::Tourney>,
@@ -541,6 +552,26 @@ struct App {
     juggles: u32,
     /// Quando conferiu as conquistas pela última vez.
     medals_at: u64,
+}
+
+/// Guerra de Clawds acontecendo: o jogo, o computador e a janela com o campo.
+struct WarRun {
+    game: War,
+    bot: war::Bot,
+    field: Field,
+    canvas: Canvas,
+    win: WarWin,
+    text: GdiText,
+    sides: [field::Side; 2],
+    /// Teclas apertadas agora.
+    keys: war::Input,
+    /// O campo na tela e quantos pixels de tela tem cada pixel do sprite.
+    arena: Rect,
+    scale: i32,
+    /// Até quando o jogo já andou (o resto vai para o próximo quadro).
+    at: u64,
+    drawn_at: u64,
+    focused: bool,
 }
 
 /// Assistindo ao duelo de um colega: o ringue e os dois lutadores, tudo vindo da rede.
@@ -813,6 +844,7 @@ pub fn run() {
             bird_at: 8 * 60_000,
             watchers: Vec::new(),
             watch: None,
+            war: None,
             tourney: None,
             tourney_at: 0,
             tourney_match: None,
@@ -1408,6 +1440,7 @@ impl App {
             .chain(self.guests.iter().map(|g| g.hwnd))
             .chain(duel.into_iter().flatten())
             .chain(watch.into_iter().flatten())
+            .chain(self.war.as_ref().map(|w| w.win.hwnd))
             .collect();
     }
 
@@ -1447,7 +1480,8 @@ impl App {
             if now > 20_000 && !self.update_busy && unix_now().saturating_sub(self.cfg.update_checked) >= UPDATE_EVERY_S {
                 self.start_update_check(false);
             }
-            self.fullscreen = system::fullscreen_app();
+            // o campo da guerra pode cobrir a tela toda (barra de tarefas escondida): não é tela cheia
+            self.fullscreen = system::fullscreen_app() && !self.war.as_ref().is_some_and(|w| w.focused);
             // só confere com ele na tela: escondido, o aviso espera ele voltar (até uma hora)
             if self.cfg.ponto && !self.cfg.paused && !self.fullscreen && self.duel.is_none() {
                 if let Some(text) = self.ponto.tick(local_now(), now) {
@@ -1487,6 +1521,9 @@ impl App {
         if !visible && self.watch.is_some() {
             self.end_watch(None, now);
         }
+        if !visible && self.war.is_some() {
+            self.end_war(None, now);
+        }
         if !visible {
             // escondido (pausa, tela cheia): visitantes não ficam presos aqui, voltam para casa
             if !self.guests.is_empty() {
@@ -1508,6 +1545,15 @@ impl App {
         if now - self.last_windows >= 300 {
             self.last_windows = now;
             self.desk.refresh();
+        }
+
+        if self.war.is_some() {
+            self.expire_duel_invites(now);
+            self.run_war(now);
+            if self.war.is_some() {
+                self.set_timer(16);
+                return;
+            }
         }
 
         let has_peers = self.lan.as_ref().is_some_and(|l| !l.peers().is_empty());
@@ -1636,6 +1682,10 @@ impl App {
                 d.ring.focus();
                 return;
             }
+        }
+        if let Some(w) = self.war.as_ref().filter(|w| w.win.hwnd == hwnd) {
+            w.win.focus();
+            return;
         }
         // lutando: o clique é torcida (o próximo golpe dele fica mais forte)
         if let Some(fight) = self.fight.as_mut() {
@@ -2167,6 +2217,8 @@ impl App {
     fn duel_busy(&self) -> Option<&'static str> {
         if self.duel.is_some() {
             Some("já tô num duelo!")
+        } else if self.war.is_some() {
+            Some("tô no meio da guerra! 💣")
         } else if self.watch.is_some() {
             Some("tô assistindo um duelo! 🍿")
         } else if self.away.is_some() || self.home.sim.is_away() {
@@ -2502,9 +2554,178 @@ impl App {
         }
     }
 
+    /* ---------- Guerra de Clawds ---------- */
+
+    /// Menu: 3 contra 3 por turnos contra o computador, em cima das janelas abertas.
+    fn start_war(&mut self, level: war::Level) {
+        let now = self.now();
+        if let Some(why) = self.duel_busy() {
+            self.home.sim.say(why, now);
+            return;
+        }
+        let Some(win) = WarWin::new(CLASS) else { return };
+        self.fight_wait = None;
+        self.end_play(now);
+        unsafe {
+            if GetCapture() == self.home.hwnd {
+                ReleaseCapture();
+            }
+        }
+        let (w, h) = self.home.sim.size();
+        let work = self.desk.work_area(self.home.sim.x + w / 2.0, self.home.sim.feet - h / 2.0);
+        // monitor enorme: usa o meio dele (o campo inteiro é redesenhado a cada quadro)
+        let (width, height) = (work.width().min(2560.0), work.height().min(1440.0));
+        let scale = ((width / 560.0).round() as i32).max(2);
+        let (cols, rows) = (width as i32 / scale, height as i32 / scale);
+        let left = (work.left + (work.width() - (cols * scale) as f32) / 2.0).round();
+        let top = work.bottom - (rows * scale) as f32;
+        let arena = Rect::new(left, top, left + (cols * scale) as f32, work.bottom);
+
+        let mine = if self.cfg.skin == sprite::Skin::Gold { 0xffe8b923 } else { self.cfg.body() };
+        let foe = sprite::PALETTE.iter().copied().find(|&c| c != mine).unwrap_or(sprite::PALETTE[0]);
+        let foe_kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
+        let sides = [
+            field::Side { name: self.cfg.name.clone(), color: mine, kind: self.cfg.kind, skin: self.cfg.skin },
+            field::Side { name: "Computador".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None },
+        ];
+        let seed = now ^ self.lan_id.rotate_left(23);
+        self.desk.refresh();
+        let game = War::new(cols, rows, war::ledges(&self.window_rects(), &arena, scale as f32), seed);
+        self.home.sim.hush();
+        self.war = Some(WarRun {
+            field: Field::new(&game, scale),
+            game,
+            bot: war::Bot::new(level, seed),
+            canvas: Canvas::new(1, 1),
+            win,
+            text: GdiText::with_cache(48),
+            sides,
+            keys: war::Input::default(),
+            arena,
+            scale,
+            at: now,
+            drawn_at: 0,
+            focused: true,
+        });
+        self.sync_own();
+        self.run_war(now);
+        if let Some(w) = &self.war {
+            w.win.focus();
+        }
+        self.set_timer(16);
+    }
+
+    /// As janelas abertas, da mais da frente para a mais de trás.
+    fn window_rects(&self) -> Vec<Rect> {
+        self.desk.windows().iter().map(|w| w.rect).collect()
+    }
+
+    /// Um quadro da guerra. Os Clawds da tela somem enquanto isso (e os visitantes vão para casa).
+    fn run_war(&mut self, now: u64) {
+        if !self.guests.is_empty() {
+            for guest in std::mem::take(&mut self.guests) {
+                self.send_guest_home(&guest, PLAIN_EXIT, now);
+            }
+            self.sync_own();
+        }
+        // no meio da guerra ele não sai para visitar ninguém
+        self.home.sim.online = false;
+        self.home.hide();
+        for t in self.toys.iter_mut() {
+            t.hide();
+        }
+        let wins = self.window_rects();
+        let Some(w) = self.war.as_mut() else { return };
+        w.focused = unsafe { GetForegroundWindow() } == w.win.hwnd;
+        if !w.focused {
+            w.keys = war::Input::default();
+        }
+        // fecharam ou mexeram numa janela: quem estava em cima cai
+        w.game.world.ledges = war::ledges(&wins, &w.arena, w.scale as f32);
+        // sem o teclado, o jogo espera (travou um pouco: não tenta recuperar tudo)
+        w.at = if w.focused { w.at.max(now.saturating_sub(100)) } else { now };
+        while w.at + war::STEP_MS <= now {
+            w.at += war::STEP_MS;
+            // quem comanda: você (time 0) ou o computador
+            let input = if w.game.acting().team == 0 { w.keys } else { w.bot.input(&w.game) };
+            w.keys.weapon = None;
+            w.game.step(input);
+        }
+        for n in w.game.noises.drain(..) {
+            self.sfx = Some(match n {
+                war::Noise::Shot => crate::sound::Sound::Shot,
+                war::Noise::Boom => crate::sound::Sound::Boom,
+                war::Noise::Splash => crate::sound::Sound::Splash,
+                war::Noise::Over => crate::sound::Sound::Record,
+            });
+        }
+        // 30 quadros por segundo bastam, e o campo é grande
+        if now >= w.drawn_at + 30 {
+            w.drawn_at = now;
+            let info = field::Info { sides: &w.sides, focused: w.focused, note: self.home.sim.speech(now) };
+            w.field.draw(&mut w.canvas, &mut w.game, &info, &mut w.text);
+            w.win.show(&w.canvas, w.arena.left as i32, w.arena.top as i32);
+        }
+        if now - self.last_topmost >= 2000 {
+            self.last_topmost = now;
+            w.win.keep_on_top();
+        }
+        let done = w.game.finished();
+        if let Some(s) = self.sfx.take() {
+            self.play(s);
+        }
+        if let Some(winner) = done {
+            let line = match winner {
+                Some(0) => "vencemos a guerra! 🏆",
+                Some(_) => "o computador ganhou a guerra… revanche!",
+                None => "não sobrou ninguém! 💥",
+            };
+            self.end_war(Some(line), now);
+        }
+    }
+
+    /// Acabou (ou desistiu): fecha o campo e o seu Clawd volta para a tela.
+    fn end_war(&mut self, line: Option<&str>, now: u64) {
+        if self.war.take().is_none() {
+            return;
+        }
+        self.sync_own();
+        if let Some(line) = line {
+            self.home.sim.say(line, now);
+        }
+    }
+
+    fn war_key(&mut self, vk: u16, down: bool) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        let now = self.now();
+        let Some(w) = self.war.as_mut() else { return false };
+        let k = &mut w.keys;
+        match vk {
+            VK_ESCAPE => {
+                if down {
+                    self.end_war(Some("saí da guerra"), now);
+                }
+            }
+            VK_LEFT | VK_A => k.left = down,
+            VK_RIGHT | VK_D => k.right = down,
+            VK_UP | VK_W => k.up = down,
+            VK_DOWN | VK_S => k.down = down,
+            VK_RETURN => k.jump = down,
+            VK_SPACE => k.fire = down,
+            VK_P => k.skip = down,
+            VK_1..=VK_4 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
+            VK_NUMPAD1..=VK_NUMPAD4 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
+            _ => return false,
+        }
+        true
+    }
+
     /// Tecla no ringue. Devolve se era do jogo.
     fn duel_key(&mut self, hwnd: HWND, vk: u16, down: bool) -> bool {
         let now = self.now();
+        if self.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd) {
+            return self.war_key(vk, down);
+        }
         if self.watch.as_ref().is_some_and(|w| w.ring.hwnd == hwnd) {
             if down && vk == windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE {
                 self.end_watch(Some("parei de assistir".into()), now);
@@ -3332,6 +3553,10 @@ impl App {
                     away.recalled_at.get_or_insert(now);
                 }
             }
+            cmd::WAR_EASY => self.start_war(war::Level::Easy),
+            cmd::WAR_NORMAL => self.start_war(war::Level::Normal),
+            cmd::WAR_HARD => self.start_war(war::Level::Hard),
+            cmd::WAR_QUIT => self.end_war(Some("saí da guerra"), now),
             cmd::PRACTICE => self.practice(1),
             cmd::PRACTICE3 => self.practice(3),
             cmd::PRACTICE5 => self.practice(5),
@@ -3970,6 +4195,7 @@ fn show_menu() {
         away: bool,
         fighting: bool,
         dueling: bool,
+        warring: bool,
         duel_blocked: bool,
         people: Vec<Person>,
     }
@@ -3983,6 +4209,7 @@ fn show_menu() {
         away: a.away.is_some(),
         fighting: a.fight.is_some(),
         dueling: a.duel.is_some(),
+        warring: a.war.is_some(),
         duel_blocked: a.duel_busy().is_some() || a.duel_out.is_some(),
         people: a.people(),
     }) else {
@@ -4010,6 +4237,16 @@ fn show_menu() {
             item(practice, MF_STRING, cmd::PRACTICE5, "Melhor de 5");
             let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
             item(menu, MF_POPUP | blocked, practice as usize, "Treinar luta");
+        }
+        if st.warring {
+            item(menu, MF_STRING, cmd::WAR_QUIT, "Sair da guerra (Esc)");
+        } else {
+            let levels = CreatePopupMenu();
+            item(levels, MF_STRING, cmd::WAR_EASY, "Fácil");
+            item(levels, MF_STRING, cmd::WAR_NORMAL, "Normal");
+            item(levels, MF_STRING, cmd::WAR_HARD, "Difícil");
+            let blocked = if st.duel_blocked { MF_GRAYED } else { 0 };
+            item(menu, MF_POPUP | blocked, levels as usize, "Guerra de Clawds 💣");
         }
         if st.online {
             let colleagues = CreatePopupMenu();
@@ -4514,7 +4751,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEACTIVATE => {
             // o ringue do duelo pega o foco (é por ele que chegam as teclas); os Clawds, não
-            if with_app(|a| a.duel.as_ref().is_some_and(|d| d.ring.hwnd == hwnd) || a.watch.as_ref().is_some_and(|w| w.ring.hwnd == hwnd)) == Some(true) {
+            if with_app(|a| a.duel.as_ref().is_some_and(|d| d.ring.hwnd == hwnd) || a.watch.as_ref().is_some_and(|w| w.ring.hwnd == hwnd) || a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) {
                 return MA_ACTIVATE as LRESULT;
             }
             return MA_NOACTIVATE as LRESULT;
