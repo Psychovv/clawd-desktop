@@ -74,9 +74,13 @@ pub struct Config {
     pub counts: [u32; 7],
     /// Conquistas já ganhas (ids de `achievements::ALL`).
     pub achieved: Vec<String>,
-    /// Guerra: mapa (0 = sorteado) e tamanho da janela (0 a 2).
+    /// Guerra: mapa (0 = sorteado) e tamanho da janela (0 a 2, ou `WAR_CUSTOM`).
     pub war_map: u8,
     pub war_size: u8,
+    /// O tamanho que você deu puxando as bordas: largura, altura e zoom.
+    pub war_view: [i32; 3],
+    /// Canto de cima, à direita, da janela da guerra.
+    pub war_at: Option<(i32, i32)>,
     /// Regras da partida, nomes do time e o melhor placar no mapa do dia (e de que dia, AAAAMMDD).
     pub war_rules: crate::war::Rules,
     pub war_names: [String; crate::war::MAX_TEAM],
@@ -85,6 +89,9 @@ pub struct Config {
     /// Resumo do dia dos agentes (`summary::Day::save`).
     pub agent_day: String,
 }
+
+/// `Config::war_size` quando o tamanho é o de `Config::war_view`.
+pub const WAR_CUSTOM: u8 = 3;
 
 /// Posições em `Config::counts`.
 pub mod count {
@@ -149,10 +156,16 @@ impl Config {
             },
             achieved: v["achieved"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             war_map: v["war_map"].as_u64().unwrap_or(0).min(crate::panel::WAR_DAILY as u64) as u8,
-            war_size: v["war_size"].as_u64().unwrap_or(1).min(2) as u8,
+            war_size: v["war_size"].as_u64().unwrap_or(1).min(WAR_CUSTOM as u64) as u8,
+            war_view: [(0, 620, 100_000), (1, 414, 100_000), (2, 2, 8)].map(|(i, or, max)| v["war"]["view"][i].as_i64().unwrap_or(or).clamp(1, max) as i32),
+            war_at: {
+                let n = |i: usize| v["war"]["at"][i].as_i64().map(|n| n.clamp(-100_000, 100_000) as i32);
+                n(0).zip(n(1))
+            },
             war_rules: crate::war::Rules::from_picks(v["war"]["rules"].as_array().into_iter().flatten().map(|n| n.as_u64().unwrap_or(u64::MAX))),
             war_names: std::array::from_fn(|i| crate::net::clean(v["war"]["names"][i].as_str().unwrap_or(""), crate::war::MAX_NAME)),
-            daily: v["war"]["daily"].as_u64().unwrap_or(0).min(1_000_000) as u32,
+            // recorde feito com outras regras não conta
+            daily: v["war"]["daily"].as_u64().filter(|_| v["war"]["v"] == crate::net::WAR_VERSION).unwrap_or(0).min(1_000_000) as u32,
             daily_day: v["war"]["daily_day"].as_u64().unwrap_or(0).min(99_999_999) as u32,
             agent_day: v["agent_day"].as_str().unwrap_or("").to_string(),
             collection: {
@@ -178,7 +191,7 @@ impl Config {
         let _ = std::fs::create_dir_all(crate::app_dir());
         let r = &self.record;
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak, "titles": r.titles, "war_wins": r.war_wins, "war_losses": r.war_losses, "war_practice": r.war_practice });
-        let war = json!({ "rules": self.war_rules.picks(), "names": self.war_names, "daily": self.daily, "daily_day": self.daily_day });
+        let war = json!({ "rules": self.war_rules.picks(), "names": self.war_names, "daily": self.daily, "daily_day": self.daily_day, "v": crate::net::WAR_VERSION, "view": self.war_view, "at": self.war_at.map(|(x, y)| [x, y]) });
         let v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best, "castle": self.castle, "castle_level": self.castle_level, "castle_day": self.castle_day, "troll": self.troll, "sounds": self.sounds, "counts": self.counts, "achieved": self.achieved, "agent_day": self.agent_day, "war_map": self.war_map, "war_size": self.war_size, "war": war });
         let _ = crate::store::replace(&Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }

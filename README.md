@@ -360,7 +360,9 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 
 **A janelinha**
 
-- Arraste pela barra de cima. Os tamanhos P, M e G ficam na aba **Guerra**.
+- Arraste pela barra de cima. Puxe qualquer **borda ou canto** para mudar o tamanho na hora: aparece mais mapa.
+- **Clique duplo na barra** enche o monitor (de novo, volta). **Ctrl + roda do mouse** aproxima e afasta o mapa.
+- Ela lembra o tamanho, o zoom e o lugar. P, M e G, na aba **Guerra**, continuam como atalhos.
 - **H** (ou o **–**) recolhe numa tirinha que diz de quem é a vez. Clique nela para abrir de novo.
 - Clicou em outra janela? Ela fica mais apagada e, contra o robô, o jogo **pausa** até você voltar.
 - O mapa é bem maior que a janela: a câmera segue a ação, e o minimapa mostra o resto. Arraste o mapa (ou clique no
@@ -385,13 +387,19 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | --- | --- |
 | **A / D** (ou ← →) | andar |
 | **W / S** (ou ↑ ↓) | mirar |
-| **Enter** | pular |
+| **Enter** | pular para a frente |
+| **Enter duas vezes** | mortal para trás: o pulo mais alto, para subir paredões de costas |
+| **Backspace** | pulo reto, para cima |
 | **Espaço** | segurar dá força, soltar atira |
 | **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
 | **1 a 9, 0, -, =, F, V e C** (ou clique na barra) | trocar de arma |
-| **P** | passar a vez |
+| **P** (duas vezes) | passar a vez |
 | **H** | recolher |
-| **Esc** | sair |
+| **Esc** (duas vezes) | sair |
+
+- Um toque em A ou D só vira o Clawd; segurando, ele pega o passo. Ladeira é mais devagar.
+- Encostado num degrau, o pulo guarda o embalo e sobe.
+- Depois do tiro você tem **3 segundos para fugir** (se ficar parado, a vez passa logo). Quem se machucou não foge.
 
 | Arma | Como é |
 | --- | --- |
@@ -438,7 +446,7 @@ explodem quando alguém chega perto) e **barris** (explodem com qualquer explos�
 **Chamar para a Guerra de Clawds**. Ele tem 30 segundos para aceitar. Cada um joga na sua janelinha, no mesmo mapa.
 
 - Aqui o jogo **não pausa**: recolhida, a tirinha conta quanto falta da sua vez.
-- Sair no meio (Esc, pausar o Clawd) conta como derrota e dá a vitória para o outro. Seis segundos sem conexão e a
+- Sair no meio (Esc duas vezes, pausar o Clawd) conta como derrota e dá a vitória para o outro. Seis segundos sem conexão e a
   guerra acaba sem contar.
 - Os dois precisam estar com a versão nova do Clawd.
 

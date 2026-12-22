@@ -38,13 +38,13 @@ fn over(dst: u32, src: u32) -> u32 {
     if sa == 0 {
         return dst;
     }
+    // dois canais por conta; `(v + 1 + v / 256) / 256` é `v / 255` exato para estes valores
     let inv = 255 - sa;
-    let ch = |shift: u32| {
-        let s = (src >> shift) & 0xff;
-        let d = (dst >> shift) & 0xff;
-        (s + (d * inv + 127) / 255).min(255) << shift
+    let pair = |d: u32| {
+        let v = (d & 0xff00ff) * inv + 0x7f007f;
+        ((v + 0x010001 + ((v >> 8) & 0xff00ff)) >> 8) & 0xff00ff
     };
-    ch(24) | ch(16) | ch(8) | ch(0)
+    src + (pair(dst) | pair(dst >> 8) << 8)
 }
 
 impl Canvas {
@@ -262,6 +262,19 @@ mod tests {
         // pedaço fora da tela não quebra
         d.fill_round(-30.0, -30.0, 3.0, 50.0, 6.0, 0x80ff0000);
         d.fill_round(100.0, 0.0, 120.0, 4.0, 2.0, 0xffff0000);
+    }
+
+    /// A conta de dois canais por vez dá o mesmo que a de um por um.
+    #[test]
+    fn blending_is_exact() {
+        for a in 0..=255u32 {
+            for d in 0..=255u32 {
+                let s = a / 2;
+                let got = over(0xff000000 | d << 16 | (255 - d) << 8 | d, a << 24 | s << 16 | a << 8 | s);
+                let want = |s: u32, d: u32| s + (d * (255 - a) + 127) / 255;
+                assert_eq!(got, want(a, 255) << 24 | want(s, d) << 16 | want(a, 255 - d) << 8 | want(s, d), "{a} {d}");
+            }
+        }
     }
 
     #[test]

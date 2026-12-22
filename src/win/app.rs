@@ -553,8 +553,6 @@ struct App {
     war_page: u8,
     /// Placar do mapa do dia dos colegas que apareceram hoje: (dia, [(quem, nome, pontos)]).
     war_scores: (u32, Vec<(u64, String, u32)>),
-    /// Onde você deixou a janelinha da guerra (canto de cima, à direita).
-    war_at: Option<(i32, i32)>,
     /// Convite que chegou: (de quem, visual, prazo, o que ofereceu).
     war_in: Option<(u64, Option<net::Look>, u64, net::WarOffer)>,
     /// Torneio, quando começa a próxima luta (0 = esperando a atual) e contra quem é a luta
@@ -850,7 +848,6 @@ pub fn run() {
             watch: None,
             war: None,
             war_out: None,
-            war_at: None,
             war_page: 0,
             war_scores: (0, Vec::new()),
             war_in: None,
@@ -1749,8 +1746,8 @@ impl App {
 
     fn mouse_up(&mut self, hwnd: HWND) {
         let now = self.now();
-        if let Some(w) = self.war.as_mut().filter(|w| w.win.hwnd == hwnd) {
-            w.drag = WarDrag::None;
+        if self.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd) {
+            self.war_mouse_up();
             return;
         }
         if let Some(t) = self.toys.iter_mut().find(|t| t.hwnd == hwnd) {
@@ -4698,6 +4695,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 SetCursor(cursor);
                 return 1;
             }
+            if let Some(Some(cursor)) = with_app(|a| a.war_cursor(hwnd)) {
+                SetCursor(cursor);
+                return 1;
+            }
+        }
+        WM_MOUSEWHEEL if with_app(|a| a.war.as_ref().is_some_and(|w| w.win.hwnd == hwnd)) == Some(true) => {
+            // com Ctrl: aproxima e afasta o mapa
+            if wp & 0x0008 != 0 {
+                with_app(|a| a.war_zoom((wp >> 16) as u16 as i16 > 0));
+            }
+            return 0;
         }
         WM_LBUTTONDOWN => {
             with_app(|a| a.mouse_down(hwnd, loword(lp), hiword(lp)));

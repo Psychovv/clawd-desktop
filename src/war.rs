@@ -9,6 +9,7 @@
 //! dos pés.
 
 pub mod daily;
+mod moves;
 mod news;
 mod rules;
 mod stunt;
@@ -44,7 +45,6 @@ const SETTLE_MAX_MS: u64 = 9000;
 const TIDE_STEP: f32 = 9.0;
 
 const GRAVITY: f32 = 320.0;
-const WALK: f32 = 34.0;
 const JUMP_VX: f32 = 62.0;
 const JUMP_VY: f32 = 138.0;
 /// Degrau que dá para subir ou descer andando.
@@ -255,6 +255,8 @@ pub struct Input {
     pub up: bool,
     pub down: bool,
     pub jump: bool,
+    /// Pulo reto, para cima.
+    pub hop: bool,
     pub fire: bool,
     pub skip: bool,
     pub weapon: Option<Weapon>,
@@ -309,6 +311,9 @@ pub struct Fighter {
     pub walking: bool,
     /// Levou pancada até quando (ms do jogo).
     pub hurt_until: u64,
+    /// Dando um mortal desde quando, e quando tocou o chão (para o desenho).
+    pub flip_at: Option<u64>,
+    pub landed_at: u64,
 }
 
 impl Fighter {
@@ -418,6 +423,8 @@ pub enum Fx {
     Warp,
     /// O avião do ataque aéreo passando.
     Plane,
+    /// Poeira do pulo e da queda.
+    Dust,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -485,6 +492,9 @@ pub struct War {
     /// Velocidade do tiro mais forte.
     force: f32,
     pub phase: Phase,
+    /// Depois do tiro: até quando dá para fugir.
+    pub retreat: u64,
+    gait: moves::Gait,
     /// De quem é a vez.
     pub active: usize,
     pub turn: u32,
@@ -543,6 +553,8 @@ impl War {
             holes: Vec::new(),
             force: SHOT * map.gravity().sqrt(),
             phase: Phase::Flying,
+            retreat: 0,
+            gait: moves::Gait::default(),
             active: 0,
             turn: 0,
             turn_at: 0,
@@ -611,6 +623,8 @@ impl War {
                 aim: 35.0,
                 walking: false,
                 hurt_until: 0,
+                flip_at: None,
+                landed_at: 0,
             });
         }
     }
@@ -842,10 +856,9 @@ impl War {
         self.effects.retain(|e| now < e.at + FX_MS);
         if let Phase::Turn { until } = self.phase {
             self.play(input, until);
-        }
-        // largou a dinamite: corre!
-        if self.phase == Phase::Flying && self.shells.iter().any(|s| s.weapon == Weapon::Dynamite) {
-            self.steer(input);
+        } else if self.phase == Phase::Flying {
+            // já atirou: corre!
+            self.flee(input);
         }
         self.prev = input;
         for i in 0..self.fighters.len() {
@@ -857,7 +870,7 @@ impl War {
         match self.phase {
             // caiu na água ou se machucou na própria vez: acabou a vez
             Phase::Turn { .. } if !self.acting().alive || self.acting().hurt_until > now => self.settle(),
-            Phase::Flying if self.shells.is_empty() => self.settle(),
+            Phase::Flying if self.shells.is_empty() && !self.fleeing() => self.settle(),
             Phase::Settle { since, calm } => self.count_damage(since, calm),
             _ => {}
         }
@@ -947,11 +960,11 @@ impl War {
                     let k = k as f32;
                     self.shells.push(Shell { y: -8.0 - 13.0 * k, vy: 130.0, ..Shell::new(Weapon::Bomb, x + dir * (k - 2.0) * 17.0, i) });
                 }
-                self.phase = Phase::Flying;
+                self.start_retreat();
             }
             _ => {
                 self.shells.push(Shell { y: -20.0, vy: 60.0, ..Shell::new(self.weapon, x, i) });
-                self.phase = Phase::Flying;
+                self.start_retreat();
             }
         }
     }
@@ -1002,46 +1015,6 @@ impl War {
         self.jet = (left > 0.0).then_some(left);
     }
 
-    /// Andar e pular de quem está jogando.
-    fn steer(&mut self, input: Input) {
-        if let Some(left) = self.drill {
-            self.bore(input, left);
-            return;
-        }
-        if let Some(fuel) = self.jet {
-            self.fly_jet(input, fuel);
-        }
-        if let Some(rope) = self.rope {
-            self.swing(input, rope);
-        }
-        let f = &mut self.fighters[self.active];
-        f.walking = false;
-        if !f.grounded && self.throws > 0 && input.left != input.right {
-            // no ar entre uma corda e outra: vira para mirar
-            f.dir = if input.right { 1.0 } else { -1.0 };
-        }
-        if f.grounded {
-            if input.jump && !self.prev.jump {
-                f.vx = JUMP_VX * f.dir;
-                f.vy = -JUMP_VY;
-                f.grounded = false;
-            } else if input.left != input.right {
-                f.dir = if input.right { 1.0 } else { -1.0 };
-                f.walking = true;
-                self.walk(self.active);
-            }
-        }
-    }
-
-    fn walk(&mut self, i: usize) {
-        let f = &self.fighters[i];
-        if let Some((x, y)) = step_along(&self.world, f.x, f.y, f.dir * WALK * DT) {
-            let f = &mut self.fighters[i];
-            f.x = x;
-            f.y = y;
-        }
-    }
-
     fn fire(&mut self, power: f32) {
         self.charge = None;
         self.noises.push(Noise::Shot);
@@ -1054,7 +1027,7 @@ impl War {
         if self.weapon == Weapon::Shove {
             self.tally.fired = true;
             self.shove(i);
-            self.settle();
+            self.start_retreat();
             return;
         }
         self.spend();
@@ -1074,7 +1047,7 @@ impl War {
             _ => self.tally.fired = true,
         }
         self.shells.push(shot(&f, i, self.weapon, power, self.force));
-        self.phase = Phase::Flying;
+        self.start_retreat();
     }
 
     /// Empurra quem estiver colado na frente (amigo também!).
@@ -1194,7 +1167,10 @@ impl War {
         for _ in 0..steps {
             if f.vx != 0.0 {
                 if self.world.blocked(f.x + sx, f.y) && !self.world.blocked(f.x, f.y) {
-                    f.vx = 0.0;
+                    // quem está pulando guarda o embalo: passou da quina, sobe
+                    if i != self.active || f.vy > moves::CLING {
+                        f.vx = 0.0;
+                    }
                 } else {
                     f.x += sx;
                 }
@@ -1227,12 +1203,17 @@ impl War {
                     f.vx = 0.0;
                     f.vy = 0.0;
                     f.grounded = true;
+                    f.landed_at = self.now;
                 }
+                f.flip_at = None;
                 break;
             }
             f.y = y;
         }
         let (x, y) = (f.x, f.y);
+        if crash > 100.0 {
+            self.effect(Fx::Dust, x, y);
+        }
         if crash > SAFE_FALL {
             self.hurt(i, ((crash - SAFE_FALL) / 6.0).ceil() as i32);
         }
@@ -1498,6 +1479,8 @@ pub struct Bot {
     ideas: Vec<Stunt>,
     best: Option<(f32, Stunt)>,
     stunt: Option<Stunt>,
+    /// Subindo um paredão com o mortal.
+    scale: Option<moves::Scale>,
     /// Já pensou nas manobras nesta vez.
     mused: bool,
     ready_at: u64,
@@ -1506,7 +1489,7 @@ pub struct Bot {
 
 impl Bot {
     pub fn new(level: Level, seed: u64) -> Bot {
-        Bot { rng: Rng::new(seed ^ 0x5eed), level, turn: 0, plan: None, walk_until: 0, walks: 0, hid: 0, ideas: Vec::new(), best: None, stunt: None, mused: false, ready_at: 0, stuck: (0.0, 0) }
+        Bot { rng: Rng::new(seed ^ 0x5eed), level, turn: 0, plan: None, walk_until: 0, walks: 0, hid: 0, ideas: Vec::new(), best: None, stunt: None, scale: None, mused: false, ready_at: 0, stuck: (0.0, 0) }
     }
 
     /// O que o computador aperta agora.
@@ -1523,7 +1506,7 @@ impl Bot {
             self.plan = None;
             self.walks = 0;
             self.walk_until = 0;
-            (self.stunt, self.best, self.mused) = (None, None, false);
+            (self.stunt, self.best, self.mused, self.scale) = (None, None, false, None);
             self.ideas.clear();
             // pensa um pouco, para dar para ver de quem é a vez
             self.ready_at = war.now + 900 + (self.rng.next() * 700.0) as u64;
@@ -1538,6 +1521,12 @@ impl Bot {
             }
             self.stunt = None;
             return input;
+        }
+        if let Some(scale) = self.scale.as_mut() {
+            match scale.input(war) {
+                Some(input) => return input,
+                None => self.scale = None,
+            }
         }
         let me = war.acting();
         if war.now < self.ready_at || !me.grounded {
@@ -1623,7 +1612,7 @@ impl Bot {
         let (Some(s), Some(plan)) = (war.shells.first(), self.plan) else { return input };
         match s.weapon {
             Weapon::Bird => input.fire = plan.dive.is_some_and(|at| s.age + STEP_MS >= at),
-            Weapon::Dynamite => {
+            Weapon::Dynamite | Weapon::Grenade => {
                 let me = war.acting();
                 let away = -plan.dir;
                 if (me.x - s.x).abs() < 60.0 && safe_run(war, me, away, 8.0) {
@@ -1666,6 +1655,10 @@ impl Bot {
         input.left = !input.right;
         if war.now > self.stuck.1 + 300 {
             if (me.x - self.stuck.0).abs() < 2.0 && ground(20.0) {
+                self.scale = moves::Scale::new(war, me, dir);
+                if self.scale.is_some() {
+                    return Input::default();
+                }
                 input.jump = true;
             }
             self.stuck = (me.x, war.now);
@@ -2051,6 +2044,203 @@ mod tests {
         assert!(!war.acting().grounded && war.acting().y < 190.0);
         run(&mut war, 80, none());
         assert!(war.acting().grounded && war.acting().hp == MAX_HP, "pular não machuca");
+    }
+
+    /// Um pulo num degrau de altura `h`, a `gap` pixels dele. Subiu?
+    fn climbs(h: i32, gap: i32) -> bool {
+        let mut war = flat();
+        war.world.land.rect(300, 200 - h, 200, h, 1);
+        war.fighters[0].x = (300 - HALF - 1 - gap) as f32;
+        war.step(Input { jump: true, ..none() });
+        run(&mut war, 80, none());
+        assert!(war.acting().grounded);
+        war.acting().y == (200 - h) as f32
+    }
+
+    #[test]
+    fn a_jump_next_to_a_step_climbs_it() {
+        for h in [5, 10, 15, 20, 25] {
+            for gap in [0, 2, 8, 16, 24] {
+                assert!(climbs(h, gap), "degrau de {h} a {gap}");
+            }
+        }
+        assert!(!climbs(35, 4));
+    }
+
+    /// Aperta Enter, espera `wait` passos e aperta de novo; devolve (altura, quanto andou).
+    fn double(war: &mut War, wait: usize) -> (f32, f32) {
+        let (x, y) = (war.acting().x, war.acting().y);
+        let jump = Input { jump: true, ..none() };
+        war.step(jump);
+        run(war, wait, none());
+        war.step(jump);
+        let mut top = y;
+        for _ in 0..200 {
+            war.step(none());
+            top = top.min(war.acting().y);
+        }
+        assert!(war.acting().grounded && war.acting().hp == MAX_HP && war.acting().flip_at.is_none());
+        (y - top, war.acting().x - x)
+    }
+
+    #[test]
+    fn two_enters_make_a_backflip_as_high_no_matter_how_fast() {
+        for map in [Map::Isles, Map::Moon] {
+            let results: Vec<(f32, f32)> = [1, 5, 9, 13]
+                .map(|wait| {
+                    let mut war = flat();
+                    war.world.gravity = GRAVITY * map.gravity();
+                    war.fighters[0].x = 200.0;
+                    double(&mut war, wait)
+                })
+                .to_vec();
+            for (up, along) in &results {
+                let want = 190.0 * 190.0 / (2.0 * GRAVITY * map.gravity());
+                assert!((up - want).abs() < 4.0, "{map:?} {results:?}");
+                assert!((*along + 28.0 / map.gravity()).abs() < 8.0, "{map:?} {results:?}");
+            }
+        }
+        // devagar demais: é só outro pedido de pulo, e não vira mortal
+        let mut war = flat();
+        assert!(double(&mut war, 25).1 > 40.0);
+    }
+
+    #[test]
+    fn the_straight_jump_goes_up_and_lands_in_place() {
+        let mut war = flat();
+        war.step(Input { hop: true, ..none() });
+        let mut top = 200.0f32;
+        for _ in 0..90 {
+            war.step(none());
+            top = top.min(war.acting().y);
+        }
+        assert!((36.0..44.0).contains(&(200.0 - top)), "{top}");
+        assert!(war.acting().grounded && war.acting().x == 60.0);
+    }
+
+    #[test]
+    fn a_tap_only_turns_and_the_walk_speeds_up_and_brakes() {
+        let mut war = flat();
+        let left = Input { left: true, ..none() };
+        run(&mut war, 4, left);
+        assert!(war.acting().dir == -1.0 && war.acting().x == 60.0);
+        run(&mut war, 4, none());
+        war.fighters[0].x = 300.0;
+        run(&mut war, 63, left);
+        let far = 300.0 - war.acting().x;
+        assert!((36.0..43.0).contains(&far), "{far}");
+        let x = war.acting().x;
+        run(&mut war, 10, none());
+        assert!((0.1..3.0).contains(&(x - war.acting().x)), "freia logo");
+    }
+
+    #[test]
+    fn braking_never_slides_off_the_edge() {
+        for x in 0..12 {
+            let mut war = flat();
+            war.world.land = Land::empty(W, H);
+            war.world.land.rect(0, 200, 120, 20, 1);
+            war.fighters[0].x = 100.0;
+            run(&mut war, 18 + x, Input { right: true, ..none() });
+            if war.acting().grounded {
+                run(&mut war, 20, none());
+                assert!(war.acting().grounded, "{x}: {:?}", war.acting());
+            }
+        }
+    }
+
+    #[test]
+    fn slopes_are_slower() {
+        let up = |slope: i32| {
+            let mut war = flat();
+            for x in 70..200 {
+                let t = ((x - 70) * slope).min(150);
+                war.world.land.rect(x, 200 - t, 1, t, 1);
+            }
+            run(&mut war, 90, Input { right: true, ..none() });
+            war.acting().x - 60.0
+        };
+        assert!(up(0) > up(1) * 1.2 && up(1) > up(3) * 1.2, "{} {} {}", up(0), up(1), up(3));
+        assert!(up(3) > 10.0);
+    }
+
+    #[test]
+    fn jumps_asked_a_little_late_or_early_still_work() {
+        // já saiu da beirada
+        let mut war = flat();
+        war.world.land = Land::empty(W, H);
+        war.world.land.rect(0, 200, 90, 20, 1);
+        war.world.land.rect(100, 260, 300, 20, 1);
+        while war.acting().grounded {
+            war.step(Input { right: true, ..none() });
+        }
+        run(&mut war, 2, none());
+        war.step(Input { jump: true, ..none() });
+        assert!(war.acting().vy < -100.0);
+        // ainda não tocou o chão
+        let mut war = flat();
+        war.step(Input { hop: true, ..none() });
+        while war.acting().vy < 130.0 {
+            war.step(none());
+        }
+        war.step(Input { hop: true, ..none() });
+        assert!(war.acting().vy > 0.0);
+        run(&mut war, 9, none());
+        assert!(war.acting().vy < 0.0, "pulou de novo ao tocar o chão");
+        // longe do chão e muito tempo depois da beirada: nada
+        let mut war = flat();
+        war.fighters[0].y = 60.0;
+        war.fighters[0].grounded = false;
+        run(&mut war, 20, none());
+        war.step(Input { jump: true, ..none() });
+        assert!(war.acting().vy > 0.0);
+    }
+
+    #[test]
+    fn after_the_shot_there_is_time_to_run_but_not_forever() {
+        let shot = |after: Input| {
+            let mut war = flat();
+            war.fighters[0].aim = 60.0;
+            throw(&mut war, Weapon::Bazooka, 30);
+            let turn = war.turn;
+            let mut n = 0;
+            while war.phase == Phase::Flying {
+                war.step(after);
+                n += 1;
+            }
+            assert_eq!(war.turn, turn);
+            (n as u64 * STEP_MS, war.fighters[0].x)
+        };
+        let (still, x) = shot(none());
+        let (ran, far) = shot(Input { right: true, ..none() });
+        assert_eq!(x, 60.0);
+        assert!(far > 150.0 && ran <= moves::RETREAT_MS + 100, "{far} {ran}");
+        assert!(still + 300 < ran, "parado, a vez acaba com o tiro: {still} {ran}");
+        // quem se machucou não foge
+        let mut war = flat();
+        throw(&mut war, Weapon::Bazooka, 30);
+        war.hurt(0, 5);
+        let x = war.fighters[0].x;
+        run(&mut war, 30, Input { right: true, ..none() });
+        assert_eq!(war.fighters[0].x, x);
+    }
+
+    #[test]
+    fn the_robot_climbs_a_tall_wall_with_a_backflip() {
+        let mut war = flat();
+        war.world.land.rect(100, 155, 400, 45, 1);
+        for f in war.fighters.iter_mut().skip(1) {
+            (f.x, f.y) = (400.0 + f.x / 10.0, 155.0);
+        }
+        war.fighters[0].x = 85.0;
+        let mut bot = Bot::new(Level::Normal, 1);
+        bot.turn = war.turn;
+        bot.walk_until = war.now + 6000;
+        for _ in 0..370 {
+            let input = if bot.scale.is_some() { bot.input(&war) } else { bot.walk(&war) };
+            war.step(input);
+        }
+        assert!(war.acting().y <= 155.0, "{:?}", war.acting());
     }
 
     #[test]

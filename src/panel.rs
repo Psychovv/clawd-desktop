@@ -1343,7 +1343,7 @@ fn war<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let r = &st.record;
     let y = top + rh * max as f32 + 10.0;
     cx.write(&format!("Contra o robô: {} · 1, 5 e 10 vitórias liberam skins; vencer colegas também.", plural(r.war_practice, "vitória", "vitórias")), CX + 2.0, y, 12.0, MUTED, false, Some(CW));
-    cx.write("A/D andar · W/S mirar · Enter pular · Espaço atira · botão direito: armas · H recolhe · Esc sai", CX + 2.0, y + 20.0, 11.5, FAINT, false, Some(CW));
+    cx.write("A/D andar · W/S mirar · Enter pular (2× mortal) · Backspace pulo reto · Espaço atira · botão direito: armas", CX + 2.0, y + 20.0, 11.5, FAINT, false, Some(CW));
 }
 
 /// Tamanho da janelinha, à direita do cartão de jogar.
