@@ -389,7 +389,7 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a 
 | **Neve** | montanha com uma beirada de neve pendurada (ou dois picos e uma ponte de gelo) de um lado; do outro, uma geleira cheia de fendas, um **mamute congelado** ou uma vila. No meio, um **lago de gelo fino**: furou, é água. O teleférico passa por cima, e dá para ir em cima das cabines. Quem é jogado escorrega longe, explosão no alto do morro vira **avalanche**, e os gêiseres jogam para cima quem pula neles |
 | **Deserto** | muito vento, areia movediça embaixo, pirâmide com corredores e **cactos que espetam** (8 de dano) |
 | **Lua** | metade da gravidade e nenhum vento. De um lado, uma **base** com estufa e quartos, ou um cânion com jipe e arco de pedra; do outro, um **disco voador** caído (dá para entrar) ou uma gruta de cristal. **Pule no buraco de minhoca** da gruta e saia no alto do asteroide. O **foguete** decola se levar uma explosão, e cai explodindo |
-| **Queijo** | túneis atravessam cada fatia, num mar de molho |
+| **Queijo** | um **queijo inteiro** faltando uma fatia, ou um bloco de furos vazados; do outro lado uma fatia gigante, a **casa do rato** ou um ralador que se sobe por dentro. Uma faca serve de ponte por cima do molho, e lá no alto passa um **espeto de azeitonas**. Pule na **ratoeira** e ela joga você longe |
 | **Escritório** | mesas, gavetas abertas e estantes, com café embaixo; a cada 3 vezes a **impressora cospe uma folha** que vira degrau |
 | **Vulcão** | **o maior de todos**: um cone (ou uma caldeira) com a câmara de magma por dentro, túneis que saem em alturas diferentes e, do outro lado da lava, um templo, uma garra de pedra ou o esqueleto de um bicho enorme. **Pule em cima do vapor** e ele joga você lá no alto, sem machucar na queda. **Entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
 
@@ -407,9 +407,11 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
   completa com outras.
 
 - Ninguém nasce preso, e os dois times começam mais ou menos na mesma altura.
-- Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Em **Ilhas** e **Caverna**, quem cai acha o
-  caminho de volta: todo pico tem um lado por onde se sobe andando. Nos outros, degraus em zigue-zague levam a algumas das
-  ilhotas e prateleiras; para as demais, corda, mochila ou teleporte.
+- Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Em **Ilhas**, **Caverna**,
+  **Neve**, **Lua**, **Queijo** e **Vulcão**, quem cai acha o caminho de volta: todo pico tem um lado por onde se sobe. Nos
+  outros, degraus em zigue-zague levam a algumas das prateleiras; para as demais, corda, mochila ou teleporte.
+- Neve, Lua e Queijo são bem maiores que os outros, e o Vulcão é o maior de todos: quase o dobro da largura. Em cima de um
+  **respiro de vapor, gêiser, ratoeira ou portal** aparece uma seta: é só pular (Enter).
 
 | Tecla | O quê |
 | --- | --- |

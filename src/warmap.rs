@@ -4,6 +4,7 @@
 //! Só contas simples (nada de seno do sistema): os dois PCs de uma guerra pela rede geram o mesmo
 //! terreno, pixel por pixel, a partir da mesma semente.
 
+mod cheese;
 pub mod desk;
 mod mass;
 mod moon;
@@ -134,6 +135,7 @@ impl Map {
         match self {
             Map::Volcano => (1600, 520),
             Map::Snow | Map::Moon => (1280, 440),
+            Map::Cheese => (1200, 440),
             _ => (W, H),
         }
     }
@@ -466,12 +468,12 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Snow => snow::build(&mut land, &mut d),
         Map::Desert => desert(&mut land, &mut d),
         Map::Moon => moon::build(&mut land, &mut d),
-        Map::Cheese => cheese(&mut land, &mut d),
+        Map::Cheese => cheese::build(&mut land, &mut d),
         Map::Office => office(&mut land, &mut d),
         Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
     }
-    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Volcano) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Cheese | Map::Volcano) {
         mass::tidy(&mut land);
     }
     land
@@ -740,53 +742,6 @@ fn desert(land: &mut Land, d: &mut Dice) {
     }
 }
 
-fn cheese(land: &mut Land, d: &mut Dice) {
-    // fatias grandes embaixo e pedaços voando
-    for i in 0..4 {
-        let (w, tall) = (d.int(170, 205), d.int(80, 150));
-        let x0 = 30 + i * 232 + d.int(-6, 10);
-        let slope = d.int(-34, 34);
-        for x in 0..w {
-            let top = land.h - tall + slope * x / w;
-            land.rect(x0 + x, top, 1, land.h - top, GROUND);
-        }
-    }
-    for i in 0..7 {
-        let (x, y, w, h) = (30 + i * 130 + d.int(-10, 24), d.int(88, 172), d.int(62, 100), d.int(22, 34));
-        for k in 0..w {
-            // fatia: vai afinando para um lado
-            let top = y + if i % 2 == 0 { h * k / w / 2 } else { h * (w - k) / w / 2 };
-            land.rect(x + k, top, 1, y + h - top, GROUND);
-        }
-    }
-    for _ in 0..40 {
-        let (x, y, r) = (d.int(20, land.w - 20), d.int(100, land.h - 30), d.int(4, 13));
-        land.carve(x as f32, y as f32, r as f32);
-    }
-    // túneis de um lado ao outro de cada fatia, com salões no caminho
-    for i in 0..4 {
-        let x0 = 24 + i * 232;
-        let deep = |land: &Land, x: i32| summit(land, x - 4, x + 4).1;
-        let mut at = (x0, deep(land, x0 + 14) + 34);
-        for k in 1..=5 {
-            let x = x0 + k * 44;
-            let low = (deep(land, x.min(x0 + 200)) + d.int(20, 44)).min(land.h - SEA - 14);
-            let next = (x, low.clamp(at.1 - 30, at.1 + 30));
-            tunnel(land, at, next, 8);
-            if k < 5 {
-                hollow(land, next.0, next.1 - 3, d.int(10, 13));
-            }
-            at = next;
-        }
-    }
-    // palitos com azeitona
-    for (x, y) in spots(land, d, 5) {
-        land.rect(x - 1, y - 24, 2, 28, WOOD);
-        land.oval(x, y - 22, 5, 5, LEAF);
-        land.rect(x - 1, y - 23, 3, 2, RED);
-    }
-}
-
 fn office(land: &mut Land, d: &mut Dice) {
     // carpete em pedaços (embaixo, o café)
     for i in 0..5 {
@@ -919,7 +874,7 @@ mod tests {
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Volcano] {
+        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Cheese, Map::Volcano] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

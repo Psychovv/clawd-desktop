@@ -128,6 +128,19 @@ impl<'a> Brush<'a> {
         }
     }
 
+    /// O canto esquerdo, já no mapa, de uma caixa que vai de `x` a `x + w` antes de espelhar.
+    pub(super) fn left(&self, x: i32, w: i32) -> i32 {
+        self.x(x).min(self.x(x + w - 1))
+    }
+
+    /// As duas margens do canal que vai de `a` a `z`: um pouco abaixo de `y` o barranco vira paredão, e quem
+    /// cai ali cai direto na água.
+    pub(super) fn cliffs(&self, land: &mut Land, a: i32, z: i32, y: i32) {
+        for x in [a - 20, z] {
+            land.rect(self.left(x, 21), y, 21, land.h - y, 0);
+        }
+    }
+
     /// O chão da coluna `x` (já espelhada) de `from` para baixo.
     pub(super) fn floor(&self, land: &Land, x: i32, from: i32) -> Option<i32> {
         (from.max(1)..land.h - SEA - 4).find(|&y| land.at(x, y) && !land.at(x, y - 1))

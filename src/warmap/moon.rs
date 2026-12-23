@@ -11,6 +11,7 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     let far = land.w - 1 - mid - half;
     let deep = [base, canyon][d.int(0, 1) as usize](land, d, b, mid - half);
     [saucer, crystals][d.int(0, 1) as usize](land, d, b.other(), far);
+    b.cliffs(land, mid - half, mid + half, land.h - 72);
     girder(land, b, mid, half);
     let top = asteroid(land, d, b, mid);
     for (x, y) in [deep, top] {
@@ -29,11 +30,6 @@ fn crater(land: &mut Land, b: Brush, x: i32, r: i32) {
     b.open(land, &[(x - r / 3, y - r / 2, r * 3 / 4), (x + r / 3, y - r / 2, r * 3 / 4)]);
 }
 
-/// O canto esquerdo de uma caixa que vai de `x` a `x + w` antes de espelhar.
-fn at(b: Brush, x: i32, w: i32) -> i32 {
-    b.x(x).min(b.x(x + w - 1))
-}
-
 /// A base: a estufa e a antena em cima, os quartos de metal embaixo e o foguete do lado.
 fn base(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
     let h = land.h;
@@ -42,8 +38,8 @@ fn base(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
     b.skyline(land, &[(26, 66), (74, 150), (110, 214), (150, 230), (x0, tall), (x0 + 210, tall), (x0 + 246, 150), (end - 60, 128), (end - 20, 116), (end, 60)], true, d);
     crater(land, b, end - 62, 24);
     let y = h - tall;
-    land.rect(at(b, x0 + 4, 202), y - 60, 202, 60, 0);
-    land.rect(at(b, x0 + 4, 202), y, 202, 5, METAL);
+    land.rect(b.left(x0 + 4, 202), y - 60, 202, 60, 0);
+    land.rect(b.left(x0 + 4, 202), y, 202, 5, METAL);
     // a estufa: vidro com armação, aberta dos dois lados
     let c = b.x(x0 + 62);
     for k in 0..46 {
@@ -63,8 +59,8 @@ fn base(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
     let r = b.x(x0 + 158);
     land.spots.push((Spot::Rocket, r, y));
     for k in 0..4 {
-        land.rect(at(b, x0 + 186, 14), y - 12 - k * 16, 14, 3, METAL);
-        land.rect(at(b, x0 + 196, 3), y - 24 - k * 16, 3, 24, METAL);
+        land.rect(b.left(x0 + 186, 14), y - 12 - k * 16, 14, 3, METAL);
+        land.rect(b.left(x0 + 196, 3), y - 24 - k * 16, 3, 24, METAL);
     }
     // os quartos: dois andares ligados por uma rampa, com porta para os dois lados
     let (u, v) = (y + 48, y + 96);
@@ -72,12 +68,12 @@ fn base(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
     b.burrow(land, &[(x0 + 190, v - 11, 13), (end - 90, h - 106, 14), (end - 20, h - 100, 15)]);
     b.burrow(land, &[(x0 + 200, u - 11, 13), (x0 + 252, u - 12, 16)]);
     for (floor, x, w) in [(u, x0 + 10, 192), (v, x0 - 2, 200)] {
-        land.rect(at(b, x, w), floor - 28, w, 32, METAL);
-        land.rect(at(b, x, w), floor - 24, w, 24, PANE);
+        land.rect(b.left(x, w), floor - 28, w, 32, METAL);
+        land.rect(b.left(x, w), floor - 24, w, 24, PANE);
         for k in 0..w / 48 {
             // as luzes e as divisórias, que só tapam a metade de cima
-            land.rect(at(b, x + 20 + k * 48, 10), floor - 24, 10, 2, [BLUE, PAPER][k as usize % 2]);
-            land.rect(at(b, x + 44 + k * 48, 3), floor - 24, 3, 7, METAL);
+            land.rect(b.left(x + 20 + k * 48, 10), floor - 24, 10, 2, [BLUE, PAPER][k as usize % 2]);
+            land.rect(b.left(x + 44 + k * 48, 3), floor - 24, 3, 7, METAL);
         }
     }
     for k in 0..52 {
@@ -88,8 +84,8 @@ fn base(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
         land.rect(b.x(x), u - 1, 1, k + 1, PANE);
     }
     // a escotilha da estufa para o andar de cima
-    land.rect(at(b, x0 + 96, 16), y, 16, u - y - 24, PANE);
-    land.rect(at(b, x0 + 96, 3), y + 5, 3, 14, METAL);
+    land.rect(b.left(x0 + 96, 16), y, 16, u - y - 24, PANE);
+    land.rect(b.left(x0 + 96, 3), y + 5, 3, 14, METAL);
     // a antena
     let (x, y) = (b.x(140), h - 230);
     land.fill_air(x - 1, y - 30, 3, 40, METAL);

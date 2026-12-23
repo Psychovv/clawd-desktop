@@ -59,7 +59,7 @@ impl Map {
             Map::Snow => "explosão no alto do morro vira avalanche",
             Map::Desert => "os cactos espetam!",
             Map::Moon => "pule no portal: ele leva ao asteroide",
-            Map::Cheese => "os túneis atravessam cada fatia",
+            Map::Cheese => "pule na ratoeira: ela joga você longe",
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",

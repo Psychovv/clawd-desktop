@@ -15,10 +15,7 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     let left = [alp, twins][d.int(0, 1) as usize](land, d, b, mid - half);
     let far = land.w - 1 - mid - half;
     let right = [glacier, mammoth, village][d.int(0, 2) as usize](land, d, b.other(), far);
-    // embaixo da margem é paredão: quem fura o gelo cai direto na água
-    for x in [mid - half - 20, mid + half] {
-        land.rect(b.x(x).min(b.x(x + 20)), h - SHORE + 14, 21, SHORE, 0);
-    }
+    b.cliffs(land, mid - half, mid + half, h - SHORE + 14);
     // o lago: uma placa de gelo de margem a margem, mais fina no meio
     for x in -half - 14..=half + 14 {
         let thick = 6 + x.abs() * 5 / half;
@@ -169,7 +166,7 @@ fn village(land: &mut Land, d: &mut Dice, b: Brush, end: i32) -> (i32, i32) {
         true,
         d,
     );
-    let at = |x: i32, w: i32| b.x(x).min(b.x(x + w - 1));
+    let at = |x: i32, w: i32| b.left(x, w);
     for (x, w, t) in [(158, 92, high), (284, 86, low)] {
         land.rect(at(x, w), h - t - 40, w, 40, 0);
         land.rect(at(x, w), h - t, w, 6, GROUND);
