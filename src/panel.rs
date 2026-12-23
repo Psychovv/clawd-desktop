@@ -205,6 +205,14 @@ pub const WAR_DAILY: u8 = crate::warmap::MAPS.len() as u8 + 1;
 /// E a da sua tela (no fim, para a configuração antiga continuar valendo).
 pub const WAR_DESK: u8 = WAR_DAILY + 1;
 
+/// O mapa guardado por uma versão que tinha `maps` mapas: o do dia e a sua tela vêm depois deles, e
+/// andam quando chega mapa novo.
+pub fn war_map_saved(pick: u64, maps: Option<u64>) -> u8 {
+    let (had, have) = (maps.unwrap_or(8), crate::warmap::MAPS.len() as u64);
+    let pick = if pick > had { pick - had + have } else { pick };
+    if pick > u64::from(WAR_DESK) { 0 } else { pick as u8 }
+}
+
 /// Uma linha do placar da equipe.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TeamRow {
