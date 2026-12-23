@@ -306,8 +306,10 @@ impl War {
         // na ladeira pode; na beira de um buraco, não
         let ledge = |x: f32, y: i32| (-7..=7).any(|k| self.world.support(x, (y + k) as f32));
         let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| ledge(x as f32 + d, y)) && (y as f32) < self.world.sea - 26.0;
+        // em cima de ponte, espeto ou gelo fino o primeiro tiro já derruba (mesa e janela são assim mesmo)
+        let firm = |x: i32, y: i32| matches!(self.map, Map::Office | Map::Desktop) || (0..14).all(|k| self.world.land.at(x, y + k));
         let good: Vec<(f32, f32)> =
-            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
+            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1) && firm(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
         let places: Vec<Vec<(f32, f32)>> = lanes
             .iter()
             .map(|&(a, b)| {

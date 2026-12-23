@@ -479,45 +479,6 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
     land
 }
 
-/// Bola de ar com o fundo da toca à vista.
-fn hollow(land: &mut Land, cx: i32, cy: i32, r: i32) {
-    for y in -r..=r {
-        for x in -r..=r {
-            if x * x + y * y <= r * r && matches!(land.mat(cx + x, cy + y), GROUND | STONE) {
-                land.set(cx + x, cy + y, BACK);
-            }
-        }
-    }
-}
-
-/// Túnel em linha reta; quem anda pisa 8 pixels abaixo da linha.
-fn tunnel(land: &mut Land, (x0, y0): (i32, i32), (x1, y1): (i32, i32), r: i32) {
-    let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
-    for i in 0..=n {
-        hollow(land, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, r);
-    }
-}
-
-/// Toca que atravessa o morro por baixo de (x, y): dos dois lados vai subindo até sair.
-fn burrow(land: &mut Land, x: i32, y: i32) {
-    for dir in [-1, 1] {
-        let open = |land: &Land, x: i32, y: i32| !land.at(x, y) && land.mat(x, y) != BACK;
-        for i in 0..150 {
-            let (cx, cy) = (x + dir * i, y - (i - 24).max(0) * 2 / 5);
-            if cx < 30 || cx > land.w - 30 || (i > 8 && open(land, cx, cy)) {
-                break;
-            }
-            hollow(land, cx, cy, 8);
-        }
-    }
-}
-
-/// O ponto mais alto do chão entre as colunas `a` e `b`, sem contar o que voa.
-fn summit(land: &Land, a: i32, b: i32) -> (i32, i32) {
-    let ground = |x: i32| (0..land.h).rev().find(|&y| land.mat(x, y) != GROUND).map_or(0, |y| y + 1);
-    (a..b).map(|x| (x, ground(x))).min_by_key(|&(x, y)| (y, (x - (a + b) / 2).abs())).unwrap_or((a, land.h))
-}
-
 /// Um degrau solto com o meio em (x, y).
 fn ledge(land: &mut Land, map: Map, x: i32, y: i32) {
     match map {
