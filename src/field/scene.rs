@@ -2,6 +2,7 @@
 //! que andam com o vento, a água e a luz das explosões. Tudo é montado num quadro pequeno, um ponto
 //! por pixel do sprite, e só no fim é esticado para o tamanho da janela.
 
+use super::ghost::Clown;
 use super::{mix, speck, theme, Cam, Theme};
 use crate::canvas::Canvas;
 use crate::war::War;
@@ -66,6 +67,8 @@ pub(super) struct Scene {
     orb: Option<(Canvas, f32, i32)>,
     shapes: Vec<Canvas>,
     clouds: Vec<Cloud>,
+    /// Só no parque.
+    clown: Option<Clown>,
     /// Quanto o vento já empurrou as nuvens, e com que força empurra agora.
     drift: f32,
     breeze: f32,
@@ -93,15 +96,18 @@ impl Scene {
                 behind: i % 3 > 0,
             })
             .collect();
-        Scene { map, size, layers: [0, 1, 2].map(|n| layer(map, n)), sky, orb: orb(map), shapes, clouds, drift: 0.0, breeze: 0.0, at: 0 }
+        Scene { map, size, layers: [0, 1, 2].map(|n| layer(map, n)), sky, orb: orb(map), shapes, clouds, clown: (map == Map::Park).then(Clown::default), drift: 0.0, breeze: 0.0, at: 0 }
     }
 
     /// O tempo passou: o vento leva as nuvens.
-    pub fn tick(&mut self, war: &War) {
+    pub fn tick(&mut self, war: &War, cam: &Cam) {
         let dt = war.now.saturating_sub(self.at).min(100) as f32 / 1000.0;
         self.at = war.now;
         self.breeze += (war.wind * 34.0 - self.breeze) * (dt * 1.5).min(1.0);
         self.drift += self.breeze * dt;
+        if let Some(clown) = &mut self.clown {
+            clown.tick(war, cam, dt);
+        }
     }
 
     /// Monta o cenário e a terra em `c`, já no tamanho da janela.
@@ -178,6 +184,9 @@ impl Scene {
             }
         };
         sheep(line, true);
+        if let Some((pic, x, top)) = self.clown.as_ref().and_then(|k| k.shown(cam)) {
+            over(line, pic, x, y - top);
+        }
         for (n, (layer, slow)) in self.layers.iter().zip(SLOW).enumerate() {
             if n == 1 {
                 sheep(line, false);
