@@ -40,6 +40,8 @@ pub struct PanelWin {
     want: Option<(i32, i32)>,
     /// Os pixels que a gente mesmo deu à janela; se mudarem, foi você.
     placed: (i32, i32),
+    /// Puxando uma borda: qual, onde o mouse estava e como a janela era.
+    sizing: Option<((i32, i32), POINT, RECT)>,
     /// No meio da troca de zoom (o Windows pode avisar de outra enquanto a janela muda).
     rescaling: bool,
     last: String,
@@ -105,6 +107,7 @@ impl PanelWin {
             want: size,
             placed: (w, h),
             rescaling: false,
+            sizing: None,
             last: String::new(),
             ticked: Instant::now(),
             pace: 0,
@@ -246,23 +249,56 @@ impl PanelWin {
         self.ui.hover.is_some()
     }
 
-    /// O que o Windows deve fazer com o mouse neste ponto da tela: puxar uma borda, arrastar a janela
-    /// ou deixar o clique com a gente.
+    /// O que o Windows deve fazer com o mouse neste ponto da tela: arrastar a janela ou deixar o
+    /// clique com a gente (as bordas também: quem redimensiona somos nós).
     pub fn part_at_screen(&self, sx: i32, sy: i32) -> u32 {
         let rc = self.rect();
         let (view, x, y) = (View::new(rc.right - rc.left, rc.bottom - rc.top), sx - rc.left, sy - rc.top);
-        match view.edge(x, y) {
-            Some((-1, -1)) => HTTOPLEFT,
-            Some((0, -1)) => HTTOP,
-            Some((1, -1)) => HTTOPRIGHT,
-            Some((-1, 0)) => HTLEFT,
-            Some((1, 0)) => HTRIGHT,
-            Some((-1, 1)) => HTBOTTOMLEFT,
-            Some((0, 1)) => HTBOTTOM,
-            Some((1, 1)) => HTBOTTOMRIGHT,
-            _ if panel::grab(view, &self.hits, x, y) => HTCAPTION,
-            _ => HTCLIENT,
+        if view.edge(x, y).is_none() && panel::grab(view, &self.hits, x, y) {
+            HTCAPTION
+        } else {
+            HTCLIENT
         }
+    }
+
+    /// A borda que está sendo puxada, ou a que está debaixo do mouse (para o cursor).
+    pub fn edge_now(&self) -> Option<(i32, i32)> {
+        if let Some((edge, ..)) = self.sizing {
+            return Some(edge);
+        }
+        let (rc, mut at) = (self.rect(), POINT { x: 0, y: 0 });
+        unsafe { GetCursorPos(&mut at) };
+        View::new(rc.right - rc.left, rc.bottom - rc.top).edge(at.x - rc.left, at.y - rc.top)
+    }
+
+    /// Apertou em cima de uma borda: começa a puxar. `false`: não era borda.
+    pub fn start_sizing(&mut self) -> bool {
+        let Some(edge) = self.edge_now() else { return false };
+        let mut at = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut at) };
+        self.sizing = Some((edge, at, self.rect()));
+        self.pressed = None;
+        true
+    }
+
+    /// O mouse andou puxando a borda: o lugar novo, com o lado oposto parado.
+    pub fn stretch(&self) -> Option<RECT> {
+        let ((ex, ey), from, start) = self.sizing?;
+        let mut at = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut at) };
+        let (least, most) = (self.least(), room(&self.work()));
+        let size = |old: i32, pull: i32, least: i32, most: i32| (old + pull).min(most).max(least);
+        let (ow, oh) = room(&start);
+        let w = size(ow, ex * (at.x - from.x), least.0, most.0);
+        let h = size(oh, ey * (at.y - from.y), least.1, most.1);
+        let left = if ex < 0 { start.right - w } else { start.left };
+        let top = if ey < 0 { start.bottom - h } else { start.top };
+        Some(RECT { left, top, right: left + w, bottom: top + h })
+    }
+
+    /// Soltou a borda. `true`: estava puxando.
+    pub fn end_sizing(&mut self) -> bool {
+        self.sizing.take().is_some()
     }
 
     /// O menor tamanho que as bordas deixam.
