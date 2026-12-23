@@ -1,0 +1,344 @@
+use super::mass::{rough, Brush};
+use super::{Dice, Land, Spot, BACK, DARK, GROUND, LEAF, METAL, PAPER, RED, SAIL, STONE, VINE, WOOD, BLUE, DESK};
+
+pub const SIZE: (i32, i32) = (2400, 720);
+pub fn pick() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("DRAFT").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
+}
+// sólidos novos
+pub const BRICK: u8 = 14; pub const BLOCK: u8 = 15; pub const PLANK: u8 = 16; pub const ROOF: u8 = 17; pub const GOLD: u8 = 18;
+pub const PINK: u8 = 19; pub const YELL: u8 = 20; pub const PURP: u8 = 21; pub const TEAL: u8 = 22; pub const WHITE: u8 = 23;
+pub const ROAD: u8 = 24; pub const GREEN: u8 = 25; pub const ORNG: u8 = 26; pub const BARK: u8 = 27; pub const TEMPLE: u8 = 28; pub const DRAGON: u8 = 29; pub const KRAK: u8 = 30; pub const HEDGE: u8 = 31; pub const CRYST: u8 = 32;
+// só desenho
+pub const B_STONE: u8 = 44; pub const B_WOOD: u8 = 45; pub const B_BRICK: u8 = 46; pub const B_PAP1: u8 = 47; pub const B_PAP2: u8 = 48; pub const B_PAP3: u8 = 49; pub const B_TILE: u8 = 50;
+pub const GLOW: u8 = 51; pub const WATER: u8 = 52; pub const STEEL: u8 = 53; pub const CLOTH: u8 = 54; pub const LEAVES: u8 = 55; pub const B_TENT: u8 = 56; pub const B_DARK: u8 = 57; pub const BONE: u8 = 58; pub const FLAG: u8 = 59; pub const B_BARK: u8 = 60; pub const B_TEMPLE: u8 = 61; pub const NIGHTWIN: u8 = 62;
+
+/// Cor dos materiais do rascunho.
+pub fn color(m: u8, x: i32, y: i32, n: u32) -> u32 {
+    let pat = |a: u32, b: u32, w: i32, h: i32| { let row = y.div_euclid(h); if y.rem_euclid(h) == 0 || (x + (row & 1) * w / 2).rem_euclid(w) == 0 { b } else if n % 11 == 0 { b } else { a } };
+    match m {
+        BRICK => pat(0xffb0604a, 0xff8c4a3a, 10, 5), BLOCK => pat(0xff9a9dae, 0xff7d8093, 14, 8), PLANK => pat(0xffa9713f, 0xff855630, 26, 5),
+        ROOF => if y % 5 == 0 || (x + y / 5 * 3) % 7 == 0 { 0xff8f3530 } else { 0xffc24a40 }, GOLD => if n % 5 == 0 { 0xfffff0a0 } else if n % 5 == 1 { 0xffd99a1e } else { 0xfff7c83a },
+        PINK => 0xfff27fb2, YELL => 0xfff6d04d, PURP => if n % 9 == 0 { 0xff5b3a93 } else { 0xff7a4fc0 }, TEAL => 0xff39b8a8, WHITE => 0xfff3f3f0, ROAD => if n % 9 == 0 { 0xff4a4d5a } else { 0xff3d404c },
+        GREEN => 0xff57b35a, ORNG => 0xfff08a3c, BARK => if (x + y / 9).rem_euclid(7) == 0 || n % 13 == 0 { 0xff54381f } else { 0xff735030 }, TEMPLE => pat(0xffa79c7c, 0xff857b60, 18, 10),
+        DRAGON => if n % 6 == 0 { 0xff2f7d4a } else { 0xff43a05f }, KRAK => if n % 7 == 0 { 0xff8d3560 } else { 0xffb4487a }, HEDGE => if n % 4 == 0 { 0xff2f7d3f } else { 0xff459c4d }, CRYST => if (x - y).rem_euclid(9) < 2 { 0xffe0ffff } else { 0xff67d6e6 },
+        B_STONE => pat(0xff4a4a5a, 0xff3d3d4c, 14, 8), B_WOOD => pat(0xff5a4030, 0xff4a3426, 30, 6), B_BRICK => pat(0xff5b3a36, 0xff4a2e2c, 10, 5),
+        B_PAP1 => if x.rem_euclid(12) < 4 { 0xffa9bfd6 } else { 0xff9ab2cc }, B_PAP2 => if (x.rem_euclid(12) - 6).abs() + (y.rem_euclid(12) - 6).abs() < 3 { 0xffe3bfae } else { 0xffd3a998 }, B_PAP3 => if x.rem_euclid(16) < 2 { 0xffb7c79c } else { 0xffa6b88a },
+        B_TILE => if x.rem_euclid(9) == 0 || y.rem_euclid(9) == 0 { 0xffb2cdd3 } else { 0xffcbe2e6 },
+        GLOW => 0xffffe08a, WATER => if (y + x / 3) % 9 == 0 { 0xffbfeaff } else if n % 9 == 0 { 0xff8fd2f5 } else { 0xff5cb4e4 }, STEEL => 0xff7c8496, CLOTH => 0xffd9534f, LEAVES => if n % 4 == 0 { 0xff2b6b3a } else { 0xff37804a },
+        B_TENT => if x.rem_euclid(44) < 22 { 0xff8f3340 } else { 0xffb9a48e }, B_DARK => 0xff221b2c, BONE => 0xffd9d3bd, FLAG => 0xffe23f4b, B_BARK => if n % 6 == 0 { 0xff3a2718 } else { 0xff452f1e }, B_TEMPLE => pat(0xff4e4a3a, 0xff403c30, 18, 10), NIGHTWIN => 0xff27304a,
+        _ => 0,
+    }
+}
+
+struct P<'a> { l: &'a mut Land, b: Brush<'a>, d: &'a mut Dice }
+#[allow(clippy::too_many_arguments)]
+impl P<'_> {
+    fn r(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) { self.l.rect(x, y, w, h, m) }
+    /// Só onde é ar.
+    fn bg(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) { for yy in y..y + h { for xx in x..x + w { if self.l.mat(xx, yy) == 0 { self.l.set(xx, yy, m) } } } }
+    fn room(&mut self, x: i32, y: i32, w: i32, h: i32, t: i32, wall: u8, back: u8) { self.r(x, y, w, h, wall); self.r(x + t, y + t, w - 2 * t, h - 2 * t, back); }
+    fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, t: i32, m: u8) { let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1); for i in 0..=n { self.r(x0 + (x1 - x0) * i / n - t / 2, y0 + (y1 - y0) * i / n - t / 2, t, t, m) } }
+    fn thin(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, t: i32, m: u8) { let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1); for i in 0..=n { self.bg(x0 + (x1 - x0) * i / n - t / 2, y0 + (y1 - y0) * i / n - t / 2, t, t, m) } }
+    fn oval(&mut self, x: i32, y: i32, rx: i32, ry: i32, m: u8) { self.l.oval(x, y, rx, ry, m) }
+    fn ring(&mut self, cx: i32, cy: i32, r0: i32, r1: i32, m: u8, air: bool) { for y in -r1..=r1 { for x in -r1..=r1 { let d = x * x + y * y; if d <= r1 * r1 && d >= r0 * r0 && (!air || self.l.mat(cx + x, cy + y) == 0) { self.l.set(cx + x, cy + y, m) } } } }
+    fn tri(&mut self, cx: i32, y: i32, half: i32, h: i32, m: u8) { self.l.peak(cx, y, half, h, m) }
+    /// Degraus do chão (x, y) andando `dx` por passo.
+    fn stairs(&mut self, x: i32, y: i32, dx: i32, n: i32, m: u8, full: bool) { for i in 0..n { let top = y - 4 * (i + 1); let xx = if dx > 0 { x + i * dx } else { x + (i + 1) * dx }; self.r(xx, top, dx.abs(), if full { y - top } else { 5 }, m) } }
+    fn merlons(&mut self, x: i32, y: i32, w: i32, m: u8) { let mut i = 0; while i + 7 <= w { self.r(x + i, y - 6, 7, 6, m); i += 14; } }
+    fn g(&self, x: i32) -> i32 { self.l.top(x).unwrap_or(self.l.h) }
+    fn under(&self, x: i32, y: i32) -> i32 { self.b.floor(self.l, x, y).unwrap_or(self.l.h) }
+    fn bur(&mut self, dots: &[(i32, i32, i32)]) { let b = self.b; b.burrow(self.l, dots) }
+    fn rope(&mut self, a: (i32, i32), z: (i32, i32)) { let b = self.b; b.beam(self.l, a, z, true) }
+    fn lamp(&mut self, x: i32, y: i32) { self.r(x, y, 2, 6, WOOD); self.r(x - 1, y - 4, 4, 4, GLOW); }
+    fn win(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) { self.r(x, y, w, h, m); self.r(x + w / 2, y, 1, h, STEEL); self.r(x, y + h / 2, w, 1, STEEL); }
+    fn flag(&mut self, x: i32, y: i32, m: u8) { self.r(x, y - 24, 2, 24, STEEL); for i in 0..14 { self.r(x + 2 + i, y - 24 + i / 3, 1, 9 - i / 2, m) } }
+    fn tree(&mut self, x: i32, r: i32) { let y = self.g(x); self.r(x - 2, y - r * 2, 5, r * 2 + 2, BARK); self.oval(x, y - r * 2 - 4, r, r * 3 / 4, HEDGE); self.oval(x - r * 2 / 3, y - r * 2 + 2, r * 2 / 3, r / 2, HEDGE); self.oval(x + r * 2 / 3, y - r * 2 + 2, r * 2 / 3, r / 2, HEDGE); }
+    fn palm(&mut self, x: i32, y: i32, tall: i32, lean: i32) { for i in 0..tall { self.r(x + lean * i * i / tall / tall, y + 2 - i, 3, 1, BARK) } let (tx, ty) = (x + lean + 1, y + 2 - tall); for s in [-1, 1] { for k in 0..18 { self.bg(tx + s * k, ty - 4 + k * k / 26, 2, 3, HEDGE); self.bg(tx + s * k * 2 / 3, ty - 3 + k * k / 14, 2, 2, HEDGE); } } self.oval(tx, ty - 2, 7, 3, HEDGE); }
+    fn spring(&mut self, x: i32, from: i32) { let y = self.under(x, from); self.l.spots.push((Spot::Spring, x, y)) }
+    fn portal(&mut self, x: i32, from: i32) { let y = self.under(x, from); self.l.spots.push((Spot::Portal, x, y)) }
+    fn sky(&mut self, k: &[(i32, i32)]) { let b = self.b; b.skyline(self.l, k, true, self.d) }
+    /// Aplaina o chão entre a e z na altura y.
+    fn flat(&mut self, a: i32, z: i32, y: i32) { self.r(a, 0, z - a, y, 0); let h = self.l.h; for x in a..z { for yy in y..h { if self.l.mat(x, yy) == 0 { self.l.set(x, yy, GROUND) } else { break } } } }
+}
+
+pub fn build(land: &mut Land, d: &mut Dice) {
+    let ro = rough(land, d);
+    let b = Brush::new(land, &ro, false);
+    let mut p = P { l: land, b, d };
+    [kingdom, pirates, park, house, jungle][(pick() - 1) % 5](&mut p);
+}
+
+// ---------- 1. Reino: vila, castelo com masmorra e a toca do dragão
+fn cottage(p: &mut P, x: i32, w: i32, h: i32) {
+    let y = p.g(x + w / 2) + 2; p.flat(x - 8, x + w + 8, y);
+    p.room(x, y - h, w, h, 4, SAIL_S, B_WOOD); p.r(x, y - h, w, 4, PLANK);
+    for i in (0..w).step_by(w as usize / 3) { p.r(x + i, y - h, 3, h - 26, PLANK) }
+    p.r(x + 4, y - h + 4, w - 8, h - 4, B_WOOD); p.r(x + 4, y, w - 8, 3, PLANK);
+    for s in [x, x + w - 4] { p.r(s, y - 25, 4, 25, B_WOOD) }
+    p.win(x + w / 2 - 6, y - h + 10, 12, 12, GLOW);
+    p.tri(x + w / 2, y - h - w * 2 / 5, w / 2 + 9, w * 2 / 5, ROOF); p.r(x + w - 14, y - h - w * 2 / 5 + 2, 7, 20, BRICK);
+}
+const SAIL_S: u8 = PAPER;
+fn kingdom(p: &mut P) {
+    p.sky(&[(16, 40), (90, 130), (190, 176), (330, 166), (470, 150), (600, 158), (700, 150)]);
+    p.sky(&[(790, 150), (840, 168), (1200, 170), (1560, 168), (1640, 150)]);
+    p.sky(&[(1722, 60), (1764, 240), (1812, 380), (1880, 474), (1960, 520), (2030, 500), (2110, 400), (2180, 268), (2260, 254), (2330, 180), (2386, 60)]);
+    p.flat(790, 1640, 552);
+    // vila
+    let y = p.g(180); p.r(160, y - 74, 40, 78, BLOCK); p.r(165, y - 50, 30, 50, B_STONE); p.r(160, y - 25, 5, 25, B_STONE); p.r(195, y - 25, 5, 25, B_STONE); p.tri(180, y - 96, 25, 22, ROOF);
+    for (a, c) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] { p.line(180, y - 78, 180 + a * 44, y - 78 + c * 40, 3, PLANK); for k in 8..36 { p.bg(180 + a * k * 44 / 40, y - 78 + c * k - if c > 0 { 0 } else { 0 }, 9 * a.max(0) + 2, 6, SAIL) } }
+    cottage(p, 270, 72, 48); cottage(p, 380, 86, 60); cottage(p, 560, 76, 50);
+    p.tree(238, 17); p.tree(520, 20); p.tree(100, 15);
+    // o poço que desce para a adega
+    let y = p.g(496); p.r(484, y - 10, 5, 12, BLOCK); p.r(505, y - 10, 5, 12, BLOCK); p.r(489, y - 10, 16, 14, 0); p.r(484, y - 30, 2, 20, WOOD); p.r(508, y - 30, 2, 20, WOOD); p.tri(497, y - 40, 18, 10, ROOF);
+    p.r(489, y + 2, 16, 74, B_STONE); for k in 0..3 { p.r(489 + (k % 2) * 8, y + 22 + k * 20, 8, 3, PLANK) }
+    p.bur(&[(30, 668, 14), (120, 650, 16), (240, 640, 20), (380, 642, 24), (500, 648, 22), (600, 650, 18), (704, 654, 15)]);
+    for x in [300, 326, 352] { let y = p.under(x, 640); p.r(x - 9, y - 16, 18, 16, WOOD); p.r(x - 9, y - 12, 18, 2, METAL); p.r(x - 9, y - 5, 18, 2, METAL); }
+    // ponte levadiça
+    p.r(690, 562, 112, 5, PLANK); p.thin(800, 500, 702, 562, 2, STEEL);
+    // castelo: torres, muralhas
+    p.r(800, 552, 830, 10, BLOCK);
+    for (x, t, w) in [(800, 356, 74), (1550, 300, 78)] {
+        p.room(x, t, w, 552 - t, 8, BLOCK, B_STONE); p.merlons(x - 4, t, w + 8, BLOCK); p.r(x - 4, t, w + 8, 8, BLOCK);
+        let mut y = 552 - 64; let mut s = 0; while y > t + 30 { p.r(x + 8, y, w - 16, 5, PLANK); p.r(if s % 2 == 0 { x + 12 } else { x + w - 30 }, y, 18, 5, B_STONE); s += 1; y -= 62; }
+        p.win(x + w / 2 - 5, t + 30, 10, 16, GLOW); p.flag(x + w / 2, t - 40, FLAG); p.tri(x + w / 2, t - 40, w / 2 - 6, 34, ROOF);
+        for dx in [14, w - 18] { p.r(x + dx, t - 8, 4, 8, BLOCK) }
+        p.r(x, 552 - 28, 8, 28, B_STONE); p.r(x + w - 8, 552 - 28, 8, 28, B_STONE); p.r(x, t + 34, 8, 26, B_STONE); p.r(x + w - 8, t + 34, 8, 26, B_STONE);
+    }
+    for (x, w) in [(874, 176), (1400, 150)] { p.r(x, 440, w, 10, BLOCK); p.merlons(x, 440, w, BLOCK); for k in (x + 20..x + w - 10).step_by(44) { p.r(k, 450, 8, 102, B_STONE) } p.bg(x, 450, w, 6, B_STONE); }
+    p.stairs(1050, 552, -8, 27, BLOCK, false);
+    // a torre de menagem
+    p.room(1050, 268, 350, 284, 9, BLOCK, B_STONE); p.merlons(1046, 268, 358, BLOCK);
+    for (y, a) in [(460, 1200), (366, 1146)] { p.r(1059, y, 332, 7, PLANK); p.r(a, y, 62, 7, B_STONE); }
+    for i in 0..22 { p.r(1090 + i * 8, 548 - i * 4, 8, 4, PLANK) } p.stairs(1330, 460, -8, 23, PLANK, false); p.stairs(1364, 366, -8, 24, PLANK, false); p.r(1160, 268, 44, 9, B_STONE);
+    p.r(1050, 520, 9, 32, B_STONE); p.r(1391, 520, 9, 32, B_STONE); p.r(1050, 412, 9, 28, B_STONE); p.r(1391, 412, 9, 28, B_STONE);
+    // trono, mesa e vitrais
+    p.r(1200, 445, 26, 15, STONE); p.r(1206, 420, 14, 25, GOLD); p.r(1209, 424, 8, 14, CLOTH);
+    for x in [1120, 1260, 1370] { p.r(x, 376, 12, 26, CLOTH); p.r(x + 4, 382, 4, 8, GOLD_B) } for x in [1150, 1290] { p.win(x, 298, 14, 30, [TEALB, GLOW][x as usize / 100 % 2]) }
+    p.r(1290, 536, 70, 4, PLANK); p.r(1296, 540, 4, 12, WOOD); p.r(1350, 540, 4, 12, WOOD);
+    // torre mais alta
+    p.room(1176, 120, 78, 150, 8, BLOCK, B_STONE); p.merlons(1172, 120, 86, BLOCK); p.r(1184, 262, 62, 14, B_STONE); p.r(1184, 190, 40, 5, PLANK); p.r(1176, 236, 8, 32, B_STONE); p.r(1246, 236, 8, 32, B_STONE); p.r(1184, 268, 20, 9, BLOCK); p.r(1224, 268, 30, 9, BLOCK);
+    p.tri(1215, 66, 34, 50, ROOF); p.flag(1214, 68, FLAG); for dx in [1190, 1236] { p.r(dx, 112, 4, 8, BLOCK) }
+    // recheio do castelo: lareira, estantes, armaduras, lustres e a cozinha
+    p.r(1068, 512, 0, 0, 0); p.r(1366, 508, 25, 0, 0);
+    for (x, y) in [(1300, 376), (1330, 376)] { let _ = (x, y); } for (x, y) in [(1070, 320), (1100, 320), (1330, 290)] { p.r(x, y, 26, 366 - y, WOOD); let mut yy = y + 4; while yy + 9 < 366 { p.r(x + 3, yy, 20, 9, B_DARK); for k in 0..5 { p.r(x + 4 + k * 4, yy + 2, 3, 7, [CLOTH, WATER, GLOW, LEAVES, BONE][(k as usize + yy as usize) % 5]) } yy += 13 } }
+    for x in [1086, 1106] { p.r(x, 428, 12, 4, METAL); p.r(x + 2, 418, 8, 9, STEEL); p.r(x, 432, 12, 28, STEEL); p.r(x + 14, 412, 2, 48, WOOD_B); }
+    for x in [1230, 1340] { p.thin(x, 467, x, 484, 1, STEEL); p.bg(x, 467, 0, 0, STEEL); p.r(x, 467, 1, 14, STEEL); p.r(x - 14, 480, 29, 3, METAL); for k in 0..4 { p.r(x - 13 + k * 8, 475, 3, 5, GLOW) } }
+    p.r(1070, 504, 46, 48, BLOCK); p.r(1078, 518, 30, 34, B_DARK); for k in 0..6 { p.r(1082 + k * 4, 552 - 8 - (k * 7) % 11, 3, 8 + (k * 7) % 11, if k % 2 == 0 { GLOW } else { CLOTH }) } p.r(1300, 528, 10, 8, GOLD); p.oval(1326, 531, 10, 5, ORNG); p.r(1342, 526, 5, 10, RED);
+    // barraca da feira e torre de cerco no caminho do portão
+    let y = p.g(660); p.r(642, y - 26, 3, 28, WOOD); p.r(682, y - 26, 3, 28, WOOD); for k in 0..6 { p.r(638 + k * 9, y - 32, 9, 8, if k % 2 == 0 { RED } else { WHITE }) } p.r(644, y - 10, 38, 4, PLANK); for (k, c) in [ORNG, GREEN, YELL].iter().enumerate() { p.oval(652 + k as i32 * 11, y - 13, 4, 4, *c) }
+    // ilhota do dragãozinho e balão de vigia no céu
+    p.r(1500, 440, 0, 0, 0);
+    // masmorra
+    p.room(880, 590, 420, 58, 7, BLOCK, B_STONE); for x in [960, 1050, 1140] { p.r(x, 597, 5, 18, BLOCK); for k in 0..5 { p.r(x + 12 + k * 9, 597, 2, 44, STEEL) } }
+    p.r(1240, 552, 30, 48, B_STONE); p.r(880, 612, 7, 29, B_STONE); p.r(1293, 612, 7, 29, B_STONE); p.r(1240, 596, 12, 4, PLANK); p.r(1240, 572, 8, 4, PLANK);
+    p.bur(&[(780, 650, 14), (830, 644, 14), (890, 628, 13)]); p.bur(&[(1296, 626, 14), (1380, 640, 16), (1470, 640, 26), (1560, 636, 18), (1650, 640, 14)]);
+    for x in [925, 1015] { p.r(x, 634, 14, 2, BONE); p.oval(x + 16, 636, 4, 4, BONE) } for x in [900, 1110, 1270] { p.lamp(x, 606) }
+    // catapulta no pátio
+    let y = 552; p.r(960, y - 8, 40, 5, PLANK); p.oval(966, y - 4, 5, 5, WOOD); p.oval(994, y - 4, 5, 5, WOOD); p.line(984, y - 10, 952, y - 34, 4, PLANK); p.r(944, y - 38, 14, 5, WOOD); p.l.spots.push((Spot::Spring, 951, y - 38));
+    // toca do dragão
+    p.rope((1632, 340), (1800, 350));
+    p.bur(&[(1790, 330, 16), (1850, 350, 24), (1910, 420, 50), (1980, 450, 78), (2060, 480, 60), (2130, 520, 24), (2200, 540, 16), (2350, 600, 15)]);
+    p.bur(&[(1722, 640, 14), (1800, 636, 16), (1900, 600, 20), (2010, 610, 18), (2120, 620, 26), (2220, 610, 20), (2300, 602, 15)]); p.bur(&[(1880, 606, 14), (1850, 560, 14), (1880, 510, 14), (1920, 470, 18)]);
+    p.bur(&[(1960, 380, 13), (1976, 320, 13), (2040, 280, 14), (2100, 300, 14)]);
+    for x in 1930..2100 { let k = 24 - (x - 2015i32).pow(2) / 320; if k > 0 { let y = p.under(x, 460); p.r(x, y - k, 1, k, GOLD) } }
+    let y = p.under(2010, 440); p.oval(2010, y - 14, 46, 20, DRAGON); p.line(1974, y - 20, 1956, y - 30, 14, DRAGON); p.oval(1950, y - 30, 16, 10, DRAGON); p.r(1926, y - 30, 18, 10, DRAGON); p.r(1926, y - 32, 5, 3, DRAGON); p.line(2050, y - 10, 2092, y + 6, 8, DRAGON); p.r(1946, y - 33, 6, 2, DARK); p.r(1929, y - 28, 2, 2, DARK); p.line(1956, y - 39, 1970, y - 50, 4, YELL);
+    for k in 0..7 { p.tri(1980 + k * 10, y - 40, 5, 9, YELL) } for k in 0..46 { p.r(1996 + k, y - 28 - k, 2, 30 + (k % 15) - k / 3, if k % 15 < 2 { GREEN } else { DRAGON }) }
+    // torre do mago
+    let y = p.g(2240) + 4; p.flat(2196, 2290, y); p.room(2212, y - 130, 60, 130, 6, BLOCK, B_STONE); p.r(2218, y - 66, 38, 5, PLANK); p.r(2212, y - 28, 6, 28, B_STONE); p.r(2266, y - 28, 6, 28, B_STONE); p.r(2212, y - 100, 6, 28, B_STONE); p.r(2196, y - 72, 18, 5, PLANK); p.stairs(2262, y, -8, 4, PLANK, true); p.tri(2242, y - 204, 40, 74, PURP); p.oval(2242, y - 208, 5, 5, GOLD); p.win(2234, y - 122, 16, 16, GLOW);
+    p.portal(2234, y - 90); p.portal(1470, 630); p.rope((2100, 310), (2204, y - 72));
+    for x in [2310, 1500, 1440] { let y = p.g(x); if y > 440 { p.tree(x, 14) } }
+}
+const GOLD_B: u8 = GLOW; const TEALB: u8 = WATER;
+
+// ---------- 2. Baía dos piratas
+fn galleon(p: &mut P, x: i32, w: i32, flag: u8) {
+    let (deck, keel) = (596, 712);
+    for i in 0..w { let k = i as f32 / w as f32; let up = if k < 0.16 { 44 } else if k > 0.84 { 28 } else { 0 }; let bot = keel - ((k - 0.5).abs() * 2.0).powi(6).mul_add(92.0, 0.0) as i32; p.r(x + i, deck - up, 1, bot - deck + up, PLANK); if i > 8 && i < w - 8 && k > 0.02 { p.r(x + i, deck + 6, 1, (bot - deck - 14).max(0), B_WOOD); if up > 0 { p.r(x + i, deck - up + 6, 1, up - 0, B_WOOD) } } }
+    p.r(x + 24, deck + 44, w - 60, 5, PLANK); p.r(x + 70, deck + 44, 24, 5, B_WOOD); p.r(x + w - 110, deck, 26, 6, B_WOOD); p.r(x + 60, deck, w * 84 / 100 - 60, 5, PLANK); p.r(x + w - 120, deck, 24, 6, B_WOOD);
+    p.r(x + w * 16 / 100, deck - 28, 8, 28, B_WOOD); p.stairs(x + w - 124, deck + 44, 6, 9, PLANK, false); p.stairs(x + 98, deck + 96, -6, 10, PLANK, false);
+    for k in (x + 110..x + w - 130).step_by(44) { p.r(k, deck + 34, 20, 8, METAL); p.r(k + 4, deck + 40, 8, 4, WOOD); p.r(k + 6, deck + 16, 9, 9, GLOW) }
+    p.r(x - 2, deck - 48, w * 16 / 100 + 8, 5, PLANK); p.win(x + 12, deck - 34, 18, 12, GLOW);
+    p.line(x + w - 6, deck - 26, x + w + 56, deck - 56, 4, PLANK);
+    for (mx, t) in [(x + w * 30 / 100, 250), (x + w * 62 / 100, 290)] {
+        p.r(mx - 3, t, 6, deck - t, B_WOOD);
+        for (yy, half) in [(t + 60, 62), (t + 150, 82), (t + 240, 70)] { if yy > deck - 50 { continue } p.r(mx - half, yy, half * 2, 4, PLANK); for k in 0..(66i32).min(deck - 40 - yy) { let b = (k - 33).abs() / 8; p.bg(mx - half + 8 + b, yy + 4 + k, 2 * (half - 8 - b), 1, SAIL) } }
+        p.r(mx - 15, t + 8, 30, 4, PLANK); p.r(mx - 15, t, 3, 8, PLANK); p.r(mx + 12, t, 3, 8, PLANK); p.flag(mx, t, flag);
+        p.thin(mx, t + 14, mx - 92, deck, 1, VINE); p.thin(mx, t + 14, mx + 92, deck, 1, VINE);
+        for k in 0..9 { p.r(mx + 5 + (k % 2) * 8, deck - 26 - k * 33 , 10, 3, PLANK) }
+    }
+}
+fn arm(p: &mut P, x: i32, up: i32, s: i32) {
+    let mut last = (x, 718);
+    for i in 0..=80 { let k = i as f32 / 80.0; let a = k * 4.6; let px = x + (s as f32 * (34.0 * (a * 0.9).sin() + if k > 0.7 { 60.0 * (k - 0.7) } else { 0.0 })) as i32; let py = 718 - (up as f32 * (k * 1.25).min(1.0)) as i32 + if k > 0.8 { ((k - 0.8) * 150.0) as i32 } else { 0 }; let r = 13 - (k * 9.0) as i32; p.line(last.0, last.1, px, py, 2 * r, KRAK); if i % 5 == 0 { p.oval(px - s * r / 2, py, 2, 2, PINK) } last = (px, py); }
+}
+fn pirates(p: &mut P) {
+    // forte e farol
+    p.sky(&[(16, 50), (50, 120), (120, 200), (300, 196), (400, 170), (450, 110), (500, 40)]);
+    p.flat(96, 330, 520); p.bur(&[(30, 666, 14), (120, 640, 16), (230, 640, 26), (340, 640, 18), (476, 672, 14)]); p.bur(&[(230, 620, 14), (300, 590, 14), (400, 570, 14)]);
+    p.room(96, 440, 180, 84, 8, BLOCK, B_STONE); p.merlons(92, 440, 188, BLOCK); p.r(268, 494, 8, 26, B_STONE); p.r(96, 494, 8, 26, B_STONE); p.r(210, 440, 30, 8, B_STONE); p.stairs(150, 516, 8, 18, BLOCK, false);
+    for x in [120, 180] { p.r(x, 424, 26, 9, METAL); p.r(x + 6, 432, 12, 8, WOOD) } p.r(290, 508, 26, 9, METAL); p.r(296, 514, 12, 6, WOOD);
+    let y = p.g(356); for i in 0..190 { let half = 25 - i / 16; p.r(356 - half, y + 6 - 190 + i - 0, 0, 1, WHITE); let half = 13 + i / 14; p.r(356 - half, y + 6 - 190 + i, 2 * half, 1, if i / 24 % 2 == 0 { RED } else { WHITE }); if i > 6 { p.r(356 - half + 6, y + 6 - 190 + i, 2 * half - 12, 1, B_WOOD) } }
+    for k in 0..4 { p.r(356 - 14 + (k % 2) * 8, y - 40 - k * 36, 20, 3, PLANK) } p.r(326, y - 30, 14, 30, B_WOOD); p.r(372, y - 30, 14, 30, B_WOOD);
+    let t = y - 184; p.r(334, t - 4, 44, 5, METAL); p.r(342, t - 24, 28, 20, GLOW); p.tri(356, t - 40, 20, 16, ROOF); for k in 0..170 { for yy in 0..6 + k / 4 { if (k + yy) % 2 == 0 && (k < 60 || yy % 2 == 0) && (k < 120 || k % 4 == 0) { p.bg(376 + k, t - 16 - k / 8 + yy, 1, 1, NIGHTGLOW) } } }
+    galleon(p, 560, 380, B_DARK);
+    // ilha da caveira
+    p.sky(&[(1010, 40), (1060, 90), (1120, 200), (1150, 330), (1200, 450), (1290, 498), (1380, 496), (1470, 446), (1514, 330), (1540, 200), (1600, 96), (1660, 40)]);
+    p.bur(&[(1240, 366, 40), (1262, 382, 42)]); p.bur(&[(1432, 366, 40), (1410, 382, 42)]); p.bur(&[(1336, 432, 10), (1326, 470, 17)]); p.bur(&[(1336, 432, 10), (1346, 470, 17)]);
+    p.bur(&[(1240, 390, 14), (1300, 412, 14), (1336, 440, 14), (1380, 412, 14), (1430, 390, 14)]); p.bur(&[(1240, 370, 14), (1190, 350, 14), (1140, 380, 15)]); p.bur(&[(1436, 370, 14), (1490, 350, 14), (1530, 384, 15)]);
+    
+    // boca com dentes
+    p.bur(&[(1110, 588, 18), (1200, 566, 26), (1336, 560, 34), (1470, 566, 26), (1560, 588, 18)]); p.bur(&[(1336, 480, 14), (1336, 530, 14)]);
+    for k in 0..12 { let x = 1182 + k * 28; let y = (520..600).find(|&y| p.l.mat(x, y) == BACK).unwrap_or(530); p.r(x - 12, y - 4, 24, 22, PAPER); p.oval(x, y + 17, 12, 6, PAPER); if k % 3 == 1 { let y = p.under(x, 566); p.r(x - 10, y - 9, 20, 16, PAPER) } } for (x, s) in [(1250, 1), (1422, -1)] { for (r, c) in [(17, GLOW), (9, FLAG)] { for yy in -r..=r { for xx in -r..=r { if xx * xx + yy * yy <= r * r && p.l.mat(x + xx + s * 8, 372 + yy) == BACK { p.l.set(x + xx + s * 8, 372 + yy, c) } } } } }
+    // cofre
+    p.bur(&[(1200, 580, 14), (1190, 620, 14), (1240, 654, 18), (1336, 656, 30), (1430, 654, 18), (1500, 640, 14), (1600, 660, 14), (1660, 676, 14)]);
+    for x in 1300..1400 { let k = 22 - (x - 1350i32).pow(2) / 110; if k > 0 { let y = p.under(x, 640); p.r(x, y - k, 1, k, GOLD) } } let y = p.under(1290, 640); p.r(1270, y - 14, 26, 14, WOOD); p.r(1270, y - 16, 26, 4, GOLD); p.r(1281, y - 12, 4, 5, GOLD);
+    for (x, l) in [(1070, -8), (1240, 10), (1330, -6), (1420, 9), (1604, 10)] { let y = p.g(x); p.palm(x, y, 36, l) }
+    // o canhão que atira gente
+    let y = p.g(1290); p.line(1290, y - 8, 1312, y - 24, 12, DARK); p.oval(1290, y - 5, 7, 6, WOOD); p.l.spots.push((Spot::Spring, 1314, y - 30));
+    for x in 0..5 { p.bg(1560 + x * 2, 404 + x, 3, 0, WATER) }
+    // naufrágio partido em dois
+    for (x0, s, y0) in [(1730, 1, 590), (1990, -1, 560)] { for i in 0..170 { let y = y0 + i * 2 / 5; let x = x0 + s * i; let t = 718 - y; p.r(x, y, 1, t, B_WOOD); p.r(x, y, 1, 6, PLANK); p.r(x, y + 50, 1, 5, if i % 60 < 22 { B_WOOD } else { PLANK }); if i < 7 { p.r(x, y - 10, 1, 30, PLANK) } if (speck(i, 3) % 9) == 0 && i > 20 { p.r(x, y + 10, 3, 22, PLANK) } } }
+    p.line(1790, 610, 1850, 420, 6, PLANK); p.r(1822, 452, 50, 4, PLANK); for k in 0..48 { p.bg(1816 + k / 6, 456 + k, 50 - k / 2, 1, SAIL) } p.line(1930, 588, 1912, 470, 5, PLANK); p.r(1884, 490, 52, 4, PLANK);
+    arm(p, 975, 260, -1); arm(p, 1700, 330, 1); arm(p, 1862, 190, -1); arm(p, 2016, 300, 1);
+    // vila de palafitas
+    p.sky(&[(2210, 40), (2240, 150), (2290, 230), (2350, 250), (2388, 150)]); p.bur(&[(2214, 660, 14), (2290, 640, 20), (2384, 650, 14)]);
+    for (x, w, y) in [(2052, 176, 632), (2064, 90, 540), (2150, 96, 470), (2084, 74, 400)] { p.r(x, y, w, 5, PLANK); for k in [x + 6, x + w - 10] { p.bg(k, y + 5, 4, 715 - y, B_WOOD) } }
+    for (x, y, w) in [(2070, 632, 62), (2160, 632, 50), (2070, 540, 56), (2172, 470, 58)] { p.r(x, y - 40, w, 40, B_WOOD); p.r(x, y - 40, w, 4, PLANK); p.r(x, y - 40, 4, 12, PLANK); p.r(x + w - 4, y - 40, 4, 12, PLANK); p.tri(x + w / 2, y - 60, w / 2 + 8, 20, DESK); p.win(x + w / 2 - 5, y - 30, 10, 10, GLOW) }
+    for k in 0..8 { p.r(2052 + (k % 2) * 9, 610 - k * 26, 11, 3, PLANK) } p.r(2119, 340, 5, 60, WOOD); p.r(2070, 340, 90, 4, PLANK); p.thin(2076, 344, 2076, 372, 1, VINE); p.r(2066, 372, 20, 16, WOOD);
+    p.rope((2236, 470), (2320, 476)); let y = p.g(2340); p.palm(2340, y, 34, 8);
+    p.rope((1514, 330), (1700, 400)); p.r(1000, 694, 0, 0, 0); p.r(1500, 330, 20, 4, PLANK);
+    p.rope((812, 262), (1200, 270)); p.portal(120, 640); p.portal(2300, 440);
+}
+const NIGHTGLOW: u8 = GLOW;
+
+// ---------- 3. Parque de diversões
+fn park(p: &mut P) {
+    p.sky(&[(16, 60), (60, 140), (600, 150), (1108, 146), (1150, 130)]); p.sky(&[(1236, 130), (1290, 148), (1800, 150), (2330, 146), (2386, 60)]);
+    p.flat(60, 1130, 572); p.flat(1256, 2340, 572);
+    // trem fantasma, por baixo de tudo
+    p.bur(&[(26, 660, 14), (120, 640, 18), (300, 640, 20), (480, 660, 18), (640, 636, 22), (860, 640, 22), (1000, 660, 18), (1156, 660, 15)]); p.bur(&[(1230, 660, 15), (1360, 650, 18), (1540, 636, 22), (1760, 650, 24), (1960, 640, 20), (2160, 656, 18), (2380, 660, 14)]);
+    for (x, y) in [(200, 566), (760, 566), (1420, 566), (2060, 566)] { p.bur(&[(x, y, 14), (x + 26, y + 40, 13), (x + 40, y + 76, 14)]) }
+    for x in (40..2370).step_by(6) { let y = p.under(x, 640); if y < 700 { p.r(x, y, 6, 2, METAL); if x % 18 == 4 { p.r(x, y + 2, 3, 3, WOOD) } } }
+    for (x, c) in [(560, RED), (590, PURP), (620, GREEN)] { let y = p.under(x, 630); p.r(x, y - 12, 24, 10, c); p.oval(x + 5, y - 2, 3, 3, DARK); p.oval(x + 18, y - 2, 3, 3, DARK) } for x in [340, 900, 1500, 1840] { let y = p.under(x, 630); p.oval(x, y - 20, 9, 9, BONE); p.r(x - 9, y - 20, 18, 14, BONE); p.r(x - 5, y - 23, 3, 4, B_DARK); p.r(x + 2, y - 23, 3, 4, B_DARK) }
+    p.r(1130, 640, 0, 0, 0); p.r(1110, 566, 170, 5, PLANK);
+    // portal da entrada: a boca do palhaço
+    p.oval(150, 480, 84, 92, WHITE); p.oval(150, 520, 56, 52, B_DARK); p.r(94, 520, 112, 52, B_DARK); p.r(66, 540, 30, 32, B_DARK); p.r(204, 540, 32, 32, B_DARK); for k in 0..6 { p.r(102 + k * 17, 478 - (k - 2).abs() * 0, 13, 10, WHITE) } p.oval(118, 440, 13, 15, DARK); p.oval(182, 440, 13, 15, DARK); p.oval(150, 462, 13, 12, RED); for s in [-1, 1] { p.oval(150 + s * 80, 430, 30, 32, ORNG); p.oval(150 + s * 92, 466, 20, 20, ORNG) } p.tri(150, 330, 40, 62, PURP); p.oval(150, 328, 7, 7, YELL);
+    // roda gigante
+    let (cx, cy, r) = (450, 330, 176); p.ring(cx, cy, r - 5, r, STEEL, true); p.ring(cx, cy, r - 24, r - 21, STEEL, true); for k in 0..12 { let a = k as f32 * 0.5236; p.thin(cx, cy, cx + (a.cos() * r as f32) as i32, cy + (a.sin() * r as f32) as i32, 2, STEEL); p.bg(cx + ((a + 0.26).cos() * (r - 2) as f32) as i32 - 1, cy + ((a + 0.26).sin() * (r - 2) as f32) as i32 - 1, 4, 4, GLOW) }
+    p.thin(cx, cy, cx - 90, 572, 6, STEEL); p.thin(cx, cy, cx + 90, 572, 6, STEEL); p.oval(cx, cy, 13, 13, YELL); for k in 0..12 { let a = k as f32 * 0.5236; let (x, y) = (cx + (a.cos() * r as f32) as i32, cy + (a.sin() * r as f32) as i32); let c = [RED, YELL, TEAL, PINK, ORNG, PURP][k % 6]; p.r(x - 17, y - 6, 34, 4, c); p.r(x - 17, y - 2, 34, 22, NIGHTWIN); p.r(x - 17, y + 20, 34, 6, c); p.r(x - 1, y - 2, 2, 22, STEEL) }
+    // montanha-russa
+    let track: Vec<(f32, f32)> = vec![(640., 556.), (690., 540.), (760., 380.), (830., 210.), (890., 190.), (950., 280.), (1010., 390.), (1080., 330.), (1150., 250.), (1230., 300.), (1300., 440.), (1370., 520.), (1460., 540.), (1560., 520.), (1640., 400.), (1700., 330.), (1780., 330.), (1860., 270.), (1920., 262.), (1965., 380.), (1990., 500.), (2012., 556.)];
+    let n = track.len(); let mut pts = Vec::new(); for i in 0..n - 1 { let g = |k: usize| track[k.min(n - 1)]; let (a, b, c, e) = (g(i.saturating_sub(1)), g(i), g(i + 1), g(i + 2)); for s in 0..60 { let t = s as f32 / 60.0; let f = |a: f32, b: f32, c: f32, e: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t + (3.0 * b - a - 3.0 * c + e) * t * t * t); pts.push((f(a.0, b.0, c.0, e.0) as i32, f(a.1, b.1, c.1, e.1) as i32)) } }
+    // tenda do circo (por trás da montanha-russa)
+    for i in 0..90 { let half = 40 + i * i / 70 + i / 2; let y = 416 + i; p.r(860 - half.min(160), y, 2 * half.min(160), 1, 0); for x in 860 - half.min(160)..860 + half.min(160) { p.l.set(x, y, if (x - 860).rem_euclid(44) < 22 { RED } else { WHITE }) } } p.r(706, 506, 308, 66, B_TENT); for i in 0..60 { let h = (56 - i).max(0); p.bg(860 - 120 * i / 60, 450 + i, 240 * i / 60, 1, B_TENT); let _ = h; } for i in 0..64 { let half = 20 + i * 2; p.r(860 - half, 442 + i, 2 * half, 1, B_TENT) } p.r(704, 506, 6, 34, RED); p.r(1010, 506, 6, 34, RED); p.r(857, 396, 6, 176, STEEL); p.flag(859, 418, FLAG); p.r(780, 520, 50, 4, PLANK); p.r(890, 500, 60, 4, PLANK); p.r(730, 556, 30, 16, BLUE); p.r(736, 544, 18, 12, YELL); p.thin(830, 520, 890, 500, 1, STEEL);
+    for (i, &(x, y)) in pts.iter().enumerate() { if i % 26 == 0 && y < 520 { p.bg(x - 1, y + 4, 3, 572 - y, STEEL); } p.r(x - 2, y, 5, 5, RED); if i % 9 == 0 { p.bg(x - 1, y - 5, 2, 5, STEEL) } }
+    for k in 0..pts.len() / 26 - 1 { let (a, b) = (pts[k * 26], pts[k * 26 + 26]); if a.1 < 500 && b.1 < 500 { p.thin(a.0, a.1 + 60, b.0, b.1 + 6, 1, STEEL); p.thin(a.0, a.1 + 6, b.0, b.1 + 60, 1, STEEL) } }
+    let (lx, ly) = (1460, 440); p.ring(lx, ly, 96, 101, RED, false); for k in 0..24 { let a = k as f32 * 0.2618; p.bg(lx + (a.cos() * 106.0) as i32, ly + (a.sin() * 106.0) as i32, 3, 3, GLOW) } p.r(lx - 16, ly + 90, 32, 14, 0); p.r(lx - 40, 541, 80, 5, RED);
+    for k in 0..4 { let (x, y) = pts[190 + k * 9]; p.r(x - 11, y - 13, 22, 12, [YELL, BLUE, BLUE, BLUE][k]); }
+    // torre que despenca
+    p.r(1590, 90, 7, 482, STEEL); p.r(1613, 90, 7, 482, STEEL); for y in (96..570).step_by(20) { p.thin(1592, y, 1616, y + 18, 1, STEEL) } p.r(1572, 84, 66, 7, YELL); p.oval(1605, 76, 8, 8, RED); for y in [170, 262, 356, 452] { p.r(1574 + (y / 90 % 2) * 6, y, 60, 5, TEAL); }
+    // casa mal-assombrada
+    let y = 572; p.room(1690, y - 150, 190, 150, 6, PURP, B_WOOD); p.r(1696, y - 78, 178, 5, PLANK); p.r(1720, y - 78, 26, 5, B_WOOD); p.stairs(1840, y, -7, 18, PLANK, false); p.r(1690, y - 28, 6, 28, B_WOOD); p.r(1874, y - 28, 6, 28, B_WOOD); p.r(1690, y - 116, 6, 26, B_WOOD); p.r(1874, y - 116, 6, 26, B_WOOD); p.tri(1785, y - 216, 112, 66, DARK); p.r(1744, y - 176, 80, 26, B_WOOD); p.r(1765, y - 150, 40, 6, B_WOOD);
+    for x in [1760, 1812] { p.win(x, y - 138, 14, 20, GLOW) } p.win(1778, y - 196, 14, 12, GLOW); p.room(1862, y - 230, 40, 84, 5, PURP, B_WOOD); p.r(1862, y - 176, 5, 24, B_WOOD); p.tri(1882, y - 276, 28, 46, DARK); p.oval(1730, y - 100, 8, 9, WHITE); p.r(1722, y - 100, 17, 12, WHITE); p.oval(1840, y - 20, 0, 0, WHITE);
+    // carrossel
+    p.r(1290, y - 8, 110, 8, YELL); p.tri(1345, y - 78, 66, 26, PINK); p.r(1279, y - 52, 132, 5, WHITE); p.r(1342, y - 50, 6, 44, GLOW); for (k, c) in [(1306, WHITE), (1326, ORNG), (1366, TEAL), (1386, WHITE)] { p.r(k, y - 48, 2, 40, STEEL); p.r(k - 7, y - 26, 15, 7, c); p.r(k + 5, y - 32, 5, 8, c) }
+    // barco viking
+    p.thin(2090, 420, 2030, 572, 5, STEEL); p.thin(2090, 420, 2150, 572, 5, STEEL); p.thin(2090, 420, 2052, 510, 2, STEEL); p.thin(2090, 420, 2128, 510, 2, STEEL); for i in 0..110i32 { let k = (i - 55).abs(); p.r(2035 + i, 506 - k * k / 90, 1, 26 + k / 12 - 0, PLANK); p.r(2035 + i, 498 - k * k / 90, 1, 8, 0) } p.oval(2032, 474, 7, 7, YELL);
+    // castelo inflável
+    for (k, c) in [(0, PINK), (1, YELL), (2, TEAL)] { let x = 2210 + k * 46; p.r(x, y - 86 + (k % 2) * -24, 22, 86 + (k % 2) * 24, c); p.tri(x + 11, y - 110 + (k % 2) * -24, 15, 24, PURP) } p.r(2232, y - 20, 24, 20, YELL); p.r(2278, y - 20, 24, 20, YELL); p.r(2210, y - 26, 0, 0, 0); p.bg(2232, y - 70, 24, 50, B_TENT); p.bg(2278, y - 70, 24, 50, B_TENT);
+    // balões
+    for (x, yy, c) in [(1000, 110, TEAL), (1310, 90, ORNG), (690, 90, PINK), (2210, 210, YELL)] { p.oval(x, yy, 34, 36, c); p.r(x - 11, yy - 34, 22, 70, WHITE); p.oval(x, yy - 34, 12, 2, c); p.thin(x - 20, yy + 30, x - 13, yy + 60, 1, VINE); p.thin(x + 20, yy + 30, x + 13, yy + 60, 1, VINE); p.r(x - 17, yy + 58, 34, 5, WOOD); p.r(x - 17, yy + 48, 3, 10, WOOD); p.r(x + 14, yy + 48, 3, 10, WOOD) }
+    for x in (620..2300).step_by(130) { let y = p.g(x); if y == 572 { p.r(x, y - 36, 3, 36, STEEL); p.oval(x + 1, y - 38, 4, 4, GLOW) } }
+    for x in [280, 1256, 1960] { p.spring(x + 10, 560) } p.r(1130, 712, 0, 0, 0); p.portal(330, 640); p.portal(1800, 420); for (x, y, c) in [(230, 120, GLOW), (1450, 190, PINKL), (2080, 110, WATER)] { for k in 0..16 { let a = k as f32 * 0.3927; for q in [14, 22, 30, 37] { if q > 20 || k % 2 == 0 { p.bg(x + (a.cos() * q as f32) as i32, y + (a.sin() * q as f32) as i32, 2, 2, c) } } } }
+}
+
+// ---------- 4. A casa cortada ao meio
+fn house(p: &mut P) {
+    p.sky(&[(16, 60), (60, 200), (300, 216), (560, 212), (1200, 212), (1800, 212), (2330, 208), (2386, 80)]); p.flat(60, 2350, 506);
+    // esgoto e formigueiro
+    for (a, z) in [(16, 560), (560, 1240), (1240, 1800), (1800, 2390)] { let _ = z; let _ = a; } p.r(120, 652, 2200, 48, METAL); p.r(120, 658, 2200, 36, B_BRICK); p.r(120, 690, 2200, 5, GREEN); for x in (160..2300).step_by(120) { p.r(x, 650, 8, 8, STONE); p.r(x, 694, 8, 8, STONE) }
+    p.b.open(p.l, &[(40, 680, 18), (118, 676, 16)]); p.b.open(p.l, &[(2322, 676, 16), (2380, 680, 18)]);
+    p.bur(&[(110, 500, 11), (150, 540, 12), (120, 590, 20), (200, 620, 14), (300, 590, 24), (400, 610, 13), (470, 570, 18), (500, 500, 11)]); p.bur(&[(300, 590, 13), (290, 540, 12), (330, 500, 11)]); p.bur(&[(200, 620, 12), (230, 660, 12)]); for (x, y) in [(300, 600), (124, 598), (468, 578)] { for k in 0..4 { let yy = p.under(x + k * 8 - 12, y - 6); p.oval(x + k * 8 - 12, yy - 3, 3, 3, BONE) } }
+    // a árvore com a casinha
+    p.r(196, 240, 44, 268, BARK); p.r(210, 420, 0, 0, 0); for (x, y, rx, ry) in [(218, 170, 130, 70), (120, 214, 70, 40), (320, 214, 70, 40), (218, 120, 80, 46)] { p.oval(x, y, rx, ry, HEDGE) } p.oval(218, 200, 60, 32, 0); p.oval(120, 210, 28, 16, LEAVES); p.oval(218, 200, 60, 32, LEAVES); p.r(140, 300, 170, 6, PLANK); p.r(170, 256, 100, 44, B_WOOD); p.r(170, 252, 100, 5, PLANK); p.r(170, 257, 5, 16, PLANK); p.r(265, 257, 5, 16, PLANK); p.win(212, 266, 14, 14, GLOW); p.line(196, 340, 150, 306, 5, BARK); p.line(240, 340, 296, 306, 5, BARK); for k in 0..7 { p.r(240 + (k % 2) * 9, 482 - k * 26, 14, 3, PLANK) } p.line(240, 390, 350, 372, 8, BARK); p.thin(330, 376, 330, 470, 1, VINE); p.thin(352, 376, 352, 470, 1, VINE); p.r(326, 470, 30, 4, PLANK);
+    // varal, cerca, canteiro
+    p.r(420, 440, 4, 66, WOOD); p.r(528, 440, 4, 66, WOOD); p.r(420, 442, 110, 2, VINE); for (x, c) in [(434, CLOTH), (462, WATER), (490, SAIL)] { p.bg(x, 444, 20, 26, c) } for x in (60..190).step_by(12) { p.r(x, 484, 8, 22, WHITE) } p.r(60, 490, 130, 3, WHITE);
+    // a casa: porão, térreo, andar de cima e sótão
+    let (l, r) = (600, 1660); for (y, h, back) in [(506, 128, B_BRICK), (366, 140, B_PAP3), (226, 140, B_PAP1)] { p.r(l, y, r - l, h, BRICK); p.r(l + 9, y + 7, r - l - 18, h - 7, back) } p.r(l, 632, r - l, 8, BLOCK); for y in [506, 366, 226] { p.r(l, y, r - l, 7, PLANK) }
+    for i in 0..172 { let half = 566 * i / 172; p.r(1130 - half, 54 + i, 2 * half, 1, ROOF); if i > 16 { p.r(1130 - half + 34, 54 + i, 2 * half - 68, 1, B_WOOD) } } p.r(1420, 60, 40, 110, BRICK); p.r(1414, 56, 52, 7, BLOCK); p.r(1428, 63, 24, 170, B_BRICK);
+    // paredes de dentro
+    for (x, y, h) in [(930, 233, 133), (1290, 233, 133), (1010, 373, 133), (1360, 373, 133), (960, 513, 119), (1330, 513, 119)] { p.r(x, y, 7, h - 36, WHITE); }
+    p.r(937, 233, 353, 133, B_TILE); p.r(1297, 233, 354, 133, B_PAP2); p.r(1017, 373, 343, 133, B_TILE); p.r(1367, 373, 284, 133, B_PAP2); p.r(1130, 0, 0, 0, 0);
+    // escadas: porão -> térreo -> cima -> sótão
+    for (x, y, dx, n) in [(720, 632, 7, 30), (900, 506, -7, 33), (1500, 366, -7, 33)] { let end = x + dx * n; let _ = end; p.stairs(x, y, dx, n, PLANK, false) }
+    p.r(872, 506, 60, 7, B_BRICK); p.r(668, 366, 60, 7, B_PAP1); p.r(1268, 226, 60, 7, B_WOOD);
+    // portas para fora
+    p.r(l, 470, 9, 36, B_PAP3); p.r(r - 9, 470, 9, 36, B_PAP2); p.r(l, 270, 9, 40, B_PAP1); p.r(r - 9, 270, 9, 40, B_PAP2); p.r(540, 310, 62, 5, PLANK); p.r(540, 290, 3, 20, WHITE); p.r(r, 310, 60, 5, PLANK); p.r(r + 57, 290, 3, 20, WHITE); p.r(l, 310, 9, 6, BRICK);
+    // sala: sofá, tevê, abajur, quadro
+    p.r(732, 484, 74, 14, TEAL); p.r(726, 474, 12, 32, TEAL); p.r(800, 474, 12, 32, TEAL); p.r(732, 466, 74, 18, TEAL); p.r(640, 478, 60, 28, WOOD); p.r(644, 444, 52, 32, DARK); p.r(648, 448, 44, 24, WATER); p.r(960, 440, 4, 66, STEEL); p.tri(962, 424, 18, 18, YELL); p.r(870, 400, 44, 30, GOLD); p.r(874, 404, 36, 22, WATER); p.r(874, 418, 36, 8, LEAVES); p.r(640, 420, 40, 4, PLANK); for (k, c) in [RED, BLUE, GREEN, YELL, PURP].iter().enumerate() { p.r(643 + k as i32 * 7, 406, 5, 14, *c) }
+    // cozinha
+    p.r(1040, 440, 44, 66, WHITE); p.r(1040, 462, 44, 2, STEEL); p.r(1078, 446, 3, 12, STEEL); p.r(1100, 476, 150, 30, DESK); p.r(1096, 472, 158, 5, WHITE); p.r(1186, 477, 40, 29, METAL); p.r(1190, 484, 32, 16, DARK); p.r(1110, 460, 20, 12, ORNG); p.r(1160, 400, 110, 24, DESK); p.r(1196, 462, 18, 10, RED); p.win(1096, 408, 44, 30, WATER); p.r(1290, 482, 56, 4, PLANK); p.r(1296, 486, 4, 20, WOOD); p.r(1336, 486, 4, 20, WOOD);
+    // escritório/jantar
+    p.r(1420, 474, 130, 5, PLANK); p.r(1430, 479, 5, 27, WOOD); p.r(1536, 479, 5, 27, WOOD); for x in [1396, 1560] { p.r(x, 486, 18, 4, WOOD); p.r(if x < 1400 { x } else { x + 15 }, 462, 3, 44, WOOD) } p.r(1470, 460, 24, 14, WHITE); p.oval(1482, 456, 9, 6, HEDGE); p.thin(1484, 373, 1484, 398, 1, STEEL); p.r(1464, 398, 42, 8, GLOW); p.r(1590, 440, 44, 66, WOOD); p.r(1594, 446, 36, 14, B_DARK); p.r(1594, 466, 36, 14, B_DARK);
+    // quarto da criança: beliche, blocos, trenzinho
+    p.r(630, 328, 90, 6, BLUE); p.r(630, 284, 90, 6, BLUE); for x in [628, 718] { p.r(x, 262, 4, 104, METAL) } p.r(634, 322, 82, 6, RED); p.r(634, 278, 82, 6, YELL); for (x, y, c) in [(780, 350, RED), (796, 350, YELL), (788, 334, BLUE), (890, 350, GREEN)] { p.r(x, y, 16, 16, c) } p.r(760, 262, 60, 4, PLANK); p.oval(780, 252, 9, 9, ORNG); p.r(800, 248, 14, 14, PINK); p.r(840, 262, 0, 0, 0); p.win(850, 256, 40, 34, WATER);
+    // banheiro
+    p.r(1060, 336, 100, 30, WHITE); p.r(1066, 332, 88, 8, WATER); p.r(1060, 330, 6, 8, WHITE); p.r(1154, 330, 6, 8, WHITE); p.r(980, 330, 26, 36, WHITE); p.r(974, 326, 38, 5, WHITE); p.r(978, 270, 30, 38, WATER); p.r(1200, 344, 24, 22, WHITE); p.r(1216, 322, 10, 30, WHITE); p.r(1100, 262, 3, 40, STEEL); p.r(1092, 262, 20, 4, METAL);
+    // quarto de casal: cama e guarda-roupa
+    p.r(1520, 344, 110, 12, PINK); p.r(1516, 336, 8, 30, WOOD); p.r(1626, 316, 8, 50, WOOD); p.r(1600, 336, 24, 8, WHITE); p.r(1340, 280, 0, 0, 0); p.r(1560, 276, 40, 30, GOLD); p.r(1564, 280, 32, 22, CLOTH); p.l.spots.push((Spot::Spring, 1560, 344));
+    // sótão: caixas, baú, telescópio
+    for (x, y, c) in [(900, 206, DESK), (926, 206, DESK), (912, 186, DESK), (1060, 206, WOOD), (1380, 206, DESK)] { p.r(x, y, 24, 20, c); p.r(x, y + 8, 24, 2, SAIL_S) } p.r(1130, 160, 90, 5, PLANK); p.thin(1140, 90, 1140, 160, 1, VINE); p.thin(1210, 90, 1210, 160, 1, VINE); p.oval(1130, 110, 12, 12, WATER); p.r(836, 150, 34, 34, B_WOOD); p.r(1000, 214, 0, 0, 0);
+    // porão: máquina de lavar, caldeira, bancada
+    p.r(1030, 594, 38, 38, WHITE); p.oval(1049, 614, 11, 11, BLUE); p.r(1074, 594, 38, 38, WHITE); p.oval(1093, 614, 11, 11, DARK); p.r(1200, 556, 54, 76, ORNG); p.r(1210, 596, 34, 20, GLOW); p.line(1226, 556, 1226, 530, 10, METAL); p.r(1226, 526, 104, 8, METAL); p.r(1420, 600, 150, 5, PLANK); p.r(1428, 605, 5, 27, WOOD); p.r(1560, 605, 5, 27, WOOD); p.r(1440, 588, 26, 12, RED); p.r(1430, 550, 120, 4, PLANK); for x in [640, 664] { p.r(x, 608, 20, 24, WOOD) } p.r(1600, 632, 26, 30, B_BRICK); p.r(640, 632, 0, 0, 0); p.r(990, 632, 26, 30, B_BRICK);
+    // garagem com o carro, e a rua
+    p.r(1740, 392, 300, 8, BLOCK); p.r(1740, 400, 8, 76, BLOCK); p.r(2032, 400, 8, 76, BLOCK); p.r(1748, 400, 284, 106, B_STONE); p.r(1740, 476, 8, 30, B_STONE); p.r(2032, 476, 8, 30, B_STONE); p.r(1720, 380, 340, 14, ROOF); p.r(1660, 506, 700, 7, ROAD);
+    p.r(1800, 474, 150, 22, RED); for i in 0..26 { p.r(1830 + i / 2, 474 - i, 84 - i, 1, if i > 21 { RED } else { WATER }) } p.r(1868, 450, 4, 24, RED); p.oval(1828, 496, 11, 11, DARK); p.oval(1922, 496, 11, 11, DARK); p.oval(1828, 496, 5, 5, METAL); p.oval(1922, 496, 5, 5, METAL); p.r(1760, 440, 44, 4, PLANK); p.r(1980, 430, 46, 4, PLANK); p.r(1984, 416, 14, 14, BLUE);
+    // poste, hidrante, caminhão de sorvete
+    p.r(2090, 330, 5, 176, STEEL); p.r(2090, 330, 46, 4, METAL); p.r(2126, 334, 12, 5, GLOW); p.r(2160, 486, 10, 20, RED); p.r(2156, 490, 18, 5, RED); p.r(2200, 426, 110, 66, WHITE); p.r(2208, 432, 60, 26, B_TENT); p.r(2204, 460, 76, 5, PINK); p.r(2286, 444, 30, 48, PINK); p.r(2294, 450, 22, 20, WATER); p.oval(2226, 494, 11, 11, DARK); p.oval(2290, 494, 11, 11, DARK); p.tri(2240, 408, 0, 0, 0); for i in 0..20 { p.r(2240 - (20 - i) / 2, 406 + i, 20 - i, 1, DESK) } p.oval(2240, 398, 14, 12, PINK);
+    p.l.spots.push((Spot::Spring, 2165, 486)); p.r(2140, 513, 26, 140, B_BRICK); p.r(2132, 506, 42, 4, METAL); p.r(2140, 560, 12, 4, METAL); p.r(2154, 600, 12, 4, METAL); p.r(2166, 506, 20, 7, B_BRICK);
+    p.portal(1062, 660); p.portal(1370, 170); p.room(1780, 552, 230, 72, 6, METAL, B_STONE); p.r(1826, 506, 26, 52, B_STONE); p.r(1826, 526, 12, 4, METAL); p.r(1840, 546, 12, 4, METAL); p.r(1900, 600, 60, 4, STEEL); p.r(1794, 574, 40, 4, PLANK); for k in 0..5 { p.r(1796 + k * 8, 564, 6, 10, [RED, GREEN, YELL, ORNG, BLUE][k as usize]) } p.r(1930, 590, 60, 28, GREEN); p.r(1940, 574, 24, 16, DARK); p.r(1943, 577, 18, 10, GLOW); p.r(1984, 618, 20, 46, B_STONE); p.r(1984, 636, 9, 3, METAL); p.thin(2092, 332, 1720, 384, 1, DARK_B); p.rope((302, 300), (546, 308));
+}
+const DARK_B: u8 = B_DARK; const PINKL: u8 = CLOTH; const WOOD_B: u8 = B_WOOD;
+
+// ---------- 5. Selva perdida
+fn jungle(p: &mut P) {
+    p.sky(&[(16, 60), (60, 120), (200, 130), (700, 130), (800, 110), (850, 40)]); p.sky(&[(930, 40), (980, 120), (1100, 150), (1300, 150), (1440, 130), (1500, 40)]);
+    p.sky(&[(1590, 60), (1626, 260), (1680, 380), (1780, 400), (1860, 330), (1920, 300), (2060, 330), (2160, 440), (2280, 430), (2340, 250), (2386, 60)]);
+    // pirâmide
+    let base = 596; p.flat(110, 740, base); for k in 0..9 { let half = 300 - k * 31; p.r(425 - half, base - 36 * (k + 1), 2 * half, 37, TEMPLE); p.r(425 - half, base - 36 * (k + 1), 2 * half, 4, STONE); p.r(425 - half + 2, base - 36 * (k + 1) + 4, 9, 3, HEDGE) }
+    for k in 0..9 { let half = 300 - k * 31; for s in 0..9 { let y = base - 36 * k - 4 * (s + 1); p.r(425 - half - 27 + s * 3, y, 27 - s * 3, 4, TEMPLE); p.r(425 + half, y, 27 - s * 3, 4, TEMPLE) } }
+    let t = base - 36 * 9; p.r(382, t - 44, 86, 44, B_TEMPLE); for x in [382, 424, 460] { p.r(x, t - 44, 8, if x == 424 { 0 } else { 14 }, TEMPLE) } for x in [404, 440] { p.r(x, t - 44, 7, 44, B_BONE) } p.r(372, t - 52, 106, 9, STONE); p.r(388, t - 62, 74, 10, TEMPLE); p.tri(425, t - 92, 26, 30, GOLD);
+    // câmaras
+    p.r(200, 552, 450, 40, B_TEMPLE); p.r(118, 562, 90, 30, B_TEMPLE); p.r(640, 562, 96, 30, B_TEMPLE); p.r(320, 440, 210, 50, B_TEMPLE); p.r(360, 340, 130, 48, B_TEMPLE); for x in [366, 476] { p.r(x, 344, 8, 44, METAL) } p.r(414, t, 22, 70, B_TEMPLE); p.r(500, 484, 26, 74, B_TEMPLE); p.r(332, 384, 30, 66, B_TEMPLE); p.r(340, 350, 24, 38, B_TEMPLE); p.r(520, 454, 60, 30, B_TEMPLE); p.r(570, 454, 60, 30, B_TEMPLE); p.r(236, 454, 90, 30, B_TEMPLE);
+    for (x, y) in [(500, 520), (512, 500), (334, 420), (346, 402), (414, 312), (426, 294), (420, 330)] { p.r(x, y, 12, 3, STONE) } for x in 380..470 { let k = 14 - (x - 425i32).pow(2) / 120; if k > 0 { p.r(x, 388 - k, 1, k, GOLD) } } p.oval(250, 574, 19, 18, STONE); p.r(400, 470, 50, 20, STONE); p.r(414, 452, 22, 18, GOLD); p.r(418, 456, 4, 4, DARK); p.r(428, 456, 4, 4, DARK); for x in [230, 340, 450, 560, 620] { p.lamp(x, 566) } for x in [350, 510] { p.lamp(x, 462) }
+    p.bur(&[(30, 680, 13), (120, 664, 15), (260, 650, 18), (420, 660, 26), (600, 650, 18), (740, 654, 15), (840, 684, 13)]); p.r(560, 590, 26, 50, B_TEMPLE); p.r(560, 612, 12, 3, STONE); for x in (390..450).step_by(8) { let y = p.under(x, 650); p.tri(x, y - 9, 3, 9, METAL) }
+    // cabeça de pedra
+    let y = p.g(770); p.r(752, y - 50, 44, 58, STONE); p.r(748, y - 54, 52, 10, STONE); p.r(758, y - 36, 9, 5, DARK); p.r(780, y - 36, 9, 5, DARK); p.r(770, y - 34, 7, 15, METAL); p.r(762, y - 10, 24, 5, DARK);
+    // a árvore gigante
+    for y in 150..590 { let k = (y - 150) as f32 / 440.0; let half = 62 + (k.powi(6) * 95.0) as i32 + ((1.0 - k).powi(4) * 30.0) as i32; p.r(1210 - half, y, 2 * half, 1, BARK) }
+    for (a, b, c, e, w) in [(1160, 330, 960, 250, 26), (1260, 300, 1480, 210, 28), (1170, 220, 1010, 130, 24), (1250, 200, 1390, 110, 24), (1160, 440, 1010, 410, 20), (1262, 430, 1440, 380, 20)] { for i in 0..w / 2 { p.line(a, b - w / 2 + i * 2, c, e, 4, BARK) } }
+    for (x, y, rx, ry) in [(930, 210, 90, 48), (1000, 110, 110, 54), (1210, 84, 170, 62), (1410, 96, 116, 54), (1510, 180, 94, 46), (985, 390, 50, 26), (1460, 362, 52, 26)] { p.oval(x, y, rx, ry, HEDGE) } for (x, y, rx, ry) in [(1000, 120, 62, 28), (1210, 92, 100, 32), (1410, 106, 64, 28)] { p.oval(x, y, rx, ry, LEAVES) } p.r(1030, 108, 380, 24, LEAVES); p.r(1040, 132, 0, 0, 0);
+    // oco da árvore, com andares
+    for y in 176..560 { let half = 34 + if y > 500 { 14 } else { 0 }; for x in 1210 - half..1210 + half { if p.l.mat(x, y) == BARK { p.l.set(x, y, B_BARK) } } } for (k, y) in [500, 440, 380, 320, 260, 204].iter().enumerate() { let x = if k % 2 == 0 { 1176 } else { 1200 }; p.r(x, *y, 44, 5, PLANK); p.r(if k % 2 == 0 { 1228 } else { 1180 }, y + 30, 14, 3, PLANK) } for (x, y) in [(1100, 400), (1244, 290), (1244, 412), (1100, 284), (1120, 180), (1240, 160)] { p.r(x, y, 80, 28, 0); for xx in x..x + 80 { for yy in y..y + 28 { p.l.set(xx, yy, B_BARK) } } p.r(x, y + 28, 80, 4, PLANK) } p.r(1080, 530, 260, 30, B_BARK); for x in [1190, 1226, 1206] { p.lamp(x, 240 + (x - 1190) * 4) }
+    // casinhas na árvore
+    for (x, y) in [(1020, 268), (1360, 244), (1040, 404), (1330, 392)] { p.r(x - 12, y, 84, 5, PLANK); p.r(x, y - 40, 60, 40, B_WOOD); p.r(x, y - 40, 60, 4, PLANK); p.r(x, y - 36, 4, 10, PLANK); p.r(x + 56, y - 36, 4, 10, PLANK); p.tri(x + 30, y - 62, 40, 22, DESK); p.win(x + 24, y - 28, 11, 11, GLOW) }
+    p.bur(&[(930, 680, 13), (1010, 660, 16), (1110, 640, 20), (1210, 650, 30), (1320, 640, 20), (1420, 660, 15), (1500, 684, 13)]); p.r(1196, 556, 30, 70, B_BARK); p.r(1196, 580, 12, 3, PLANK); p.r(1214, 604, 12, 3, PLANK);
+    for (x, l) in [(900, 90), (950, 150), (1070, 70), (1330, 80), (1480, 140), (1550, 110), (1430, 60)] { let y = (60..500).rev().find(|&y| p.l.mat(x, y) == HEDGE && y < 270).unwrap_or(200); p.bg(x, y, 2, l, VINE); for k in (6..l).step_by(9) { p.bg(x - 2, y + k, 3, 2, LEAVES) } }
+    // pontes de corda
+    p.rope((472, t + 2), (948, 256)); p.rope((1494, 216), (1690, 330)); p.rope((730, base - 4), (985, 600)); p.rope((1440, 590), (1624, 520));
+    // planalto: cachoeira, cristais, avião
+    p.bur(&[(1610, 500, 14), (1680, 480, 16), (1760, 460, 24), (1880, 480, 34), (2010, 470, 28), (2120, 440, 18), (2220, 420, 26), (2340, 470, 15)]); p.bur(&[(1594, 660, 14), (1700, 640, 18), (1840, 636, 26), (1980, 620, 34), (2120, 630, 28), (2260, 640, 18), (2386, 664, 14)]); p.bur(&[(1900, 500, 14), (1870, 560, 13), (1850, 620, 14)]); p.bur(&[(2160, 440, 14), (2190, 520, 13), (2150, 610, 14)]); p.bur(&[(2100, 440, 13), (2060, 400, 13), (1990, 380, 14)]);
+    for (x, h) in [(1910, 26), (1930, 38), (1948, 22), (2060, 30), (2080, 18), (1990, 30)] { let y = p.under(x, 610); p.tri(x, y - h, 7, h, CRYST); } for (x, h) in [(1880, 24), (1900, 16), (2230, 22)] { let y = p.under(x, 470); p.tri(x, y - h, 6, h, CRYST) }
+    let y0 = p.g(2170); for x in 2120..2154 { let y = p.g(x); for yy in y..706 { let m = p.l.mat(x, yy); if m == GROUND && yy < y + 6 || m == 0 { p.l.set(x, yy, WATER) } } } for x in 1904..1934 { let y = p.g(x); p.bg(x, y - 3, 1, 3, WATER) } let _ = y0; for y in 300..712 { for x in 1592..1612 { let m = p.l.mat(x, y); if m == 0 && y > 508 - (1612 - x) / 6 { p.l.set(x, y, WATER) } } }
+    // o avião
+    let (x, y) = (1960, p.g(1960) - 26); p.line(x - 70, y + 18, x + 60, y - 14, 30, WHITE); p.line(x - 62, y + 18, x + 54, y - 12, 18, B_STONE); p.line(x - 70, y + 6, x + 60, y - 26, 4, RED); p.line(x + 52, y - 18, x + 84, y - 60, 12, RED); p.line(x - 14, y + 10, x + 26, y + 38, 8, METAL); p.r(x - 88, y - 8, 5, 52, METAL); for k in 0..5 { p.oval(x - 40 + k * 20, y + 8 - k * 5, 4, 4, WATER) } for k in 0..20 { p.r(x - 70 + k, y + 24 - k / 4, 14, 8, B_STONE) }
+    // cogumelos-trampolim, palmeiras e mato
+    for x in [90, 790 - 50 + 80, 1080, 1370, 1720, 2300] { let y = if x == 820 { p.under(x, 420) } else { p.under(x, 40.max(p.g(x) - 2)) }; p.r(x - 3, y - 14, 7, 15, PAPER); p.l.isle(x, y - 24, 15, 1, RED); for i in 0..10 { let h = 16 * i / 10; p.r(x - h, y - 24 + i, 2 * h + 1, 1, RED) } p.r(x - 8, y - 19, 4, 3, WHITE); p.r(x + 4, y - 18, 4, 3, WHITE); if x == 820 || x == 1720 || x == 1080 { p.l.spots.push((Spot::Spring, x, y - 24)) } }
+    for (x, l) in [(60, -8), (1040, -10), (1420, 10), (1760, -8), (2210, 8), (2270, 12), (1840, -6)] { let y = p.g(x); if y > 200 { p.palm(x, y, 38, l) } }
+    p.portal(420, 640); p.portal(2220, 420);
+}
+const B_BONE: u8 = SAIL;
+fn speck(a: i32, b: i32) -> u32 { let h = (a as u32).wrapping_mul(0x9e37_79b1) ^ (b as u32).wrapping_mul(0x27d4_eb2f); (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d) >> 7 }
