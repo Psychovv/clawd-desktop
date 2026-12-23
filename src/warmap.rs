@@ -587,11 +587,12 @@ fn connect(land: &mut Land, map: Map) -> Paths {
     let paths = |land: &Land| Paths::new(land, land.h - SEA, map.gravity());
     let mut p = paths(land);
     let mut lost: Vec<(i32, i32)> = Vec::new();
+    let mut balloons: Vec<(i32, i32)> = Vec::new();
     for _ in 0..TRIES {
         if lost.len() >= GIVE_UP {
             break;
         }
-        let far = |s: (i32, i32)| lost.iter().all(|l| (l.0 - s.0).abs() + (l.1 - s.1).abs() > 12);
+        let far = |s: (i32, i32)| lost.iter().chain(&balloons).all(|l| (l.0 - s.0).abs() + (l.1 - s.1).abs() > 12);
         let wide = p.runs().into_iter().filter(|&(a, b)| p.spots[b].0 - p.spots[a].0 >= worth);
         let Some((a, b)) = wide.into_iter().find(|&(a, b)| !p.free[a] && far(p.spots[a]) && p.spots[b].1 < land.h - SEA - 8) else { break };
         let home: Vec<(i32, i32)> = p.spots.iter().zip(&p.free).filter(|(s, on)| **on && s.0 % 4 == 0).map(|(s, _)| *s).collect();
@@ -604,6 +605,11 @@ fn connect(land: &mut Land, map: Map) -> Paths {
         });
         ends.sort();
         let start = p.spots[a];
+        if map == Map::Park && ends[0].0 > 260 {
+            // balão: só se chega de corda, mochila…
+            balloons.push(start);
+            continue;
+        }
         let before = p.width(&p.free);
         let mut joined = false;
         for (_, from, near, out) in ends {
