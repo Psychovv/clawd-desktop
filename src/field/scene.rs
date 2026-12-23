@@ -110,6 +110,11 @@ impl Scene {
         }
     }
 
+    /// O trem desta vez já passou?
+    pub fn gone(&self, war: &War) -> bool {
+        self.clown.as_ref().is_some_and(|k| k.gone(war))
+    }
+
     /// Monta o cenário e a terra em `c`, já no tamanho da janela.
     pub fn draw(&self, c: &mut Canvas, land: &Canvas, war: &War, cam: &Cam, lights: &[Light]) {
         let (s, w) = (cam.s as usize, c.w);
