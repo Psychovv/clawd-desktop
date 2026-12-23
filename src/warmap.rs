@@ -6,6 +6,7 @@
 
 pub mod desk;
 mod mass;
+mod snow;
 mod volcano;
 
 pub use desk::Pane;
@@ -131,6 +132,7 @@ impl Map {
     pub fn size(self) -> (i32, i32) {
         match self {
             Map::Volcano => (1600, 520),
+            Map::Snow => (1280, 440),
             _ => (W, H),
         }
     }
@@ -460,7 +462,7 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
     match map {
         Map::Isles => mass::isles(&mut land, &mut d),
         Map::Cave => mass::cave(&mut land, &mut d),
-        Map::Snow => snow(&mut land, &mut d),
+        Map::Snow => snow::build(&mut land, &mut d),
         Map::Desert => desert(&mut land, &mut d),
         Map::Moon => moon(&mut land, &mut d),
         Map::Cheese => cheese(&mut land, &mut d),
@@ -468,7 +470,7 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
     }
-    if matches!(map, Map::Isles | Map::Cave | Map::Volcano) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Volcano) {
         mass::tidy(&mut land);
     }
     land
@@ -676,47 +678,6 @@ fn boat(land: &mut Land, cx: i32, sea: i32) {
     land.rect(cx, sea - 33, 1, 28, VINE);
     for k in 0..18 {
         land.rect(cx + 1, sea - 32 + k, 1 + k * 3 / 4, 1, SAIL);
-    }
-}
-
-fn snow(land: &mut Land, d: &mut Dice) {
-    let cuts = hills(land, d, 2, |d, x| {
-        // encostas compridas, boas de escorregar
-        let w = d.wave(x, 104.0, 1);
-        let ridge = 1.0 - w * w;
-        52.0 + 132.0 * ridge * ridge + 7.0 * d.wave(x, 34.0, 2)
-    });
-    // cavernas de gelo por baixo dos picos
-    for (a, b) in [(50, cuts[0] - 40), (cuts[0] + 40, cuts[1] - 40), (cuts[1] + 40, land.w - 50)] {
-        let (x, y) = summit(land, a, b);
-        burrow(land, x, y + d.int(34, 46));
-    }
-    floating(land, d, 4, (84, 130), GROUND);
-    for (i, (x, y)) in spots(land, d, 10).into_iter().enumerate() {
-        match i {
-            // boneco de neve
-            1 | 8 => {
-                land.oval(x, y - 5, 7, 7, PAPER);
-                land.oval(x, y - 16, 5, 5, PAPER);
-                land.rect(x - 5, y - 22, 11, 2, DARK);
-                land.rect(x - 3, y - 27, 7, 5, DARK);
-                land.rect(x - 4, y - 12, 9, 2, RED);
-            }
-            // pinheiro
-            _ => {
-                land.rect(x - 1, y - 6, 3, 8, WOOD);
-                for k in 0..3 {
-                    land.peak(x, y - 32 + k * 8, 5 + k * 3, 11, LEAF);
-                }
-            }
-        }
-    }
-    if let Some((x, y)) = wide_spot(land, d, 20) {
-        // iglu: oco, com a porta de um lado
-        dome(land, x, y + 1, 22, PAPER);
-        dome(land, x, y - 1, 17, 0);
-        land.rect(x + 12, y - 12, 14, 12, 0);
-        land.rect(x - 22, y, 45, 4, PAPER);
     }
 }
 
@@ -972,12 +933,14 @@ mod tests {
             let (mut all, mut got) = (0, 0);
             for i in (0..p.spots.len()).filter(|&i| p.spots[i].1 >= low).step_by(61) {
                 let there = p.reach(i);
-                all += p.spots.iter().filter(|s| s.1 <= high).count();
-                got += p.spots.iter().zip(&there).filter(|(s, on)| s.1 <= high && **on).count();
+                // (o que só se alcança de corda ou mochila, como a cabine do teleférico, não conta)
+                let up = |i: &usize| p.free[*i] && p.spots[*i].1 <= high;
+                all += (0..p.spots.len()).filter(up).count();
+                got += (0..p.spots.len()).filter(up).filter(|&i| there[i]).count();
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave, Map::Volcano] {
+        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Volcano] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

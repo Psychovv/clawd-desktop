@@ -45,7 +45,7 @@ fn pitch(map: Map) -> &'static str {
     match map {
         Map::Isles => "Picos, grutas e um barco que sobe com a maré.",
         Map::Cave => "Teto baixo, túneis e estalactites que caem.",
-        Map::Snow => "Explosão no alto do morro vira avalanche.",
+        Map::Snow => "Lago de gelo fino, mamute e avalanche.",
         Map::Desert => "Uma pirâmide para explorar e cactos que espetam.",
         Map::Moon => "Pulo de astronauta. E não acerte o foguete.",
         Map::Cheese => "Fatias furadas, com túneis por dentro.",

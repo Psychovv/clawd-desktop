@@ -386,7 +386,7 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a 
 | --- | --- |
 | **Ilhas** | picos com gancho, chapadas, grutas e uma ponte de corda lá no alto. O **barco sobe com a maré**, no canal ou embaixo de um arco, levando quem estiver em cima. Tem um Clawd de pedra: dá para subir nele |
 | **Caverna** | tem teto (sem ataque aéreo) e quase não venta. Cada ala sai de um jeito: bolsões, rampa, degraus ou galerias em zigue-zague, com um salão, um monte ou um poço no meio. As **estalactites caem** quando algo explode perto (25 de dano) |
-| **Neve** | gelo: quem é jogado escorrega longe. Tem cavernas, e explosão no alto do morro vira **avalanche** |
+| **Neve** | montanha com uma beirada de neve pendurada (ou dois picos e uma ponte de gelo) de um lado; do outro, uma geleira cheia de fendas, um **mamute congelado** ou uma vila. No meio, um **lago de gelo fino**: furou, é água. O teleférico passa por cima, e dá para ir em cima das cabines. Quem é jogado escorrega longe, explosão no alto do morro vira **avalanche**, e os gêiseres jogam para cima quem pula neles |
 | **Deserto** | muito vento, areia movediça embaixo, pirâmide com corredores e **cactos que espetam** (8 de dano) |
 | **Lua** | metade da gravidade e nenhum vento. O **foguete** decola se levar uma explosão, e cai explodindo |
 | **Queijo** | túneis atravessam cada fatia, num mar de molho |
@@ -765,7 +765,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
-| `src/warmap/volcano.rs` | O mapa do Vulcão |
+| `src/warmap/volcano.rs`, `snow.rs` | Os mapas grandes, um por arquivo |
 | `src/warmap/desk.rs` | O mapa "Sua tela": janelas abertas virando plataformas, só pelo lugar e tamanho |
 | `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
