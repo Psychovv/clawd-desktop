@@ -2,7 +2,7 @@
 //! passa por cima das atrações (sorteadas) e mergulha no chão. Embaixo, o túnel do trem fantasma.
 
 use super::mass::{rough, Brush};
-use super::{Dice, Land, Spot, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RED, SAIL, STEEL, TEAL, VINE, WOOD, YELLOW};
+use super::{Dice, Land, Spot, BLUE, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RED, SAIL, STEEL, TEAL, TENT, VINE, WOOD, YELLOW};
 
 /// Cosseno de 0 a 90 graus, de 10 em 10 (nada de seno do sistema: ver `warmap`).
 const COS: [f32; 10] = [1.0, 0.984_807_8, 0.939_692_6, 0.866_025_4, 0.766_044_4, 0.642_787_6, 0.5, 0.342_020_1, 0.173_648_2, 0.0];
@@ -85,6 +85,7 @@ impl Pen<'_> {
     }
 }
 
+type Ride = fn(&mut Pen, i32, i32);
 
 pub fn build(land: &mut Land, d: &mut Dice) {
     let rough = rough(land, d);
@@ -100,11 +101,18 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     for (a, z, y) in [(66, 596, entry), (694, 1010, one), (1110, 1426, two), (1546, 1866, three), (1996, 2326, end)] {
         p.flat(a, z, y);
     }
+    // três atrações, em qualquer ordem, com o trilho passando por cima
+    let mut rides: Vec<(Ride, i32)> = vec![(circus, 158), (haunted, 262), (mirrors, 104)];
+    let plots = [(852, one), (1268, two), (1706, three)].map(|(x, y)| {
+        let (ride, tall) = rides.remove(d.int(0, rides.len() as i32 - 1) as usize);
+        (x, y, ride, tall)
+    });
 
     tunnels(&mut p, d, [entry, one, two, three, end]);
     gate(&mut p, 146, entry);
     wheel(&mut p, 412, entry);
     tower(&mut p, 2060, end, d.int(380, 430));
+    plots.iter().for_each(|&(x, y, ride, _)| ride(&mut p, x, y));
     // a ponte de tábuas por cima do vão
     let (a, z) = (GAP.0 - 14, GAP.1 + 14);
     for x in a..z {
@@ -261,4 +269,112 @@ fn tower(p: &mut Pen, x: i32, y: i32, tall: i32) {
     p.back(x, top - 30, 4, 4, LAMP);
     p.spot(Spot::Portal, x + 22, top - 12);
     p.spot(Spot::Portal, 860, 636);
+}
+
+/// O circo: arquibancada, trapézios e o mastro com degraus.
+fn circus(p: &mut Pen, x: i32, y: i32) {
+    let half = |i: i32| (40 + i * i / 66 + i / 2).min(152);
+    for i in 0..92 {
+        let (w, yy) = (half(i), y - 156 + i);
+        for dx in -w..=w {
+            let inside = i > 7 && dx.abs() < half(i - 7) - 4;
+            let m = if inside { TENT } else if (dx + 220).rem_euclid(44) < 22 { RED } else { PAPER };
+            p.rect(x + dx, yy, 1, 1, m);
+        }
+    }
+    p.back(x - 148, y - 64, 297, 64, TENT);
+    for s in [-152, 147] {
+        p.rect(x + s, y - 64, 6, 32, RED);
+    }
+    // a abertura lá em cima, por onde se sai para o telhado
+    p.rect(x - 11, y - 156, 22, 9, 0);
+    p.back(x - 11, y - 156, 22, 9, TENT);
+    p.back(x - 1, y - 186, 3, 186, STEEL);
+    for k in 0..7 {
+        p.rect(if k % 2 == 0 { x - 13 } else { x + 3 }, y - 20 - 20 * k, 11, 3, WOOD);
+    }
+    for s in [-1, 1] {
+        for k in 0..3 {
+            p.rect(x + s * (126 - k * 14) - 9, y - 8 * (3 - k), 18, 8 * (3 - k), [WOOD, BLUE][k as usize % 2]);
+        }
+        p.rect(x + s * 62 - 16, y - 60 - 14 * s, 32, 4, YELLOW);
+        p.thin((x + s * 62 - 14, y - 60 - 14 * s), (x + s * 40, y - 118), 1, VINE);
+        p.thin((x + s * 62 + 14, y - 60 - 14 * s), (x + s * 70, y - 100), 1, VINE);
+    }
+}
+
+/// A casa mal-assombrada: dois andares, sótão e uma torrinha.
+fn haunted(p: &mut Pen, x: i32, y: i32) {
+    let l = x - 95;
+    p.rect(l, y - 140, 190, 140, PURPLE);
+    p.rect(l + 6, y - 134, 178, 134, PLANKS);
+    p.rect(l + 6, y - 72, 178, 5, WOOD);
+    p.rect(l + 132, y - 72, 36, 5, PLANKS);
+    p.stairs(l + 60, y, 6, 18);
+    p.stairs(l + 128, y - 72, -4, 16);
+    p.rect(l + 64, y - 140, 24, 6, PLANKS);
+    // portas embaixo e janelas quebradas em cima
+    for (dx, up) in [(0, 26), (184, 26), (0, 104), (184, 104)] {
+        p.rect(l + dx, y - up, 6, 26, PLANKS);
+    }
+    for i in 0..60 {
+        let half = 110 * i / 60;
+        p.rect(x - half, y - 200 + i, 2 * half + 1, 1, DARK);
+        if i > 9 {
+            p.rect(x - half + 16, y - 200 + i, (2 * half - 31).max(0), 1, PLANKS);
+        }
+    }
+    p.rect(x - 95, y - 140, 24, 6, PURPLE);
+    // o buraco no telhado
+    p.rect(x - 44, y - 200, 22, 34, 0);
+    p.back(x - 44, y - 176, 22, 14, PLANKS);
+    p.rect(x - 40, y - 160, 14, 3, WOOD);
+    p.window(x - 6, y - 178, 13, 12, LAMP);
+    for (dx, up) in [(130, 118), (156, 118), (20, 50), (150, 50)] {
+        p.window(l + dx, y - up, 13, 18, LAMP);
+    }
+    p.rect(x + 62, y - 222, 38, 82, PURPLE);
+    p.rect(x + 67, y - 216, 28, 76, PLANKS);
+    p.rect(x + 62, y - 172, 5, 26, PLANKS);
+    p.rect(x + 95, y - 212, 5, 26, PLANKS);
+    p.rect(x + 67, y - 186, 14, 3, WOOD);
+    p.rect(x + 82, y - 164, 13, 3, WOOD);
+    p.peak(x + 81, y - 262, 27, 40, DARK);
+}
+
+/// A sala dos espelhos: paredes que não chegam ao teto nem ao chão.
+fn mirrors(p: &mut Pen, x: i32, y: i32) {
+    let l = x - 104;
+    p.rect(l, y - 74, 208, 74, TEAL);
+    p.rect(l + 6, y - 68, 196, 68, PLANKS);
+    for (dx, up, tall) in [(0, 30, 30), (202, 30, 30)] {
+        p.rect(l + dx, y - up, 6, tall, PLANKS);
+    }
+    for k in 0..6 {
+        let gx = l + 16 + k * 32;
+        p.rect(gx, y - 60, 16, 46, STEEL);
+        p.rect(gx + 2, y - 58, 12, 42, PANE);
+        p.thin((gx + 3, y - 34), (gx + 12, y - 50), 1, SAIL);
+        for i in 0..12 {
+            p.rect(gx + 2 + i, y - 30 - i, 1, 2, SAIL);
+        }
+        match k % 3 {
+            0 => p.rect(gx + 20, y - 12, 6, 12, TEAL),
+            1 => p.rect(gx + 20, y - 68, 6, 32, TEAL),
+            _ => p.rect(gx + 17, y - 24, 18, 4, WOOD),
+        }
+    }
+    // letreiro e a claraboia
+    p.rect(x - 52, y - 96, 104, 18, YELLOW);
+    p.rect(x - 49, y - 93, 98, 12, PURPLE);
+    for k in 0..12 {
+        p.rect(x - 47 + k * 8, y - 88, 3, 3, LAMP);
+    }
+    p.rect(x - 40, y - 78, 4, 4, YELLOW);
+    p.rect(x + 36, y - 78, 4, 4, YELLOW);
+    p.rect(l + 78, y - 74, 24, 6, PLANKS);
+    p.rect(l + 58, y - 48, 16, 4, WOOD);
+    for (dx, up) in [(-14, 18), (208, 18), (-14, 0), (208, 0)] {
+        p.rect(l + dx, y - up, 14, up.min(18), WOOD);
+    }
 }
