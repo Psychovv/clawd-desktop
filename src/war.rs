@@ -18,6 +18,7 @@ mod route;
 mod rules;
 mod stunt;
 mod tools;
+mod train;
 mod wild;
 
 pub use boost::{Boost, BOOSTS, SHIELD};
@@ -134,11 +135,13 @@ pub enum Weapon {
     Shard,
     /// Bomba do ataque aéreo (não se escolhe).
     Bomb,
-    /// O que os mapas soltam (não se escolhe): brasa do vulcão, bola de neve, foguete e folha de papel.
+    /// O que os mapas soltam (não se escolhe): brasa do vulcão, bola de neve, foguete, folha de papel e o
+    /// trem fantasma.
     Ember,
     Snow,
     Rocket,
     Paper,
+    Train,
 }
 
 /// As que dá para escolher, na ordem das teclas.
@@ -163,7 +166,7 @@ pub const WEAPONS: [Weapon; 18] = [
     Weapon::Undo,
 ];
 /// As que não se escolhem; na rede, os números continuam daqui.
-const EXTRAS: [Weapon; 6] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
+const EXTRAS: [Weapon; 7] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
 /// Com quanto de cada arma um time começa. Zero: só vem em caixa.
@@ -196,6 +199,7 @@ impl Weapon {
             Weapon::Snow => "Avalanche",
             Weapon::Rocket => "Foguete",
             Weapon::Paper => "Papel",
+            Weapon::Train => "Trem fantasma",
         }
     }
 
@@ -220,7 +224,7 @@ impl Weapon {
             Weapon::Shotgun => "tiro reto, sem vento; são dois por vez",
             Weapon::Umbrella => "desça devagar, com o vento, até o fim da vez",
             Weapon::Undo => "clique: a terra dali volta a ser como era",
-            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => "",
+            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => "",
         }
     }
 
@@ -240,7 +244,7 @@ impl Weapon {
             Weapon::Ember => (10.0, 20.0),
             Weapon::Snow => (9.0, 16.0),
             Weapon::Rocket => (26.0, 60.0),
-            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper => (0.0, 0.0),
+            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper | Weapon::Train => (0.0, 0.0),
         }
     }
 
@@ -1406,6 +1410,14 @@ impl War {
     fn move_shells(&mut self, input: Input) {
         let mut i = 0;
         while i < self.shells.len() {
+            if self.shells[i].weapon == Weapon::Train {
+                if self.chug(i) {
+                    i += 1;
+                } else {
+                    self.shells.remove(i);
+                }
+                continue;
+            }
             let mut s = self.shells[i].clone();
             let mut end = fly(&self.world, &self.fighters, &mut s, self.wind);
             // apertar de novo: o gatinho explode na hora, o passarinho mergulha

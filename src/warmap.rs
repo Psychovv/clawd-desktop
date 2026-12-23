@@ -224,6 +224,43 @@ pub struct Rail {
     pub ms: Vec<u32>,
 }
 
+impl Rail {
+    /// O ponto (posição em `dots`) a que a locomotiva chegou em `ms`.
+    pub fn at(&self, ms: u64) -> usize {
+        self.ms.partition_point(|t| u64::from(*t) < ms)
+    }
+
+    /// Meio do trem no ponto `i`: onde está, a direção em que anda e para onde é o "em cima" dele.
+    pub fn car(&self, i: i32) -> Option<Car> {
+        let last = self.dots.len() as i32 - 1;
+        if !(0..=last).contains(&i) {
+            return None;
+        }
+        let at = |k: i32| self.dots[k.clamp(0, last) as usize];
+        let ((x0, y0), (x1, y1)) = (at(i - 4), at(i + 4));
+        let (dx, dy) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        let long = (dx * dx + dy * dy).sqrt().max(1.0);
+        let (dx, dy) = (dx / long, dy / long);
+        // espelhado, o trem anda para a esquerda, mas continua em cima do trilho
+        let side = if at(last).0 < at(0).0 { -1.0 } else { 1.0 };
+        let (x, y) = at(i);
+        Some(Car { n: 0, x: x as f32, y: y as f32, dx, dy, ux: dy * side, uy: -dx * side })
+    }
+}
+
+/// Um vagão no trilho.
+#[derive(Clone, Copy, Debug)]
+pub struct Car {
+    /// Qual deles: 0 é a locomotiva.
+    pub n: i32,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub ux: f32,
+    pub uy: f32,
+}
+
 impl Land {
     pub fn empty(w: i32, h: i32) -> Land {
         Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new(), rail: Rail::default() }
