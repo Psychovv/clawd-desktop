@@ -630,8 +630,9 @@ fn panel_preview() {
         State { net_test: Some(panel::NetTest { busy: false, can_fix: can_fix(&checks), checks }), ..st.clone() }
     };
     let rules = State { war_page: 1, ..st.clone() };
+    let desk = State { war_map: panel::WAR_DESK, ..st.clone() };
     let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
-    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::War, "Regras", &rules), (Tab::War, "Mapa do dia", &daily)]) {
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
         panel::draw(&mut canvas, &mut backdrop, scale, st, &ui, &mut glyphs);
         let mut scene = Canvas::new(w, h);
@@ -848,7 +849,7 @@ fn war_moments() {
         let mut field = Field::new(&war, &cam);
         let mut c = Canvas::new(1, 1);
         let mouse = (scene == 0).then(|| (cam.size().0 / 2, cam.size().1 / 2 - 14));
-        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target, calm: false, volume: 2, menu: scene == 0, mouse, ask: None }, &cam, &mut glyphs);
+        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target, calm: false, volume: 2, menu: scene == 0, mouse, ask: None, replay: None, card: None }, &cam, &mut glyphs);
         size = (c.w, c.h);
         bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
     }
@@ -861,7 +862,7 @@ fn war_moments() {
 ///
 /// `CLAWD_WAR_DIR=pasta cargo test --release war_preview -- --ignored`, duas vezes, com
 /// `python3 tools/war_gif.py pasta` entre elas, e depois `python3 tools/war_gif.py pasta docs`.
-/// `CLAWD_WAR_MAP` (0 a 7), `CLAWD_WAR_SEED` e `CLAWD_WAR_TURNS` escolhem o jogo; com
+/// `CLAWD_WAR_MAP` (0 a 8), `CLAWD_WAR_SEED`, `CLAWD_WAR_TURNS` e `CLAWD_WAR_TWIST` (regra maluca) escolhem o jogo; com
 /// `CLAWD_WAR_WHOLE=1` sai o mapa inteiro, um quadro só.
 #[test]
 #[ignore]
@@ -873,9 +874,9 @@ fn war_preview() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut glyphs = Glyphs::load(&dir);
     let num = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
-    let map = warmap::MAPS[num("CLAWD_WAR_MAP", 0) as usize % warmap::MAPS.len()];
+    let map = warmap::PLACES[num("CLAWD_WAR_MAP", 0) as usize % warmap::PLACES.len()];
     let (seed, turns, whole) = (num("CLAWD_WAR_SEED", 4), num("CLAWD_WAR_TURNS", 4) as u32, num("CLAWD_WAR_WHOLE", 0) == 1);
-    let mut war = War::new(map, seed);
+    let mut war = War::with_rules(map, seed, crate::war::Rules::from_picks([2, 1, 1, 1, 1, num("CLAWD_WAR_TWIST", 0)]));
     let mut cam = Cam::new(1, 2);
     if whole {
         (cam.s, cam.vw, cam.vh) = (1, warmap::W, warmap::H);
@@ -905,7 +906,7 @@ fn war_preview() {
         let t = std::time::Instant::now();
         field.repaint(&war);
         war.dirty.clear();
-        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, calm: false, volume: 2, menu: false, mouse: None, ask: None };
+        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, calm: false, volume: 2, menu: false, mouse: None, ask: None, replay: None, card: None };
         field.draw(&mut c, &war, &info, &cam, &mut glyphs);
         slowest = slowest.max(t.elapsed().as_micros());
         bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));

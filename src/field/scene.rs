@@ -307,7 +307,7 @@ fn orb(map: Map) -> Option<(Canvas, f32, i32)> {
         Map::Desert => (17, 0xfffff0bd, 0xfff8c27a, 0.24, 18),
         Map::Cheese => (14, 0xffffd9c2, 0xffd08aa0, 0.2, 20),
         Map::Moon => (19, 0xff3f86d6, 0xff15152c, 0.2, 14),
-        Map::Cave | Map::Office | Map::Volcano => return None,
+        Map::Cave | Map::Office | Map::Volcano | Map::Desktop => return None,
     };
     let big = if map == Map::Moon { r + 3 } else { r * 2 };
     let mut c = Canvas::new(2 * big as usize + 1, 2 * big as usize + 1);
@@ -389,6 +389,8 @@ fn layer(map: Map, n: usize) -> Canvas {
                 let d = (xf - 770.0).abs();
                 (78.0 + 40.0 * peaks(x, 74, 1.5, 31)).max((190.0 - (d - 13.0).max(0.0) * 0.95).min(184.0 + 4.0 * waves(xf * 4.0, 0.0)))
             }
+            // papel de parede: faixas largas e macias
+            (Map::Desktop, _) => 150.0 - 50.0 * nf + (96.0 - 12.0 * nf) * (waves(xf * (0.34 + 0.05 * nf), nf * 1.7 + 1.0) - 0.5) * 1.6,
             (Map::Volcano, _) => 34.0 - 14.0 * (nf - 1.0) + (108.0 - 32.0 * nf) * peaks(x, 60 + 20 * n as i32, 1.5, 32 + n as i32),
         };
         h as i32
@@ -462,6 +464,11 @@ fn layer(map: Map, n: usize) -> Canvas {
                     if (x - 770).abs() < 13 && d < 3 || (run < 74.0 && off < 2.6 - run / 40.0 && run > 0.0) {
                         color = if speck(x, y / 2) % 3 == 0 { 0xffffb43d } else { 0xffe2571d };
                     }
+                }
+                (Map::Desktop, _) if d < 44 => {
+                    // a dobra pega luz, com o degradê pontilhado
+                    let k = 1.0 - d as f32 / 44.0;
+                    color = mix(base, th.sky[1], (k * 5.0 + bayer(x, y) - 0.5).round().max(0.0) / 5.0 * 0.6);
                 }
                 (Map::Volcano, _) if speck(x / 2, y / 5 + n as i32 * 50) % 90 == 0 && d > 8 => color = mix(base, 0xffe2571d, 0.6),
                 (Map::Cave, _) => {

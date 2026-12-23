@@ -100,7 +100,7 @@ impl War {
 
     /// Pendurado na corda ou voando: granada e dinamite ainda dá para soltar.
     pub(super) fn can_drop(&self) -> bool {
-        matches!(self.weapon, Weapon::Grenade | Weapon::Dynamite) && (self.jet.is_some() || self.rope.is_some())
+        matches!(self.weapon, Weapon::Grenade | Weapon::Dynamite) && (self.jet.is_some() || self.rope.is_some() || (self.glide && !self.acting().grounded))
     }
 
     /// Quanto a água sobe no turno `turn`.

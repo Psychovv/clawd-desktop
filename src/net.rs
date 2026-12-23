@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::war;
-use crate::warmap::Map;
+use crate::warmap::{self, Map, Pane};
 use crate::warnet::{self, Order};
 use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, Stage, View};
 
@@ -79,7 +79,7 @@ pub struct Look {
 pub const DUEL_VERSION: u8 = 2;
 
 /// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
-pub const WAR_VERSION: u8 = 6;
+pub const WAR_VERSION: u8 = 7;
 
 /// Convite para a guerra: o mapa e o sorteio dele (os dois PCs geram o mesmo terreno), as regras e
 /// os nomes do time de quem chamou.
@@ -89,6 +89,14 @@ pub struct WarOffer {
     pub seed: u64,
     pub rules: war::Rules,
     pub names: Vec<String>,
+    /// No mapa "Sua tela": o lugar e o tamanho das janelas de quem chamou, e mais nada.
+    pub panes: Vec<Pane>,
+}
+
+fn panes_from(v: &Value) -> Vec<Pane> {
+    let list = v.get("wn").and_then(Value::as_array);
+    let one = |p: &Value| serde_json::from_value::<Pane>(p.clone()).ok().map(warmap::desk::fit);
+    list.map(|l| l.iter().take(warmap::desk::MOST).filter_map(one).collect()).unwrap_or_default()
 }
 
 fn rules_from(v: &Value) -> war::Rules {
@@ -413,7 +421,7 @@ pub fn encode(m: &Msg) -> String {
             v
         }
         Msg::WarAsk { id, seq, name, look, v: ver, offer: o } => {
-            let mut v = json!({ "t": "war", "id": id_str(id), "seq": seq, "name": name, "v": ver, "m": o.map.code(), "s": id_str(&o.seed), "r": o.rules.picks(), "nm": o.names });
+            let mut v = json!({ "t": "war", "id": id_str(id), "seq": seq, "name": name, "v": ver, "m": o.map.code(), "s": id_str(&o.seed), "r": o.rules.picks(), "nm": o.names, "wn": o.panes });
             look_into(&mut v, look);
             v
         }
@@ -500,7 +508,7 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             name: text("name", MAX_NAME)?,
             look: look_from(&v),
             v: version(&v),
-            offer: WarOffer { map: Map::from_code(v.get("m")?.as_u64()?)?, seed: v.get("s")?.as_str()?.parse().ok()?, rules: rules_from(&v), names: names_from(&v) },
+            offer: WarOffer { map: Map::from_code(v.get("m")?.as_u64()?)?, seed: v.get("s")?.as_str()?.parse().ok()?, rules: rules_from(&v), names: names_from(&v), panes: panes_from(&v) },
         },
         "war-reply" => {
             let accept = v.get("ok")?.as_bool()?;
@@ -1269,7 +1277,7 @@ mod tests {
             Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4 }), v: DUEL_VERSION },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None, v: 1 },
             Msg::DuelQuit { id: 4, seq: 11 },
-            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX, rules: war::Rules::from_picks([0, 2, 3, 0, 2]), names: vec!["Ana".into(), "".into()] } },
+            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX, rules: war::Rules::from_picks([0, 2, 3, 0, 2]), names: vec!["Ana".into(), "".into()], panes: vec![[100, 60, 300, 120]] } },
             Msg::WarReply { id: 4, seq: 2, accept: true, look: None, v: 1, names: vec!["Zé".into()] },
             Msg::WarQuit { id: 4, seq: 3 },
             Msg::WarOrder { id: 4, n: 5, order: Order::default() },
@@ -1396,7 +1404,7 @@ mod tests {
         let (mut host, mut guest) = pair(47961);
         let mut now = 0;
         settle(&mut host, &mut guest, &mut now);
-        let offer = WarOffer { map: Map::Snow, seed: 77, rules: war::Rules::from_picks([3, 1, 1, 1, 2]), names: vec!["Ana".into()] };
+        let offer = WarOffer { map: Map::Snow, seed: 77, rules: war::Rules::from_picks([3, 1, 1, 1, 2]), names: vec!["Ana".into()], panes: Vec::new() };
         assert!(host.send_war_ask(2, offer.clone(), now));
         let (_, eb) = settle(&mut host, &mut guest, &mut now);
         let got = eb.iter().find_map(|e| if let Event::WarAsk { offer, v: WAR_VERSION, .. } = e { Some(offer.clone()) } else { None });
@@ -1413,7 +1421,7 @@ mod tests {
             now += 16;
             // quem aceitou só sabe o que chegou pela rede
             let input = if seen.acting().team == 1 { theirs.input(&seen) } else { Default::default() };
-            guest.send_war_order(1, n, Order { input, holes: seen.holes.len() });
+            guest.send_war_order(1, n, Order { input, holes: seen.holes.len(), game: seen.id });
             for e in host.poll(now) {
                 if let Event::WarOrder { order, .. } = e {
                     remote = order;

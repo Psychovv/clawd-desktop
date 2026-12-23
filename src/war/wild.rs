@@ -8,6 +8,8 @@ use crate::warpath::Paths;
 /// De quantas em quantas vezes o vulcão acorda e a impressora trabalha.
 const ERUPTION: u32 = 5;
 const PRINT: u32 = 3;
+/// E uma janela trava e fecha.
+const CRASH: u32 = 4;
 const EMBERS: i32 = 7;
 const SNOWBALLS: i32 = 5;
 /// Estalactite: até onde uma explosão balança, quanto tira de quem está embaixo e o tamanho dela.
@@ -26,6 +28,8 @@ const PAPER_MS: u64 = 1500;
 pub(super) const WALL: f32 = -1.0;
 pub(super) const SHEET: f32 = -2.0;
 pub(super) const FLOAT: f32 = -3.0;
+pub const UNDO: f32 = -4.0;
+pub const CLOSE: f32 = -5.0;
 
 /// O motor do foguete neste passo: a velocidade de subida que ele fica tendo.
 pub(super) fn thrust(vy: f32) -> f32 {
@@ -36,7 +40,7 @@ pub(super) fn thrust(vy: f32) -> f32 {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Wild {
     /// Último turno em que o mapa aprontou e em que teve avalanche.
-    done: u32,
+    pub(super) done: u32,
     slid: u32,
     /// Linha da água em que o barco boia agora.
     boat: i32,
@@ -54,6 +58,7 @@ impl Map {
             Map::Cheese => "os túneis atravessam cada fatia",
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "o vulcão entra em erupção a cada 5 vezes",
+            Map::Desktop => "janela que não responde fecha sozinha!",
         }
     }
 }
@@ -77,7 +82,29 @@ impl War {
 
     /// Aviso do que o mapa vai fazer no fim desta vez.
     pub fn warning(&self) -> Option<&'static str> {
-        (self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION)).then_some("o vulcão vai explodir no fim desta vez!")
+        if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
+            return Some("o vulcão vai explodir no fim desta vez!");
+        }
+        self.stuck_pane().map(|_| "uma janela travou: fecha no fim desta vez!")
+    }
+
+    /// A janela que parou de responder e fecha no fim desta vez (posição em `Land::panes`).
+    pub fn stuck_pane(&self) -> Option<usize> {
+        let n = self.world.land.panes.len();
+        let due = self.map == Map::Desktop && self.turn.is_multiple_of(CRASH) && self.wild.done != self.turn && n > 1;
+        // (sai só do que os dois PCs já sabem)
+        due.then(|| (self.turn / CRASH * 5 + self.id % 7) as usize % n)
+    }
+
+    fn crash(&mut self) -> bool {
+        // (`surprise` já marcou esta vez como feita)
+        self.wild.done = 0;
+        let pane = self.stuck_pane().map(|i| self.world.land.panes[i]);
+        self.wild.done = self.turn;
+        let Some([x, y, w, h]) = pane else { return false };
+        self.dig(x as f32, y as f32, CLOSE);
+        self.effect(Fx::Puff, (x + w / 2) as f32, (y + h / 2) as f32);
+        true
     }
 
     /// Entre uma vez e outra. `true`: aprontou, espera acabar.
@@ -89,6 +116,7 @@ impl War {
         let done = match self.map {
             Map::Volcano if self.turn.is_multiple_of(ERUPTION) => self.erupt(),
             Map::Office if self.turn.is_multiple_of(PRINT) => self.print(),
+            Map::Desktop => self.crash(),
             _ => false,
         };
         if done {
@@ -234,7 +262,7 @@ impl War {
     /// Espalha os times, misturados e longe um do outro. Ninguém nasce num canto sem saída, e os dois
     /// times ficam na mesma altura, em média.
     pub(super) fn starts(&mut self, lanes: &[(f32, f32)]) -> Vec<Option<(f32, f32)>> {
-        let paths = Paths::new(&self.world.land, self.world.sea as i32, self.map.gravity());
+        let paths = Paths::new(&self.world.land, self.world.sea as i32, self.world.lift());
         let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| self.world.support(x as f32 + d, y as f32)) && (y as f32) < self.world.sea - 26.0;
         let good: Vec<(f32, f32)> =
             paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();

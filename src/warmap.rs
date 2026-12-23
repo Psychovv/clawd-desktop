@@ -4,6 +4,10 @@
 //! Só contas simples (nada de seno do sistema): os dois PCs de uma guerra pela rede geram o mesmo
 //! terreno, pixel por pixel, a partir da mesma semente.
 
+pub mod desk;
+
+pub use desk::Pane;
+
 use crate::geom::clamp;
 use crate::rng::Rng;
 use crate::warpath::Paths;
@@ -33,9 +37,11 @@ pub const THORN: u8 = 11;
 pub const BACK: u8 = 12;
 pub const VINE: u8 = 13;
 pub const SAIL: u8 = 14;
+/// O fundo das janelas.
+pub const PANE: u8 = 15;
 /// Cor de cada material (posição = número; os dois primeiros e o fundo não usam).
-pub const COLORS: [u32; 15] =
-    [0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0, 0xff5c7a3a, 0xffe9e4d4];
+pub const COLORS: [u32; 16] =
+    [0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a];
 
 /// Este material segura quem pisa?
 pub fn solid(m: u8) -> bool {
@@ -79,9 +85,14 @@ pub enum Map {
     Cheese,
     Office,
     Volcano,
+    /// As janelas abertas no PC de quem chamou.
+    Desktop,
 }
 
 pub const MAPS: [Map; 8] = [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano];
+/// Os mapas sorteados e a sua tela.
+pub const PLACES: [Map; 9] =
+    [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Desktop];
 
 impl Map {
     pub fn name(self) -> &'static str {
@@ -94,16 +105,17 @@ impl Map {
             Map::Cheese => "Queijo",
             Map::Office => "Escritório",
             Map::Volcano => "Vulcão",
+            Map::Desktop => "Sua tela",
         }
     }
 
     /// Número na rede e no config.
     pub fn code(self) -> u8 {
-        MAPS.iter().position(|m| *m == self).unwrap_or(0) as u8
+        PLACES.iter().position(|m| *m == self).unwrap_or(0) as u8
     }
 
     pub fn from_code(n: u64) -> Option<Map> {
-        MAPS.get(usize::try_from(n).ok()?).copied()
+        PLACES.get(usize::try_from(n).ok()?).copied()
     }
 
     /// Quanto da gravidade normal.
@@ -143,6 +155,7 @@ impl Map {
             Map::Moon => "O vazio está subindo!",
             Map::Desert => "A areia movediça está subindo!",
             Map::Cheese => "O molho está subindo!",
+            Map::Desktop => "A tela azul está subindo!",
             _ => "A maré está subindo!",
         }
     }
@@ -155,11 +168,13 @@ pub struct Land {
     pub h: i32,
     cells: Vec<u8>,
     pub spots: Vec<(Spot, i32, i32)>,
+    /// Janelas abertas, da mais de cima para a mais de baixo.
+    pub panes: Vec<Pane>,
 }
 
 impl Land {
     pub fn empty(w: i32, h: i32) -> Land {
-        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new() }
+        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new() }
     }
 
     pub fn mat(&self, x: i32, y: i32) -> u8 {
@@ -216,6 +231,24 @@ impl Land {
                         self.set(x, y - 1, m);
                     }
                     self.set(x, y, 0);
+                }
+            }
+        }
+    }
+
+    /// Neste pixel, o círculo em (cx, cy) traz `origin` de volta? (O barco, que boia, fica de fora.)
+    pub fn returns(&self, origin: &Land, cx: i32, cy: i32, r: i32, x: i32, y: i32) -> bool {
+        let m = origin.mat(x, y);
+        let floats = matches!(m, WOOD | SAIL | VINE) && self.spot(Spot::Boat).is_some_and(|b| (b.0 - x).abs() <= BOAT_HALF && y >= b.1 - BOAT_UP);
+        (x - cx).pow(2) + (y - cy).pow(2) <= r * r && !floats && m != self.mat(x, y)
+    }
+
+    /// Dentro do círculo, a terra volta a ser a de `origin`.
+    pub fn restore(&mut self, origin: &Land, cx: i32, cy: i32, r: i32) {
+        for y in cy - r..=cy + r {
+            for x in cx - r..=cx + r {
+                if self.returns(origin, cx, cy, r, x, y) {
+                    self.set(x, y, origin.mat(x, y));
                 }
             }
         }
@@ -316,7 +349,16 @@ impl Dice {
 
 /// O terreno do mapa.
 pub fn generate(map: Map, seed: u64) -> Land {
-    let mut land = raw(map, seed);
+    grow(map, seed, &[])
+}
+
+/// O terreno feito das janelas `panes`.
+pub fn desk_land(seed: u64, panes: &[Pane]) -> Land {
+    grow(Map::Desktop, seed, panes)
+}
+
+fn grow(map: Map, seed: u64, panes: &[Pane]) -> Land {
+    let mut land = raw(map, seed, panes);
     let mut paths = connect(&mut land, map);
     for (x, y) in land.cacti() {
         // só onde dá para passar por cima e continuar
@@ -337,7 +379,7 @@ pub fn generate(map: Map, seed: u64) -> Land {
 
 /// O terreno sem as escadinhas nem o barco (é mais rápido, e na miniatura nem dá para ver).
 pub fn sketch(map: Map, seed: u64) -> Land {
-    let mut land = raw(map, seed);
+    let mut land = raw(map, seed, &[]);
     land.cacti().into_iter().for_each(|(x, y)| cactus(&mut land, x, y));
     land
 }
@@ -355,7 +397,7 @@ fn cactus(land: &mut Land, x: i32, y: i32) {
     }
 }
 
-fn raw(map: Map, seed: u64) -> Land {
+fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
     let mut land = Land::empty(W, H);
     let mut d = Dice { rng: Rng::new(seed ^ 0x3a9_u64.wrapping_mul(map.code() as u64 + 1)), salt: seed as u32 ^ (seed >> 32) as u32 };
     match map {
@@ -367,6 +409,7 @@ fn raw(map: Map, seed: u64) -> Land {
         Map::Cheese => cheese(&mut land, &mut d),
         Map::Office => office(&mut land, &mut d),
         Map::Volcano => volcano(&mut land, &mut d),
+        Map::Desktop => desk::build(&mut land, &mut d, panes),
     }
     land
 }
@@ -440,6 +483,11 @@ fn ledge(land: &mut Land, map: Map, x: i32, y: i32) {
         // biscoito
         Map::Cheese => land.fill_air(x - 7, y, 15, 4, DESK),
         Map::Cave => land.fill_air(x - 7, y, 15, 3, WOOD),
+        // um aviso daqueles de canto de tela
+        Map::Desktop => {
+            land.fill_air(x - 7, y, 15, 1, BLUE);
+            land.fill_air(x - 7, y + 1, 15, 3, STONE);
+        }
         // prateleirinha com um livro deitado
         Map::Office => {
             land.fill_air(x - 6, y, 13, 2, if x % 2 == 0 { RED } else { BLUE });
@@ -989,7 +1037,7 @@ mod tests {
     #[test]
     #[ignore]
     fn map_report() {
-        for map in MAPS {
+        for map in PLACES {
             let (mut wide, mut worst, mut ms, mut slow) = (0, 9999, 0.0, 0.0f64);
             for seed in 0..24 {
                 let t = std::time::Instant::now();

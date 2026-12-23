@@ -12,6 +12,26 @@ const HARD_HIT: i32 = 25;
 const HIT_PAUSE_MS: u64 = 60;
 /// Sem notícia do outro PC por esse tempo, a guerra acaba.
 const WAR_SILENCE_MS: u64 = 6000;
+/// O cartão do fim fica aberto até isto; o replay passa nesta velocidade.
+const CARD_MS: u64 = 120_000;
+const REPLAY_SPEED: f32 = 0.5;
+
+/// O replay passando na janelinha.
+pub(super) struct Show {
+    play: war::reel::Play,
+    field: Field,
+    cam: field::Cam,
+    ear: crate::warsound::Ear,
+    /// Que lance é.
+    line: String,
+    at: u64,
+}
+
+/// A guerra acabou e já contou: o resumo, desde quando.
+pub(super) struct Ended {
+    card: field::ending::Card,
+    at: u64,
+}
 
 /// Guerra pela rede: com quem, quem roda o jogo e o que chegou.
 pub(super) struct WarLink {
@@ -109,9 +129,35 @@ pub(super) struct WarRun {
     pub(super) mixer: Option<super::super::mixer::Mixer>,
     /// Último Clawd visitado com o Tab.
     pub(super) tour: usize,
+    /// O nível do robô, para a revanche.
+    pub(super) level: war::Level,
+    /// O que vai para o resumo e o replay.
+    pub(super) reel: war::reel::Reel,
+    pub(super) ended: Option<Ended>,
+    pub(super) show: Option<Show>,
 }
 
 impl WarRun {
+    /// Passa o melhor lance, em câmera lenta.
+    fn replay(&mut self, now: u64) {
+        let Some((play, best)) = self.reel.play().zip(self.reel.stats.best) else { return };
+        let mut cam = self.cam;
+        cam.free = false;
+        let f = play.war.acting();
+        cam.look(f.x, f.y - 10.0);
+        let mut ear = crate::warsound::Ear::default();
+        ear.listen(&play.war, self.me);
+        let line = field::ending::feat(&play.war, &best, false);
+        self.show = Some(Show { field: Field::new(&play.war, &cam), play, cam, ear, line, at: now });
+        self.drawn_at = 0;
+    }
+
+    /// O outro está na janela do fim, ouvindo?
+    fn rival(&self) -> Option<u64> {
+        self.ended.as_ref()?;
+        self.link.as_ref().filter(|l| !l.gone).map(|l| l.peer)
+    }
+
     fn sound(&mut self, cue: crate::warsound::Cue, volume: u8) {
         if volume > 0 {
             let mixer = self.mixer.get_or_insert_with(super::super::mixer::Mixer::new);
@@ -126,15 +172,31 @@ impl App {
         if self.cfg.war_map == panel::WAR_DAILY {
             return war::daily::pick(local_now().day).0;
         }
+        if self.cfg.war_map == panel::WAR_DESK {
+            return warmap::Map::Desktop;
+        }
         let pick = self.cfg.war_map as u64;
         let any = (seed ^ seed >> 17) % warmap::MAPS.len() as u64;
         warmap::Map::from_code(pick.checked_sub(1).unwrap_or(any)).unwrap_or(warmap::Map::Isles)
     }
 
+    /// As janelas abertas no monitor do Clawd, de cima para baixo: só o lugar e o tamanho.
+    fn war_panes(&mut self, map: warmap::Map) -> Vec<warmap::Pane> {
+        if map != warmap::Map::Desktop {
+            return Vec::new();
+        }
+        self.desk.refresh();
+        let side = |r: Rect| [r.left, r.top, r.right, r.bottom];
+        let wins: Vec<[f32; 4]> = self.desk.windows().iter().map(|w| side(w.rect)).collect();
+        warmap::desk::panes(side(self.war_work()), &wins)
+    }
+
     /// Menu e painel: contra o computador, com as regras escolhidas.
     pub(super) fn start_war(&mut self, level: war::Level) {
         let seed = self.now() ^ self.lan_id.rotate_left(23) ^ unix_now();
-        self.play_robot(War::with_rules(self.war_map(seed), seed, self.cfg.war_rules), level, seed);
+        let map = self.war_map(seed);
+        let panes = self.war_panes(map);
+        self.play_robot(War::on_desk(map, &panes, seed, self.cfg.war_rules), level, seed);
     }
 
     /// O mapa do dia: tudo sai da data, para o placar ser justo.
@@ -157,7 +219,11 @@ impl App {
         let foe_kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
         let sides = [self.war_side(), field::Side { name: "Robô".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None }];
         game.rename(0, &self.cfg.war_names);
-        self.open_war(game, war::Bot::new(level, seed), None, 0, sides, now)
+        let open = self.open_war(game, war::Bot::new(level, seed), None, 0, sides, now);
+        if let Some(w) = self.war.as_mut() {
+            w.level = level;
+        }
+        open
     }
 
     /// O seu lado na guerra.
@@ -242,6 +308,10 @@ impl App {
             ear: Default::default(),
             mixer: None,
             tour: 0,
+            level: war::Level::Normal,
+            reel: Default::default(),
+            ended: None,
+            show: None,
         });
         self.sync_own();
         self.run_war(now);
@@ -376,12 +446,13 @@ impl App {
     /// Menu e painel: chama um colega para a guerra, no mapa escolhido.
     pub(super) fn invite_war(&mut self, to: u64) {
         let now = self.now();
-        if let Some(why) = self.duel_busy() {
+        if let Some(why) = self.war_busy(to) {
             self.home.sim.say(why, now);
             return;
         }
         let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
-        let offer = net::WarOffer { map: self.war_map(seed), seed, rules: self.cfg.war_rules, names: self.cfg.war_names.to_vec() };
+        let map = self.war_map(seed);
+        let offer = net::WarOffer { map, seed, rules: self.cfg.war_rules, names: self.cfg.war_names.to_vec(), panes: self.war_panes(map) };
         let name = self.peer_name(to);
         let Some(lan) = self.lan.as_mut() else { return };
         if lan.send_war_ask(to, offer.clone(), now) {
@@ -390,8 +461,26 @@ impl App {
         }
     }
 
+    /// Por que não dá para começar uma guerra com `peer`. Com quem acabou de jogar, na janela do fim, dá.
+    fn war_busy(&self, peer: u64) -> Option<&'static str> {
+        if self.war.as_ref().is_some_and(|w| w.rival() == Some(peer)) { None } else { self.duel_busy() }
+    }
+
     /// Chegou um convite para a guerra.
     pub(super) fn war_asked(&mut self, from: u64, name: &str, look: Option<net::Look>, v: u8, offer: net::WarOffer, now: u64) {
+        if v == net::WAR_VERSION && self.war.as_ref().is_some_and(|w| w.rival() == Some(from)) {
+            // revanche: o botão do cartão responde
+            let crossed = self.war_out.as_ref().is_some_and(|(to, ..)| *to == from);
+            if crossed && self.lan_id < from {
+                return; // os dois pediram juntos: vale o pedido do número menor
+            }
+            self.war_out.take_if(|(to, ..)| *to == from);
+            self.war_in = Some((from, look, now + DUEL_ASK_MS, offer));
+            if crossed {
+                self.answer_war(from, true);
+            }
+            return;
+        }
         let busy = self.duel_busy().is_some() || self.duel_in.is_some() || self.duel_out.is_some() || self.war_in.is_some() || self.war_out.is_some();
         if busy || v != net::WAR_VERSION {
             if let Some(lan) = self.lan.as_mut() {
@@ -415,7 +504,7 @@ impl App {
             }
             return;
         };
-        let busy = self.duel_busy();
+        let busy = self.war_busy(from);
         let ok = accept && busy.is_none();
         let Some(lan) = self.lan.as_mut() else { return };
         lan.send_war_reply(from, ok, self.cfg.war_names.to_vec(), now);
@@ -432,7 +521,7 @@ impl App {
     pub(super) fn war_replied(&mut self, from: u64, name: &str, accept: bool, look: Option<net::Look>, v: u8, names: Vec<String>, now: u64) {
         let asked = self.war_out.take_if(|(id, ..)| *id == from);
         let waiting = asked.is_some();
-        let ready = asked.filter(|_| accept && v == net::WAR_VERSION && self.duel_busy().is_none());
+        let ready = asked.filter(|_| accept && v == net::WAR_VERSION && self.war_busy(from).is_none());
         if let Some((_, _, offer)) = ready {
             let names = [offer.names.clone(), names];
             self.start_net_war(from, true, look, offer, names, now);
@@ -463,7 +552,7 @@ impl App {
         let sides = if host { [mine, foe] } else { [foe, mine] };
         let link = WarLink { peer, host, sent: 0, got: 0, heard_at: now, sent_at: 0, order: Default::default(), gone: false, turn: 0 };
         let bot = war::Bot::new(war::Level::Easy, offer.seed);
-        let mut game = War::with_rules(offer.map, offer.seed, offer.rules);
+        let mut game = War::on_desk(offer.map, &offer.panes, offer.seed, offer.rules);
         for (team, names) in names.iter().enumerate() {
             game.rename(team, names);
         }
@@ -480,6 +569,7 @@ impl App {
         self.war_out.take_if(|(id, ..)| *id == from);
         let Some(w) = self.war.as_mut() else { return };
         let me = w.me;
+        w.drawn_at = 0;
         let Some(l) = w.link.as_mut().filter(|l| l.peer == from && !l.gone) else { return };
         l.gone = true;
         if !l.host && l.got == 0 {
@@ -491,6 +581,8 @@ impl App {
 
     /// Sair no meio: avisa o colega (ele ganha).
     pub(super) fn quit_war(&mut self, line: Option<&str>, now: u64) {
+        // já tinha acabado: o resultado vale, mesmo sem esperar o resumo
+        self.settle_war(now);
         // desistiu com o jogo rolando contra um colega: conta como derrota
         let gave_up = self.war.as_ref().is_some_and(|w| {
             let playing = !matches!(w.game.phase, war::Phase::Over { .. });
@@ -523,6 +615,14 @@ impl App {
         keys.jump |= now < w.hop_until[0];
         keys.hop |= now < w.hop_until[1];
         let me = w.me;
+        if w.ended.as_ref().is_some_and(|e| now > e.at + CARD_MS) {
+            self.quit_war(None, now);
+            return;
+        }
+        let Some(w) = self.war.as_mut() else { return };
+        if w.ended.is_some() {
+            keys = war::Input::default();
+        }
         // o jogo roda aqui? (não, para quem aceitou o convite: só mostra o que chega)
         let mut runs = true;
         // (perguntando se quer mesmo sair, o jogo contra o robô espera)
@@ -544,7 +644,7 @@ impl App {
                 // o estado vai depois do passo
             } else if let Some(lan) = self.lan.as_ref().filter(|_| !l.gone) {
                 l.sent += 1;
-                lan.send_war_order(l.peer, l.sent, crate::warnet::Order { input: keys, holes: w.game.holes.len() });
+                lan.send_war_order(l.peer, l.sent, crate::warnet::Order { input: keys, holes: w.game.holes.len(), game: w.game.id });
             }
         }
         if lost {
@@ -566,6 +666,7 @@ impl App {
             };
             w.keys.weapon = None;
             let turn = w.game.turn;
+            w.reel.keys(&w.game, input);
             w.game.step(input);
             if w.game.turn != turn {
                 w.keys.fuse = 0;
@@ -583,20 +684,48 @@ impl App {
                 lan.send_war_state(l.peer, l.sent, crate::warnet::state_json(&w.game, l.order.holes));
             }
         }
-        for cue in w.ear.listen(&w.game, me) {
+        let mut cues = w.ear.listen(&w.game, me);
+        if let Some(mut show) = w.show.take() {
+            let ms = now.saturating_sub(show.at).min(100);
+            show.at = now;
+            let more = show.play.run(ms as f32 * REPLAY_SPEED);
+            cues = show.ear.listen(&show.play.war, me);
+            if more {
+                w.show = Some(show);
+            } else {
+                w.drawn_at = 0;
+            }
+        }
+        for cue in cues {
             w.sound(cue, volume);
         }
+        // o cartão do fim: a revanche muda conforme o que o outro diz
+        if let (Some(e), Some(l)) = (w.ended.as_mut(), &w.link) {
+            let foe = &w.sides[1 - me].name;
+            let asked = self.war_out.as_ref().is_some_and(|(to, ..)| *to == l.peer);
+            let wants = self.war_in.as_ref().is_some_and(|(id, ..)| *id == l.peer);
+            let (again, note) = match (l.gone, wants, asked) {
+                (true, ..) => ("", format!("{foe} saiu.")),
+                (_, true, _) => ("Aceitar!", format!("{foe} quer revanche!")),
+                (_, _, true) => ("Esperando…", format!("Chamei {foe} para a revanche…")),
+                _ => ("Revanche", String::new()),
+            };
+            e.card.again = again.into();
+            e.card.note = note;
+        }
         // 30 quadros por segundo bastam (em pausa, menos ainda; janela enorme em PC lento, também)
-        if now >= w.drawn_at + if waits { 200 } else { (2 * w.cost).clamp(30, 100) } {
+        if now >= w.drawn_at + if waits && w.show.is_none() { 200 } else { (2 * w.cost).clamp(30, 100) } {
             w.drawn_at = now;
             let start = std::time::Instant::now();
+            let mut show = w.show.take();
+            let line = show.as_ref().map(|s| s.line.clone());
             let waiting = w.link.as_ref().is_some_and(|l| l.got == 0 && !l.gone);
             let info = field::Info {
                 sides: &w.sides,
                 me,
                 online: w.link.is_some(),
                 notice: waiting.then_some("conectando…"),
-                focused: w.focused,
+                focused: w.focused || w.ended.is_some(),
                 target: w.keys.target,
                 calm: self.cfg.reduced,
                 volume: self.cfg.war_volume.unwrap_or(if self.cfg.sounds { 2 } else { 0 }),
@@ -607,44 +736,101 @@ impl App {
                     WarAsk::Quit => ("Sair da guerra?", "Esc de novo sai · outra tecla continua"),
                     WarAsk::Skip => ("Passar a vez?", "P de novo passa · outra tecla continua"),
                 }),
+                replay: line.as_deref(),
+                card: w.ended.as_ref().map(|e| &e.card),
             };
             w.cam.follow(&w.game);
             w.field.repaint(&w.game);
             w.game.dirty.clear();
             if w.folded {
                 field::pill(&mut w.canvas, &w.game, &info, w.cam.s, &mut w.text);
+            } else if let Some(show) = show.as_mut() {
+                let (war, cam) = (&mut show.play.war, &mut show.cam);
+                if (cam.s, cam.vw, cam.vh) != (w.cam.s, w.cam.vw, w.cam.vh) {
+                    (cam.s, cam.vw, cam.vh) = (w.cam.s, w.cam.vw, w.cam.vh);
+                    show.field.rescale(war, cam);
+                }
+                cam.follow(war);
+                show.field.repaint(war);
+                war.dirty.clear();
+                show.field.draw(&mut w.canvas, war, &info, cam, &mut w.text);
             } else {
                 w.field.draw(&mut w.canvas, &w.game, &info, &w.cam, &mut w.text);
             }
+            w.show = show;
             // em outra janela ela fica mais apagada (na sua vez, contra um colega, não)
             let calls = w.link.is_some() && w.game.acting().team == me;
-            let alpha = if w.focused || calls { 255 } else { 190 };
+            let alpha = if w.focused || calls || w.ended.is_some() { 255 } else { 190 };
             w.win.show(&w.canvas, w.corner.0 - w.canvas.w as i32, w.corner.1, alpha);
             w.cost = start.elapsed().as_millis() as u64;
         }
-        let done = w.game.finished();
-        let foe = w.sides[1 - me].name.clone();
-        let online = w.link.is_some();
+        if w.ended.is_none() && w.game.finished().is_some() {
+            self.settle_war(now);
+            if let Some(w) = self.war.as_mut() {
+                w.replay(now);
+            }
+        }
+    }
+
+    /// Acabou: conta o resultado (uma vez só) e monta o resumo. A janela continua aberta.
+    fn settle_war(&mut self, now: u64) {
+        let Some(w) = self.war.as_mut().filter(|w| w.ended.is_none()) else { return };
+        let war::Phase::Over { winner, .. } = w.game.phase else { return };
+        let (me, online) = (w.me, w.link.is_some());
+        w.reel.look(&w.game);
+        let mut card = field::ending::Card::new(&w.game, &w.reel.stats, winner, &w.sides, me);
+        card.replay = w.reel.play().is_some();
+        w.menu = false;
+        w.ask = None;
+        w.drag = WarDrag::None;
         let daily = w.daily.map(|day| (day, w.game.score(me)));
-        if let Some(winner) = done {
-            let result = match winner {
-                Some(t) if t == me => skins::Result::Win,
-                Some(_) => skins::Result::Loss,
-                None => skins::Result::Draw,
-            };
-            let line = match winner {
-                Some(t) if t == me && online => format!("vencemos a guerra contra {foe}! 🏆"),
-                Some(t) if t == me => "vencemos a guerra! 🏆".to_string(),
-                Some(_) if online => format!("{foe} ganhou a guerra… revanche!"),
-                Some(_) => "o robô ganhou a guerra… revanche!".to_string(),
-                None => "não sobrou ninguém! 💥".to_string(),
-            };
-            let line = match daily {
-                Some((day, score)) => self.count_daily(day, score),
-                None => line,
-            };
-            self.end_war(Some(&line), now);
-            self.count_war(!online, result, now);
+        if let Some((_, score)) = daily {
+            card.again = "De novo".into();
+            card.lines.push(format!("Mapa do dia: {score} pontos"));
+        }
+        w.ended = Some(Ended { card, at: now });
+        let foe = w.sides[1 - me].name.clone();
+        let result = match winner {
+            Some(t) if t == me => skins::Result::Win,
+            Some(_) => skins::Result::Loss,
+            None => skins::Result::Draw,
+        };
+        let line = match winner {
+            Some(t) if t == me && online => format!("vencemos a guerra contra {foe}! 🏆"),
+            Some(t) if t == me => "vencemos a guerra! 🏆".to_string(),
+            Some(_) if online => format!("{foe} ganhou a guerra… revanche!"),
+            Some(_) => "o robô ganhou a guerra… revanche!".to_string(),
+            None => "não sobrou ninguém! 💥".to_string(),
+        };
+        let line = match daily {
+            Some((day, score)) => self.count_daily(day, score),
+            None => line,
+        };
+        self.home.sim.say(&line, now);
+        self.count_war(!online, result, now);
+    }
+
+    /// Um botão do cartão do fim (ou a tecla dele).
+    fn end_button(&mut self, button: field::ending::Button, now: u64) {
+        use field::ending::Button;
+        let Some(w) = self.war.as_mut() else { return };
+        match button {
+            Button::Replay => w.replay(now),
+            Button::Leave => self.quit_war(None, now),
+            Button::Again => {
+                w.drawn_at = 0;
+                let (level, daily, link) = (w.level, w.daily.is_some(), w.link.is_some());
+                match w.rival() {
+                    Some(peer) if self.war_in.as_ref().is_some_and(|(id, ..)| *id == peer) => self.answer_war(peer, true),
+                    Some(peer) if self.war_out.is_none() => self.invite_war(peer),
+                    // já chamou, ou o outro saiu
+                    _ if link => {}
+                    _ => {
+                        self.end_war(None, now);
+                        if daily { self.start_daily() } else { self.start_war(level) }
+                    }
+                }
+            }
         }
     }
 
@@ -719,6 +905,15 @@ impl App {
             return;
         }
         let spot = w.cam.hit(x, y);
+        // acabou: pula o replay, ou aperta um botão do cartão
+        if w.ended.is_some() && matches!(spot, field::Spot::Field(..) | field::Spot::Weapon(_) | field::Spot::Mini(..)) {
+            if w.show.take().is_some() {
+                w.drawn_at = 0;
+            } else if let Some(b) = w.ended.as_ref().and_then(|e| e.card.hit(&w.cam, x, y)).filter(|_| !right) {
+                self.end_button(b, now);
+            }
+            return;
+        }
         // com a pergunta aberta, só o X responde que sim
         if w.ask.is_some() && spot != field::Spot::Close {
             w.ask = None;
@@ -869,9 +1064,29 @@ impl App {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
         let now = self.now();
         let Some(w) = self.war.as_mut() else { return false };
+        if w.ended.is_some() && vk != VK_H {
+            // (segurar repete a tecla: só vale a primeira)
+            let again = std::mem::replace(&mut w.held[0], down);
+            // nem vale o que já vinha apertado do jogo
+            let fresh = w.ended.as_ref().is_some_and(|e| now < e.at + 600);
+            if !down || again || fresh || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU) {
+                return true;
+            }
+            if w.show.take().is_some() {
+                w.drawn_at = 0;
+                return true;
+            }
+            match vk {
+                VK_RETURN | VK_R => self.end_button(field::ending::Button::Again, now),
+                VK_V => self.end_button(field::ending::Button::Replay, now),
+                VK_ESCAPE => self.end_button(field::ending::Button::Leave, now),
+                _ => {}
+            }
+            return true;
+        }
         if down {
             // mexeu no jogo: a câmera volta para ele
-            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_SHIFT | VK_TAB);
+            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_G | VK_Z | VK_SHIFT | VK_TAB);
             if w.menu && vk == VK_ESCAPE {
                 w.menu = false;
                 return true;
@@ -949,6 +1164,8 @@ impl App {
             VK_V if down => k.weapon = Some(war::Weapon::Fan),
             VK_C if down => k.weapon = Some(war::Weapon::Rope),
             VK_E if down => k.weapon = Some(war::Weapon::Shotgun),
+            VK_G if down => k.weapon = Some(war::Weapon::Umbrella),
+            VK_Z if down => k.weapon = Some(war::Weapon::Undo),
             _ => return false,
         }
         true
@@ -969,7 +1186,8 @@ impl App {
             Event::WarReply { from, accept, look, v, names } => self.war_replied(from.id, &from.name, accept, look, v, names, now),
             Event::WarQuit { from } => self.war_gone(from.id, now),
             Event::WarOrder { from, n, order } => {
-                if let Some(l) = self.war.as_mut().and_then(|w| w.link.as_mut()).filter(|l| l.host && l.peer == from.id && n > l.got) {
+                let Some(w) = self.war.as_mut().filter(|w| w.game.id == order.game) else { return };
+                if let Some(l) = w.link.as_mut().filter(|l| l.host && l.peer == from.id && n > l.got) {
                     l.got = n;
                     l.heard_at = now;
                     l.order = order;
@@ -981,6 +1199,7 @@ impl App {
                     if crate::warnet::apply(&mut w.game, &state).is_some() {
                         l.got = n;
                         l.heard_at = now;
+                        w.reel.state(&w.game, state.to_string());
                     }
                 }
             }
@@ -1010,7 +1229,7 @@ pub(super) fn war_invite_dialog() {
     let text = format!(
         "{name} chamou você para a Guerra de Clawds! 💣\n\n\
          É por turnos, numa janelinha (H recolhe). Mapa: {}. Regras: {rules}.\n\n{}\n\nAceitar?",
-        map.name(),
+        if map == warmap::Map::Desktop { format!("a tela de {name}") } else { map.name().to_string() },
         field::KEYS_HINT
     );
     let yes = ask_yes_no(&text);

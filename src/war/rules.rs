@@ -4,7 +4,7 @@
 use super::{Weapon, AMMO, ENDLESS, WEAPONS};
 use crate::warmap::Map;
 
-pub const COUNT: usize = 5;
+pub const COUNT: usize = 6;
 
 /// Uma regra no painel: o nome, a explicação e as opções.
 pub struct Rule {
@@ -19,10 +19,41 @@ pub const RULES: [Rule; COUNT] = [
     Rule { name: "Tempo da vez", about: "Quanto dá para andar e mirar.", options: &["15 s", "30 s", "45 s", "60 s"] },
     Rule { name: "Maré", about: "Quando a água começa a subir.", options: &["Cedo", "Normal", "Tarde"] },
     Rule { name: "Armas", about: "Só as que não acabam, o normal ou fartura.", options: &["Só o básico", "Normal", "Fartura"] },
+    Rule { name: "Regra maluca", about: "Muda o jogo todo.", options: &["Nenhuma", "Vampiro", "Rei", "Leveza", "Ventania"] },
 ];
 
 const TEAMS: [usize; 4] = [1, 2, 3, 4];
 const HPS: [i32; 3] = [50, 100, 150];
+
+/// A regra que muda o jogo todo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Twist {
+    None,
+    /// Quem machuca o outro time se cura.
+    Vampire,
+    /// Perdeu o rei (o primeiro do time), perdeu o jogo.
+    King,
+    /// Gravidade baixa.
+    Light,
+    /// O vento empurra até quem está no ar.
+    Gale,
+}
+
+const TWISTS: [Twist; 5] = [Twist::None, Twist::Vampire, Twist::King, Twist::Light, Twist::Gale];
+
+impl Twist {
+    /// O que muda, para o painel e o começo do jogo.
+    pub fn about(self) -> &'static str {
+        match self {
+            Twist::None => "",
+            Twist::Vampire => "vampiro: quem machuca se cura",
+            Twist::King => "rei: perdeu o de coroa, perdeu o jogo",
+            Twist::Light => "leveza: todo mundo pula mais alto",
+            Twist::Gale => "ventania: o vento carrega quem está no ar",
+        }
+    }
+}
+
 const TIMES: [u64; 4] = [15_000, 30_000, 45_000, 60_000];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +61,7 @@ pub struct Rules([u8; COUNT]);
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules([2, 1, 1, 1, 1])
+        Rules([2, 1, 1, 1, 1, 0])
     }
 }
 
@@ -78,6 +109,10 @@ impl Rules {
         }
     }
 
+    pub fn twist(self) -> Twist {
+        TWISTS[self.0[5] as usize]
+    }
+
     /// Munição de cada time no começo.
     pub(super) fn ammo(self) -> [u8; WEAPONS.len()] {
         AMMO.map(|n| match self.0[4] {
@@ -101,7 +136,8 @@ impl Rules {
             1 => "",
             _ => ", fartura de armas",
         };
-        format!("{n} contra {n}, {} de vida, {} s por vez{arms}", self.hp(), self.turn_ms() / 1000)
+        let twist = self.twist().about().split(':').next().filter(|t| !t.is_empty()).map_or(String::new(), |t| format!(", regra {t}"));
+        format!("{n} contra {n}, {} de vida, {} s por vez{arms}{twist}", self.hp(), self.turn_ms() / 1000)
     }
 }
 
@@ -120,11 +156,12 @@ mod tests {
                 assert_eq!(Rules::from_picks(rules.picks().map(u64::from)), rules);
             }
             // o rótulo e o valor andam juntos
-            assert_eq!(r.options.len(), [TEAMS.len(), HPS.len(), TIMES.len(), 3, 3][i]);
+            assert_eq!(r.options.len(), [TEAMS.len(), HPS.len(), TIMES.len(), 3, 3, TWISTS.len()][i]);
         }
         assert_eq!(Rules::from_picks([99, u64::MAX, 7]), Rules::default());
         assert_eq!(Rules::from_picks([]), Rules::default());
         assert_eq!(Rules::default().line(), "3 contra 3, 100 de vida, 30 s por vez");
+        assert_eq!(Rules::from_picks([0, 0, 0, 1, 1, 1]).line(), "1 contra 1, 50 de vida, 15 s por vez, regra vampiro");
     }
 
     #[test]

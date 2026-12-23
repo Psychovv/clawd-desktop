@@ -405,13 +405,22 @@ pub(super) fn held(c: &mut Canvas, war: &War, f: &Fighter, side: &Side, s: i32) 
                 dot(c, x + b.cos() * 1.8, y + b.sin() * 1.8, 1.8, 0xff4aa8e0, s);
             }
         }
-        Weapon::Strike | Weapon::Statue | Weapon::Teleport => {
+        Weapon::Umbrella if !war.glide => {
+            line(-1.0, 3.0, 1.0, 0.0, 0xffcbd5e1);
+            line(3.0, 12.0, 3.0, 0.0, OUTLINE);
+            line(3.0, 11.0, 2.0, 0.0, RED);
+        }
+        Weapon::Strike | Weapon::Statue | Weapon::Teleport | Weapon::Undo => {
             // radinho, com a luz piscando
             let x = f.x + f.dir * 7.5;
             dot(c, x, cy - 0.5, 5.0, OUTLINE, s);
             dot(c, x, cy - 0.5, 3.6, 0xff4b5563, s);
             c.fill(px(x + 0.6, s), px(cy - 7.0, s), px(x + 1.6, s), px(cy - 2.0, s), OUTLINE);
-            let lamp = if war.weapon == Weapon::Teleport { 0xff7dd3fc } else { RED };
+            let lamp = match war.weapon {
+                Weapon::Teleport => 0xff7dd3fc,
+                Weapon::Undo => 0xff4ade80,
+                _ => RED,
+            };
             dot(c, x, cy - 1.0, 1.4, if (war.now / 250).is_multiple_of(2) { lamp } else { DARK }, s);
         }
         Weapon::Wall => {
