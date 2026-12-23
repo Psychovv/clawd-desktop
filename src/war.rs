@@ -830,18 +830,7 @@ impl War {
 
     /// Uma caixa desce onde tem chão.
     fn drop_crate(&mut self) {
-        let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
-        let loot = if self.rng.chance(0.5) || scarce.is_empty() {
-            self.treat()
-        } else {
-            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
-            let mut left = self.rng.next() * total;
-            let pick = scarce.iter().find(|w| {
-                left -= f32::from(LOOT[w.slot()]);
-                left < 0.0
-            });
-            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
-        };
+        let loot = self.loot();
         for _ in 0..20 {
             let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
             let tops = self.standing(x);
@@ -852,6 +841,22 @@ impl War {
                 self.crates.push(Crate { x, y: roof as f32, loot, grounded: false });
                 return;
             }
+        }
+    }
+
+    /// O que vem numa caixa.
+    fn loot(&mut self) -> Loot {
+        let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
+        if self.rng.chance(0.5) || scarce.is_empty() {
+            self.treat()
+        } else {
+            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
+            let mut left = self.rng.next() * total;
+            let pick = scarce.iter().find(|w| {
+                left -= f32::from(LOOT[w.slot()]);
+                left < 0.0
+            });
+            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
         }
     }
 
