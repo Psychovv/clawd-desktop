@@ -865,7 +865,9 @@ fn war_moments() {
             _ => {}
         }
         let mut cam = Cam::new(war.map.size(), std::env::var("CLAWD_WAR_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(1), 2);
-        (0..200).for_each(|_| cam.follow(&war));
+        (0..200).for_each(|_| {
+            cam.follow(&war, 32.0);
+        });
         let mut field = Field::new(&war, &cam);
         let mut c = Canvas::new(1, 1);
         let mouse = (scene == 0).then(|| (cam.size().0 / 2, cam.size().1 / 2 - 14));
@@ -918,7 +920,7 @@ fn war_preview() {
             shots.push(war.weapon.name());
         }
         if i % 2 == 0 {
-            cam.follow(&war);
+            cam.follow(&war, 32.0);
         }
         if i % 5 > 0 || (whole && i < 150) {
             continue;

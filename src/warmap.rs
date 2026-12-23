@@ -1,5 +1,5 @@
 //! Os mapas da Guerra de Clawds: o terreno de cada tema (ilhas, caverna, neve, deserto, lua, queijo,
-//! escritório e vulcão), sorteado pela semente.
+//! escritório, vulcão e parque), sorteado pela semente.
 //!
 //! Só contas simples (nada de seno do sistema): os dois PCs de uma guerra pela rede geram o mesmo
 //! terreno, pixel por pixel, a partir da mesma semente.
@@ -8,6 +8,7 @@ mod cheese;
 pub mod desk;
 mod mass;
 mod moon;
+mod park;
 mod snow;
 mod volcano;
 
@@ -41,15 +42,31 @@ pub const THORN: u8 = 11;
 /// Lava endurecendo dentro da pedra (acesa no meio) e gelo.
 pub const MAGMA: u8 = 12;
 pub const ICE: u8 = 13;
+/// As cores do parque, e o trilho da montanha-russa.
+pub const YELLOW: u8 = 14;
+pub const PINK: u8 = 15;
+pub const PURPLE: u8 = 16;
+pub const TEAL: u8 = 17;
+pub const ORANGE: u8 = 18;
+pub const RAIL: u8 = 19;
 /// Daqui em diante é só desenho, não segura nada: o fundo das tocas (a cor é do tema), cipó e vela.
-pub const BACK: u8 = 14;
-pub const VINE: u8 = 15;
-pub const SAIL: u8 = 16;
+pub const BACK: u8 = 20;
+pub const VINE: u8 = 21;
+pub const SAIL: u8 = 22;
 /// O fundo das janelas.
-pub const PANE: u8 = 17;
+pub const PANE: u8 = 23;
+/// Ferragem, luz acesa, lona por dentro e parede de tábuas.
+pub const STEEL: u8 = 24;
+pub const LAMP: u8 = 25;
+pub const TENT: u8 = 26;
+pub const PLANKS: u8 = 27;
+/// O trilho onde ele encosta no chão: dá para passar andando.
+pub const TRACK: u8 = 28;
 /// Cor de cada material (posição = número; os dois primeiros e o fundo não usam).
-pub const COLORS: [u32; 18] =
-    [0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0xffe8641e, 0xff9fd3ee, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a];
+pub const COLORS: [u32; 29] = [
+    0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0xffe8641e, 0xff9fd3ee,
+    0xfff2c53d, 0xffee78ac, 0xff7650b8, 0xff35ab9c, 0xffee8436, 0xffe0483e, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a, 0xff6d7389, 0xffffdf85, 0xff8a3846, 0xff4a3426, 0xffb03a3c,
+];
 
 /// Este material segura quem pisa?
 pub fn solid(m: u8) -> bool {
@@ -99,12 +116,13 @@ pub enum Map {
     Volcano,
     /// As janelas abertas no PC de quem chamou.
     Desktop,
+    Park,
 }
 
-pub const MAPS: [Map; 8] = [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano];
-/// Os mapas sorteados e a sua tela.
-pub const PLACES: [Map; 9] =
-    [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Desktop];
+pub const MAPS: [Map; 9] = [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Park];
+/// Os mapas sorteados e a sua tela, na ordem dos números deles.
+pub const PLACES: [Map; 10] =
+    [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Desktop, Map::Park];
 
 impl Map {
     pub fn name(self) -> &'static str {
@@ -118,6 +136,7 @@ impl Map {
             Map::Office => "Escritório",
             Map::Volcano => "Vulcão",
             Map::Desktop => "Sua tela",
+            Map::Park => "Parque",
         }
     }
 
@@ -133,6 +152,7 @@ impl Map {
     /// Largura e altura.
     pub fn size(self) -> (i32, i32) {
         match self {
+            Map::Park => (2400, 720),
             Map::Volcano => (1600, 520),
             Map::Snow | Map::Moon => (1280, 440),
             Map::Cheese => (1200, 440),
@@ -178,6 +198,7 @@ impl Map {
             Map::Desert => "A areia movediça está subindo!",
             Map::Cheese => "O molho está subindo!",
             Map::Desktop => "A tela azul está subindo!",
+            Map::Park => "O lago está subindo!",
             _ => "A maré está subindo!",
         }
     }
@@ -192,11 +213,57 @@ pub struct Land {
     pub spots: Vec<(Spot, i32, i32)>,
     /// Janelas abertas, da mais de cima para a mais de baixo.
     pub panes: Vec<Pane>,
+    /// Por onde o trem do parque passa.
+    pub rail: Rail,
+}
+
+/// O caminho do trem: um ponto a cada 2 pixels de trilho, e quantos ms depois da saída ele chega lá.
+#[derive(Clone, Default, PartialEq)]
+pub struct Rail {
+    pub dots: Vec<(i32, i32)>,
+    pub ms: Vec<u32>,
+}
+
+impl Rail {
+    /// O ponto (posição em `dots`) a que a locomotiva chegou em `ms`.
+    pub fn at(&self, ms: u64) -> usize {
+        self.ms.partition_point(|t| u64::from(*t) < ms)
+    }
+
+    /// Meio do trem no ponto `i`: onde está, a direção em que anda e para onde é o "em cima" dele.
+    pub fn car(&self, i: i32) -> Option<Car> {
+        let last = self.dots.len() as i32 - 1;
+        if !(0..=last).contains(&i) {
+            return None;
+        }
+        let at = |k: i32| self.dots[k.clamp(0, last) as usize];
+        let ((x0, y0), (x1, y1)) = (at(i - 4), at(i + 4));
+        let (dx, dy) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        let long = (dx * dx + dy * dy).sqrt().max(1.0);
+        let (dx, dy) = (dx / long, dy / long);
+        // espelhado, o trem anda para a esquerda, mas continua em cima do trilho
+        let side = if at(last).0 < at(0).0 { -1.0 } else { 1.0 };
+        let (x, y) = at(i);
+        Some(Car { n: 0, x: x as f32, y: y as f32, dx, dy, ux: dy * side, uy: -dx * side })
+    }
+}
+
+/// Um vagão no trilho.
+#[derive(Clone, Copy, Debug)]
+pub struct Car {
+    /// Qual deles: 0 é a locomotiva.
+    pub n: i32,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub ux: f32,
+    pub uy: f32,
 }
 
 impl Land {
     pub fn empty(w: i32, h: i32) -> Land {
-        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new() }
+        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new(), rail: Rail::default() }
     }
 
     pub fn mat(&self, x: i32, y: i32) -> u8 {
@@ -226,6 +293,26 @@ impl Land {
     /// Folha de papel com o meio em (cx, cy), só onde é ar.
     pub fn sheet(&mut self, cx: f32, cy: f32) {
         self.fill_air(cx as i32 - SHEET_W / 2, cy as i32, SHEET_W, SHEET_H, PAPER);
+    }
+
+    /// Como `fill_air`, mas não troca nem o que é só desenho.
+    fn fill_air_only(&mut self, x0: i32, y0: i32, w: i32, h: i32, m: u8) {
+        self.swap(x0, y0, w, h, 0, m);
+    }
+
+    /// Só no fundo das tocas.
+    fn back_only(&mut self, x0: i32, y0: i32, w: i32, h: i32, m: u8) {
+        self.swap(x0, y0, w, h, BACK, m);
+    }
+
+    fn swap(&mut self, x0: i32, y0: i32, w: i32, h: i32, old: u8, new: u8) {
+        for y in y0..y0 + h {
+            for x in x0..x0 + w {
+                if self.mat(x, y) == old {
+                    self.set(x, y, new);
+                }
+            }
+        }
     }
 
     fn fill_air(&mut self, x0: i32, y0: i32, w: i32, h: i32, m: u8) {
@@ -472,8 +559,9 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Office => office(&mut land, &mut d),
         Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
+        Map::Park => park::build(&mut land, &mut d),
     }
-    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Cheese | Map::Volcano) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Cheese | Map::Volcano | Map::Park) {
         mass::tidy(&mut land);
     }
     land
@@ -498,6 +586,11 @@ fn ledge(land: &mut Land, map: Map, x: i32, y: i32) {
         // biscoito
         Map::Cheese => land.fill_air(x - 7, y, 15, 4, DESK),
         Map::Cave => land.fill_air(x - 7, y, 15, 3, WOOD),
+        // plataforma com uma lâmpada embaixo
+        Map::Park => {
+            land.fill_air(x - 7, y, 15, 3, if x % 2 == 0 { YELLOW } else { TEAL });
+            land.fill_air(x - 1, y + 3, 3, 2, LAMP);
+        }
         // um aviso daqueles de canto de tela
         Map::Desktop => {
             land.fill_air(x - 7, y, 15, 1, BLUE);
@@ -531,11 +624,12 @@ fn connect(land: &mut Land, map: Map) -> Paths {
     let paths = |land: &Land| Paths::new(land, land.h - SEA, map.gravity());
     let mut p = paths(land);
     let mut lost: Vec<(i32, i32)> = Vec::new();
+    let mut balloons: Vec<(i32, i32)> = Vec::new();
     for _ in 0..TRIES {
         if lost.len() >= GIVE_UP {
             break;
         }
-        let far = |s: (i32, i32)| lost.iter().all(|l| (l.0 - s.0).abs() + (l.1 - s.1).abs() > 12);
+        let far = |s: (i32, i32)| lost.iter().chain(&balloons).all(|l| (l.0 - s.0).abs() + (l.1 - s.1).abs() > 12);
         let wide = p.runs().into_iter().filter(|&(a, b)| p.spots[b].0 - p.spots[a].0 >= worth);
         let Some((a, b)) = wide.into_iter().find(|&(a, b)| !p.free[a] && far(p.spots[a]) && p.spots[b].1 < land.h - SEA - 8) else { break };
         let home: Vec<(i32, i32)> = p.spots.iter().zip(&p.free).filter(|(s, on)| **on && s.0 % 4 == 0).map(|(s, _)| *s).collect();
@@ -548,6 +642,11 @@ fn connect(land: &mut Land, map: Map) -> Paths {
         });
         ends.sort();
         let start = p.spots[a];
+        if map == Map::Park && ends[0].0 > 260 {
+            // balão: só se chega de corda, mochila…
+            balloons.push(start);
+            continue;
+        }
         let before = p.width(&p.free);
         let mut joined = false;
         for (_, from, near, out) in ends {
@@ -835,7 +934,7 @@ mod tests {
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Cheese, Map::Volcano] {
+        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Cheese, Map::Volcano, Map::Park] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

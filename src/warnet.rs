@@ -1,4 +1,4 @@
-//! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 30 vezes
+//! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 60 vezes
 //! por segundo; quem aceitou manda as teclas e onde o mouse está. Nada disso tem confirmação: o
 //! próximo pacote já corrige. A terra não vai inteira: os dois geram a mesma e só os buracos
 //! viajam, até o outro lado dizer que já tem.
@@ -401,9 +401,9 @@ mod tests {
         });
         assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
         assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
-        let loose = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
-        let seen = both(Map::Volcano, |w| w.shells = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper].map(|k| Shell::new(k, 300.0, 0)).to_vec());
-        assert!(seen.shells.iter().map(|s| s.weapon).eq(loose));
+        const LOOSE: [Weapon; 5] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
+        let seen = both(Map::Volcano, |w| w.shells = LOOSE.map(|k| Shell::new(k, 300.0, 0)).to_vec());
+        assert!(seen.shells.iter().map(|s| s.weapon).eq(LOOSE));
     }
 
     /// Escudo, dano em dobro e as caixas deles também.

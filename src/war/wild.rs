@@ -63,6 +63,7 @@ impl Map {
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
+            Map::Park => "o palhaço está contando… no zero, o trem passa!",
         }
     }
 }
@@ -88,6 +89,9 @@ impl War {
     pub fn warning(&self) -> Option<&'static str> {
         if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
             return Some("o vulcão vai explodir no fim desta vez!");
+        }
+        if self.train_in() == Some(1) {
+            return Some("o trem fantasma passa no fim desta vez: saia do trilho!");
         }
         self.stuck_pane().map(|_| "uma janela travou: fecha no fim desta vez!")
     }
@@ -157,6 +161,7 @@ impl War {
             Map::Volcano if self.turn.is_multiple_of(ERUPTION) => self.erupt(),
             Map::Office if self.turn.is_multiple_of(PRINT) => self.print(),
             Map::Desktop => self.crash(),
+            Map::Park if self.train_in() == Some(1) => self.depart(),
             _ => false,
         };
         if done {

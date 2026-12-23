@@ -3,6 +3,7 @@
 //! cada clique cai: a regra do jogo fica em `war`.
 
 pub mod ending;
+mod ghost;
 mod juice;
 mod scene;
 pub mod show;
@@ -140,6 +141,17 @@ fn theme(map: Map) -> &'static Theme {
             rope: 0xff6a4a3a,
             cloud: 0xff4a2430,
         },
+        Map::Park => &Theme {
+            sky: [0xff150f38, 0xff7a3b86],
+            far: [0xff33205a, 0xff2a1a4a],
+            dirt: [0xff5a4668, 0xff503d5e, 0xff665274],
+            deep: 0xff352843,
+            top: [0xff62b08a, 0xff3f8a6a],
+            sea: 0xe0203f8f,
+            foam: 0xe6a9c8ff,
+            rope: 0xffd9c27a,
+            cloud: 0xff4d3478,
+        },
         Map::Desktop => &Theme {
             sky: [0xff123a4a, 0xff7fd0b4],
             far: [0xff2f8f86, 0xff25766f],
@@ -184,6 +196,24 @@ const TOP_BAR: i32 = 13;
 const LOW_BAR: i32 = 14;
 /// De uma arma até a outra, na barra de baixo.
 const SLOT_WIDE: i32 = 11;
+/// De quanto em quanto tempo (ms) a câmera anda o passo cheio de `Cam::follow`.
+const CAM_BEAT: f32 = 32.0;
+/// De quanto em quanto tempo sai um quadro (ms): com algo se mexendo (o relógio do Windows bate a cada
+/// 15,6 ms, então 15 pega todas as batidas) e com tudo quieto.
+pub const FAST_MS: u64 = 15;
+pub const CALM_MS: u64 = 30;
+/// PC lento ou janela enorme: nunca espera mais que isto.
+const SLOW_MS: u64 = 100;
+
+/// Está na hora do próximo quadro? Devolve a hora marcada dele, para passar na próxima chamada como
+/// `last` (0: desenha já). A hora vai de `step` em `step`, então um atraso pequeno não se acumula.
+/// `cost`: quanto levou o último quadro; desenhar nunca toma mais que metade do tempo.
+pub fn frame_due(now: u64, last: u64, step: u64, cost: u64) -> Option<u64> {
+    let step = step.max((2 * cost).min(SLOW_MS));
+    let due = last + step;
+    (now >= due).then_some(if now < due + step { due } else { now })
+}
+
 /// Escalas que o zoom deixa escolher.
 const ZOOMS: std::ops::RangeInclusive<i32> = 2..=8;
 
@@ -340,16 +370,23 @@ impl Cam {
     }
 
     /// Um quadro (30 por segundo): vai suave até a ação.
-    pub fn follow(&mut self, war: &War) {
+    ///
+    /// `ms`: quanto tempo passou desde a última vez, para a velocidade não depender dos quadros por
+    /// segundo. `true`: ainda está andando.
+    pub fn follow(&mut self, war: &War, ms: f32) -> bool {
         if self.free && matches!(war.phase, Phase::Turn { .. }) {
-            return;
+            return false;
         }
         self.free = false;
         let (x, y) = Cam::action(war);
         let (tx, ty) = (x - self.vw as f32 / 2.0, y - self.vh as f32 / 2.0);
         // tiro rápido: a câmera acelera junto
         let k = if war.phase == Phase::Flying { 0.3 } else { 0.16 };
-        self.place(self.x + (tx - self.x) * k, self.y + (ty - self.y) * k);
+        let k = 1.0 - (1.0 - k as f32).powf(ms / CAM_BEAT);
+        let (x, y) = (self.x, self.y);
+        self.place(x + (tx - x) * k, y + (ty - y) * k);
+        // (menos que isto por batida não dá para ver)
+        (self.x - x).abs().max((self.y - y).abs()) > 0.1 * ms / CAM_BEAT
     }
 
     /// Ponto da janela → ponto do mapa.
@@ -520,6 +557,13 @@ impl Field {
         self.shrink(war);
     }
 
+    /// Tem algo se mexendo no campo? (Água, nuvens e bandeiras não contam: devagar, ficam iguais.)
+    pub fn lively(&self, war: &War) -> bool {
+        let moving = |f: &Fighter| f.alive && (f.walking || !f.grounded || f.flip_at.is_some());
+        let tool = war.jet.is_some() || war.drill.is_some() || war.rope.is_some() || war.charge.is_some();
+        matches!(war.phase, Phase::Flying | Phase::Settle { .. }) || tool || !war.shells.is_empty() || !war.effects.is_empty() || self.juice.busy() || war.train().is_some() || war.fighters.iter().any(moving)
+    }
+
     /// Refaz o minimapa.
     fn shrink(&mut self, war: &War) {
         shrink(&mut self.mini, &war.world.land, war.map);
@@ -588,6 +632,9 @@ impl Field {
     pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
         self.stage(c, war, info, cam, text);
         self.minimap(c, war, info, cam);
+        if !self.scene.gone(war) {
+            train_clock(c, war, cam, text);
+        }
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
         if let Some(line) = info.replay {
@@ -614,7 +661,7 @@ impl Field {
             c.resize(w as usize, h as usize);
         }
         let s = cam.s;
-        self.scene.tick(war);
+        self.scene.tick(war, cam);
         self.juice.tick(war, info.calm);
         // a tremida só mexe no desenho
         let mut cam = *cam;
@@ -642,6 +689,10 @@ impl Field {
         umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
+        }
+        match war.train() {
+            Some(train) => ghost::train(c, war, train, s),
+            None => ghost::alarm(c, war, s),
         }
         for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite)) {
             // quanto falta para o pavio acabar
@@ -692,6 +743,17 @@ impl Field {
     }
 }
 
+/// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
+fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let Some(left) = war.train_in().filter(|_| war.train().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
+    let (x, y, w, h) = cam.mini();
+    let (line, color) = match left {
+        1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
+        n => (format!("trem fantasma em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
+    };
+    outlined(c, text, &line, (4 * cam.s).max(11), x + w / 2, y + h + 5 * cam.s, color);
+}
+
 /// Cor do pixel (x, y) do terreno (0: ar).
 fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     let m = land.mat(x, y);
@@ -707,6 +769,15 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     }
     if m == warmap::VINE {
         return th.rope;
+    }
+    if m == warmap::TENT {
+        // lona listrada, na sombra
+        return if x.rem_euclid(44) < 22 { warmap::COLORS[m as usize] } else { 0xffa8927f };
+    }
+    if m == warmap::PLANKS {
+        let row = y.div_euclid(6);
+        let seam = y.rem_euclid(6) == 0 || (x + (row & 1) * 15).rem_euclid(30) == 0;
+        return if seam || speck(x / 2, y / 2) % 13 == 0 { 0xff3b2a20 } else { warmap::COLORS[m as usize] };
     }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
@@ -811,6 +882,8 @@ fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
         // folhas e papeizinhos: também mostram o vento
         Map::Isles => (9, 0xd06fce58, 0.0, 9.0),
         Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
+        // confete
+        Map::Park => (12, 0xd0f27fb2, 0.0, 11.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);
@@ -1250,6 +1323,8 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
     match weapon {
         // nenhuma das duas sai voando
         Weapon::Umbrella | Weapon::Undo => {}
+        // (`stage` desenha: são vários vagões)
+        Weapon::Train => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1638,7 +1713,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
-        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => {}
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);
@@ -2045,7 +2120,7 @@ mod tests {
                 war.step(input);
                 if i % 240 == 0 {
                     let info = Info { online: i % 480 > 0, focused: i % 720 > 0, menu: i % 960 == 0, mouse: Some((60, 60)), ask: (i % 1200 == 0).then_some(("Sair da guerra?", "Esc de novo sai")), ..info(&sides) };
-                    cam.follow(&war);
+                    cam.follow(&war, 32.0);
                     field.repaint(&war);
                     war.dirty.clear();
                     field.draw(&mut c, &war, &info, &cam, &mut Blocks);
@@ -2062,12 +2137,85 @@ mod tests {
         }
     }
 
+    /// Quantos quadros saem em um segundo com o relógio batendo a cada `tick` ms.
+    fn frames(tick: f64, step: u64, cost: u64) -> usize {
+        let (mut last, mut n) = (0, 0);
+        for i in 0..(1000.0 / tick) as u64 {
+            if let Some(at) = frame_due(5000 + (i as f64 * tick) as u64, last, step, cost) {
+                (last, n) = (at, n + 1);
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn sixty_frames_when_moving_thirty_when_calm() {
+        // relógio comum do Windows, e o de um PC com outro programa pedindo mais precisão
+        for tick in [15.625, 15.0, 16.0] {
+            assert!((60..=67).contains(&frames(tick, FAST_MS, 3)), "{tick}: {}", frames(tick, FAST_MS, 3));
+            assert!((29..=34).contains(&frames(tick, CALM_MS, 3)), "{tick}: {}", frames(tick, CALM_MS, 3));
+        }
+        // desenhar demora: cai sozinho, até um limite
+        assert!((23..=26).contains(&frames(15.625, FAST_MS, 20)));
+        assert!((9..=11).contains(&frames(15.625, FAST_MS, 500)));
+        // travou um pouco: não sai correndo atrás
+        assert_eq!(frame_due(9000, 5000, FAST_MS, 0), Some(9000));
+        assert_eq!(frame_due(9000, 0, CALM_MS, 0), Some(9000));
+        assert_eq!(frame_due(9010, 9000, FAST_MS, 0), None);
+    }
+
+    #[test]
+    fn the_camera_takes_the_same_time_at_any_frame_rate() {
+        let war = War::new(Map::Isles, 2);
+        let run = |ms: f32| {
+            let mut cam = Cam::new(LAND, 0, 2);
+            cam.look(0.0, 0.0);
+            (0..(320.0 / ms) as usize).for_each(|_| assert!(cam.follow(&war, ms)));
+            (cam.x, cam.y)
+        };
+        let (slow, fast) = (run(32.0), run(16.0));
+        assert!((slow.0 - fast.0).abs() < 0.5 && (slow.1 - fast.1).abs() < 0.5, "{slow:?} {fast:?}");
+        let mut cam = Cam::new(LAND, 0, 2);
+        assert!((0..2000).any(|_| !cam.follow(&war, 16.0)), "uma hora ela para");
+    }
+
+    #[test]
+    fn smoke_does_not_depend_on_the_frame_rate() {
+        let shot = |every: usize| {
+            let mut war = War::new(Map::Isles, 2);
+            let cam = Cam::new(LAND, 0, 1);
+            let mut field = Field::new(&war, &cam);
+            let mut c = Canvas::new(1, 1);
+            let sides = sides();
+            for _ in 0..120 {
+                war.step(crate::war::Input::default());
+            }
+            assert!(!field.lively(&war), "todo mundo parado");
+            let me = war.active;
+            war.fighters[me].aim = 80.0;
+            let fire = crate::war::Input { fire: true, ..Default::default() };
+            (0..40).for_each(|_| war.step(fire));
+            war.step(Default::default());
+            assert_eq!(war.phase, Phase::Flying);
+            assert!(field.lively(&war));
+            for i in 0..24 {
+                war.step(Default::default());
+                if i % every == every - 1 {
+                    field.draw(&mut c, &war, &info(&sides), &cam, &mut Blocks);
+                }
+            }
+            field.juice.count()
+        };
+        let (slow, fast) = (shot(2), shot(1));
+        assert!(slow > 5 && slow.abs_diff(fast) <= 1, "{slow} {fast}");
+    }
+
     #[test]
     fn the_camera_follows_the_shot_and_your_drag_wins_on_the_turn() {
         let mut war = War::new(Map::Isles, 2);
         let mut cam = Cam::new(LAND, 0, 2);
         for _ in 0..80 {
-            cam.follow(&war);
+            cam.follow(&war, 32.0);
         }
         let f = war.acting().clone();
         let mid = |cam: &Cam| cam.world(cam.vw, cam.top() + cam.vh);
@@ -2075,10 +2223,10 @@ mod tests {
         cam.look(0.0, 0.0);
         cam.pan(1.0, 1.0);
         let at = cam.world(0, 0);
-        cam.follow(&war);
+        cam.follow(&war, 32.0);
         assert_eq!(cam.world(0, 0), at, "você está olhando outro canto");
         war.phase = Phase::Flying;
-        cam.follow(&war);
+        cam.follow(&war, 32.0);
         assert!(!cam.free);
     }
 
@@ -2167,7 +2315,7 @@ mod tests {
             war.step(crate::war::Input { jump: matches!(i, 0 | 6), ..Default::default() });
             cam = if i % 2 == 0 { Cam::fit(LAND, 2 + i as i32 % 3, 500 + 17 * i as i32, 300 + 11 * i as i32) } else { cam };
             field.rescale(&war, &cam);
-            cam.follow(&war);
+            cam.follow(&war, 32.0);
             field.draw(&mut c, &war, &info(&sides), &cam, &mut Blocks);
             assert_eq!((c.w as i32, c.h as i32), cam.size());
             assert!(c.px.iter().all(|p| p >> 24 == 255));
