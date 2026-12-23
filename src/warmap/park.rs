@@ -101,8 +101,8 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     for (a, z, y) in [(66, 596, entry), (694, 1010, one), (1110, 1426, two), (1546, 1866, three), (1996, 2326, end)] {
         p.flat(a, z, y);
     }
-    // três atrações, em qualquer ordem, com o trilho passando por cima
-    let mut rides: Vec<(Ride, i32)> = vec![(circus, 158), (haunted, 262), (mirrors, 104)];
+    // três das quatro atrações, em qualquer ordem, com o trilho passando por cima
+    let mut rides: Vec<(Ride, i32)> = vec![(circus, 158), (haunted, 262), (mirrors, 104), (galleon, 172)];
     let plots = [(852, one), (1268, two), (1706, three)].map(|(x, y)| {
         let (ride, tall) = rides.remove(d.int(0, rides.len() as i32 - 1) as usize);
         (x, y, ride, tall)
@@ -376,5 +376,29 @@ fn mirrors(p: &mut Pen, x: i32, y: i32) {
     p.rect(l + 58, y - 48, 16, 4, WOOD);
     for (dx, up) in [(-14, 18), (208, 18), (-14, 0), (208, 0)] {
         p.rect(l + dx, y - up, 14, up.min(18), WOOD);
+    }
+}
+
+/// O barco viking, parado no meio do balanço.
+fn galleon(p: &mut Pen, x: i32, y: i32) {
+    let top = y - 168;
+    for s in [-1, 1] {
+        p.thin((x, top), (x + s * 66, y), 6, STEEL);
+        p.thin((x, top), (x + s * 40, y - 62), 2, STEEL);
+        p.rect(x + s * 92 - 12, y - 14, 24, 14, WOOD);
+        p.rect(x + s * 96 - 8, y - 28, 16, 14, WOOD);
+    }
+    p.oval(x, top, 8, 8, YELLOW);
+    for i in -76..=76i32 {
+        let rise = i * i / 150;
+        p.rect(x + i, y - 42 - rise, 1, 20 + rise / 4, if i.abs() > 70 { YELLOW } else { WOOD });
+        if i.rem_euclid(18) < 9 && i.abs() < 66 {
+            p.rect(x + i, y - 34 - rise, 1, 6, RED);
+        }
+    }
+    p.oval(x - 80, y - 88, 8, 8, YELLOW);
+    p.rect(x - 86, y - 90, 3, 3, DARK);
+    for k in 0..6 {
+        p.rect(x + if k % 2 == 0 { -14 } else { 3 }, y - 62 - 18 * k, 11, 3, METAL);
     }
 }
