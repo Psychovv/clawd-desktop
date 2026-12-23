@@ -15,6 +15,7 @@ mod snow;
 mod volcano;
 
 pub use desk::Pane;
+pub use jungle::{faces, torches};
 
 use crate::geom::clamp;
 use crate::rng::Rng;

@@ -169,6 +169,21 @@ fn plane(p: &mut Pen, x: i32, dip: i32) {
     }
 }
 
+/// As tochas e as caras entalhadas, contando do meio da pirâmide e do chão.
+const TORCHES: [(i32, i32); 9] = [(-300, 30), (-196, 34), (-80, 34), (24, 34), (130, 34), (300, 30), (-160, 146), (0, 146), (100, 146)];
+const FACES: [(i32, i32); 5] = [(-250, 30), (-30, 34), (76, 34), (-84, 146), (52, 146)];
+/// Onde fica o pé do ídolo, na mesma conta.
+const ALTAR: (i32, i32) = (-130, 121);
+
+/// Quanto cada tocha e cada cara estão longe do ídolo (com a pedra rolando para a direita).
+pub fn torches() -> [(i32, i32); 9] {
+    TORCHES.map(|(x, y)| (x - ALTAR.0, ALTAR.1 - y - 2))
+}
+
+pub fn faces() -> [(i32, i32); 5] {
+    FACES.map(|(x, y)| (x - ALTAR.0, ALTAR.1 - y + 4))
+}
+
 /// A pirâmide: por fora se sobe pelos degraus; por dentro, do porão ao santuário.
 fn temple(p: &mut Pen, base: i32) {
     let c = TEMPLE_X;
@@ -238,8 +253,8 @@ fn temple(p: &mut Pen, base: i32) {
         p.rect(c + x, up(258), 6, 50, STEEL);
     }
     // o altar, e o alçapão da pedra em cima dele
-    let altar = c - 130;
-    let floor = up(106);
+    let altar = c + ALTAR.0;
+    let floor = up(ALTAR.1 - 15);
     p.rect(altar - 17, floor - 5, 34, 5, STONE);
     p.rect(altar - 11, floor - 13, 22, 8, TEMPLE);
     p.rect(altar - 13, floor - 15, 26, 3, STONE);
@@ -247,11 +262,11 @@ fn temple(p: &mut Pen, base: i32) {
     p.land.spots.push((Spot::Idol, p.b.x(altar), floor - 15));
     p.land.spots.push((Spot::Hatch, p.b.x(c + 155), up(186) + 30));
     // tochas e caras entalhadas
-    for (x, y) in [(-300, 30), (-196, 34), (-80, 34), (24, 34), (130, 34), (300, 30), (-160, 146), (0, 146), (100, 146)] {
+    for (x, y) in TORCHES {
         p.rect(c + x, up(y), 2, 6, WOOD);
         p.land.rect(p.b.left(c + x, 2), up(y) - 4, 2, 4, LAMP);
     }
-    for (x, y) in [(-250, 30), (-30, 34), (76, 34), (-84, 146), (52, 146)] {
+    for (x, y) in FACES {
         let x = c + x;
         p.rect(x - 7, up(y), 15, 13, HOLLOW);
         p.rect(x - 5, up(y) + 3, 4, 3, PANE);

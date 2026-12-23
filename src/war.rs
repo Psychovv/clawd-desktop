@@ -44,6 +44,7 @@ pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
 pub use rules::{Rules, Twist, RULES};
 pub use shell::Shell;
+pub use idol::{ROUND, TREMBLE};
 pub use snake::{Gulp, LONG};
 pub use things::{Crate, Loot, Prop, Thing, HEAL};
 pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};

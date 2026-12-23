@@ -4,6 +4,7 @@
 
 pub mod ending;
 mod ghost;
+mod idol;
 mod juice;
 mod omen;
 mod scene;
@@ -348,7 +349,7 @@ impl Cam {
         let me = war.acting();
         match war.phase {
             Phase::Flying => {
-                if let Some(s) = war.shells.first() {
+                if let Some(s) = war.shells.iter().find(|s| s.weapon != Weapon::Boulder).or(war.shells.first()) {
                     return (s.x, s.y);
                 }
                 // o tiro já foi e ele continua fugindo: a câmera vai junto
@@ -686,6 +687,7 @@ impl Field {
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
         frozen(c, war, s, text);
         pads(c, war, s);
+        idol::temple(c, war, s);
         self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
             prop_at(c, war, p, s);
@@ -704,6 +706,9 @@ impl Field {
         umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
+        }
+        if let Some(stone) = war.boulder() {
+            idol::boulder(c, war, stone, s);
         }
         match war.visitor() {
             Some(who) if who.weapon == Weapon::Snake => snake::crawl(c, war, who, s),
@@ -744,6 +749,12 @@ impl Field {
         for k in &war.crates {
             let (px, py) = at(k.x, k.y);
             c.fill(px - 1, py - 2, px + 1, py, if matches!(k.loot, Loot::Boost(_)) { YELLOW } else { WHITE });
+        }
+        for p in war.props.iter().filter(|p| p.thing == Thing::Idol) {
+            // é para todo mundo saber que ele está lá
+            let (px, py) = at(p.x, p.y);
+            c.fill(px - 2, py - 4, px + 2, py, DARK);
+            c.fill(px - 1, py - 3, px + 1, py - 1, if (war.now / 400).is_multiple_of(2) { YELLOW } else { WHITE });
         }
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             let (px, py) = at(f.x, f.y);
@@ -1334,8 +1345,10 @@ fn rocket(c: &mut Canvas, x: f32, y: f32, up: f32, s: i32) {
 
 /// Mina (com a luzinha), barril, estalactite ou foguete.
 fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
-    if p.thing == Thing::Rocket {
-        return rocket(c, p.x, p.y, 1.0, s);
+    match p.thing {
+        Thing::Rocket => return rocket(c, p.x, p.y, 1.0, s),
+        Thing::Idol => return idol::idol(c, (p.x, p.y), war.now, s),
+        _ => {}
     }
     let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
         let (x, y) = (p.x.round() + x, p.y.round() + y);
@@ -1539,7 +1552,7 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
         match e.fx {
             Fx::Boom { r } => juice::boom(c, (e.x, e.y), r, age, calm, s),
             // as gotas são do `juice`
-            Fx::Splash | Fx::Idol => {}
+            Fx::Splash => {}
             Fx::Damage(n) => {
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
@@ -1555,6 +1568,7 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
                 };
                 outlined(c, text, &line, 5 * s, px(e.x, s), px(y - 8.0, s), YELLOW);
             }
+            Fx::Idol => outlined(c, text, "Ídolo de ouro: dano em dobro!", 6 * s, px(e.x, s), px(e.y - 10.0 - 12.0 * k, s), YELLOW),
             Fx::Warp => {
                 let a = ((1.0 - k) * 220.0) as u32;
                 for i in 0..10 {
