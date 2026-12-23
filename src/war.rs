@@ -1896,6 +1896,13 @@ impl Bot {
 
     /// A água vem aí: o caminho para cima, se tiver.
     fn climb(&mut self, war: &War) {
+        let me = war.acting();
+        if self.climbs < 3 && self.level != Level::Easy && war.on_the_line(me.x, me.y) {
+            // o trem passa por aqui no fim desta vez
+            self.climbs += 1;
+            self.route = route::Route::new(war, 5_000, |x, y| (x - me.x).abs() < 160.0 && !war.on_the_line(x, y));
+            return;
+        }
         let Some(line) = war.tide_mark().filter(|line| war.acting().y >= *line) else { return };
         if self.climbs < 3 {
             self.climbs += 1;

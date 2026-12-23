@@ -1,7 +1,7 @@
 //! O trem fantasma do Parque. O palhaço do fundo conta as vezes; no zero, o trem sai do túnel, corre a
 //! montanha-russa inteira e atropela quem estiver no trilho. (Trilho quebrado não segura fantasma.)
 
-use super::{Shell, Thing, War, Weapon, HALF, STEP_MS, TALL};
+use super::{Phase, Shell, Thing, War, Weapon, HALF, STEP_MS, TALL};
 use crate::warmap::{Car, Map};
 
 /// De quantas em quantas vezes ele passa.
@@ -83,12 +83,25 @@ impl War {
         }
         true
     }
+
+    /// Este lugar fica no caminho do trem que sai no fim desta vez?
+    pub fn on_the_line(&self, x: f32, y: f32) -> bool {
+        if self.train_in() != Some(1) || !matches!(self.phase, Phase::Turn { .. }) {
+            return false;
+        }
+        let rail = &self.world.land.rail;
+        rail.dots.iter().enumerate().any(|(i, &(rx, ry))| {
+            let (dx, dy) = (x - rx as f32, y - ry as f32);
+            // do lado do trilho em que ele anda
+            dx.abs() < 24.0 && dy.abs() < 24.0 && rail.car(i as i32).is_some_and(|c| (dx * c.dx + dy * c.dy).abs() < 14.0 && (-6.0..20.0).contains(&(dx * c.ux + dy * c.uy)))
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::war::{Input, Phase};
+    use crate::war::Input;
 
     /// Passa a vez até o trem sair; devolve quantas vezes ele saiu até o turno `turn`.
     fn skip_to(war: &mut War, turn: u32) -> usize {
@@ -128,6 +141,7 @@ mod tests {
             let hp: Vec<i32> = war.fighters.iter().map(|f| f.hp).collect();
             (war.fighters[0].x, war.fighters[0].y) = (x as f32, y as f32);
             (war.fighters[1].x, war.fighters[1].y) = (x as f32, y as f32 + 40.0);
+            assert!(war.on_the_line(x as f32, y as f32) && !war.on_the_line(x as f32, y as f32 + 40.0));
             let (mut high, mut after, mut hits) = (f32::MAX, None, 0);
             while war.turn < 6 {
                 war.step(Input { skip: matches!(war.phase, Phase::Turn { .. }), ..Default::default() });
