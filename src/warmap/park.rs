@@ -4,8 +4,22 @@
 use super::mass::{rough, Brush};
 use super::{Dice, Land, Spot, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RED, SAIL, STEEL, TEAL, VINE, WOOD, YELLOW};
 
+/// Cosseno de 0 a 90 graus, de 10 em 10 (nada de seno do sistema: ver `warmap`).
+const COS: [f32; 10] = [1.0, 0.984_807_8, 0.939_692_6, 0.866_025_4, 0.766_044_4, 0.642_787_6, 0.5, 0.342_020_1, 0.173_648_2, 0.0];
+const WHEEL: i32 = 150;
 /// O vão com água, no meio do parque.
 const GAP: (i32, i32) = (1022, 1098);
+
+/// (cosseno, seno) de `i` × 10 graus.
+fn turn(i: i32) -> (f32, f32) {
+    let i = i.rem_euclid(36);
+    let c = |i: i32| {
+        let k = i.rem_euclid(36);
+        let k = if k > 18 { 36 - k } else { k };
+        if k <= 9 { COS[k as usize] } else { -COS[(18 - k) as usize] }
+    };
+    (c(i), c(i - 9))
+}
 
 /// Desenha como se o mapa nunca estivesse espelhado.
 struct Pen<'a> {
@@ -29,6 +43,12 @@ impl Pen<'_> {
 
     fn peak(&mut self, x: i32, y: i32, half: i32, h: i32, m: u8) {
         self.land.peak(self.b.x(x), y, half, h, m);
+    }
+
+    /// Risco de enfeite, só onde é ar.
+    fn thin(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), t: i32, m: u8) {
+        let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        (0..=n).for_each(|i| self.back(x0 + (x1 - x0) * i / n - t / 2, y0 + (y1 - y0) * i / n - t / 2, t, t, m));
     }
 
     /// Escada que sobe de (x, y) andando `dx` por degrau.
@@ -83,6 +103,8 @@ pub fn build(land: &mut Land, d: &mut Dice) {
 
     tunnels(&mut p, d, [entry, one, two, three, end]);
     gate(&mut p, 146, entry);
+    wheel(&mut p, 412, entry);
+    tower(&mut p, 2060, end, d.int(380, 430));
     // a ponte de tábuas por cima do vão
     let (a, z) = (GAP.0 - 14, GAP.1 + 14);
     for x in a..z {
@@ -168,4 +190,75 @@ fn gate(p: &mut Pen, x: i32, y: i32) {
     // sobrancelha para subir da bochecha ao chapéu
     p.rect(x - 98, y - 24, 14, 24, YELLOW);
     p.rect(x + 85, y - 24, 14, 24, YELLOW);
+}
+
+/// A roda-gigante. Por dentro do aro tem uma escada em zigue-zague.
+fn wheel(p: &mut Pen, x: i32, y: i32) {
+    let c = y - WHEEL - 24;
+    let at = |i: i32, r: i32| {
+        let (cos, sin) = turn(i);
+        (x + (cos * r as f32) as i32, c + (sin * r as f32) as i32)
+    };
+    for r in [WHEEL - 2, WHEEL - 20] {
+        (0..36).for_each(|i| p.thin(at(i, r), at(i + 1, r), 3, STEEL));
+    }
+    for i in 0..12 {
+        p.thin((x, c), at(i * 3, WHEEL), 2, STEEL);
+    }
+    for s in [-1, 1] {
+        p.thin((x, c), (x + s * 84, y), 6, STEEL);
+    }
+    for i in 0..36 {
+        let (sx, sy) = at(i, WHEEL - if i % 2 == 0 { 27 } else { 44 });
+        p.rect(sx - 5, sy, 11, 3, METAL);
+        if i % 3 == 1 {
+            let (lx, ly) = at(i, WHEEL + 6);
+            p.back(lx - 1, ly - 1, 3, 3, LAMP);
+        }
+    }
+    p.oval(x, c, 12, 12, YELLOW);
+    p.oval(x, c, 5, 5, RED);
+    for k in 0..12 {
+        let (cx, cy) = at(k * 3, WHEEL);
+        let color = [RED, YELLOW, TEAL, PINK, ORANGE, PURPLE][k as usize % 6];
+        // o teto e o chão seguram; no meio, só a janela
+        p.rect(cx - 15, cy - 15, 31, 30, 0);
+        p.rect(cx - 15, cy - 12, 31, 25, PANE);
+        p.rect(cx - 15, cy - 15, 31, 4, color);
+        p.rect(cx - 15, cy + 12, 31, 5, color);
+        p.rect(cx, cy - 11, 1, 23, STEEL);
+    }
+    // o degrau de embarque
+    p.rect(x - 44, y - 10, 24, 10, WOOD);
+    p.rect(x - 40, y - 20, 16, 10, WOOD);
+}
+
+/// A torre que despenca: escada por dentro e um mirante lá no alto, com a porta que vem do túnel.
+fn tower(p: &mut Pen, x: i32, y: i32, tall: i32) {
+    for s in [-15, 12] {
+        p.back(x + s, y - tall, 4, tall, STEEL);
+    }
+    for k in 0..tall / 20 {
+        let yy = y - 20 * (k + 1);
+        p.thin((x - 13, yy + 20), (x + 13, yy), 1, STEEL);
+        if yy > y - tall + 14 {
+            p.rect(if k % 2 == 0 { x - 13 } else { x + 2 }, yy, 12, 3, METAL);
+        }
+    }
+    for k in 1..4 {
+        let yy = y - tall * k / 4 / 20 * 20;
+        let s = if k % 2 == 0 { -46 } else { 16 };
+        p.rect(x + s, yy, 30, 4, TEAL);
+        p.back(x + s + 14, yy + 4, 2, 3, LAMP);
+    }
+    let top = y - tall;
+    p.rect(x - 34, top, 26, 6, YELLOW);
+    p.rect(x + 10, top, 26, 6, YELLOW);
+    p.rect(x - 8, top, 6, 6, YELLOW);
+    p.rect(x - 34, top - 7, 3, 7, YELLOW);
+    p.rect(x + 33, top - 7, 3, 7, YELLOW);
+    p.back(x + 1, top - 26, 2, 26, STEEL);
+    p.back(x, top - 30, 4, 4, LAMP);
+    p.spot(Spot::Portal, x + 22, top - 12);
+    p.spot(Spot::Portal, 860, 636);
 }
