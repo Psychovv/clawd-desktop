@@ -7,6 +7,9 @@ use super::*;
 const TAP_MS: u64 = 34;
 /// A pergunta de sair ou passar a vez some sozinha depois disso.
 const ASK_MS: u64 = 4000;
+/// Dano que faz o jogo parar um instante, e quanto (ms).
+const HARD_HIT: i32 = 25;
+const HIT_PAUSE_MS: u64 = 60;
 /// Sem notícia do outro PC por esse tempo, a guerra acaba.
 const WAR_SILENCE_MS: u64 = 6000;
 
@@ -101,6 +104,20 @@ pub(super) struct WarRun {
     /// Quanto levou para desenhar o último quadro (ms).
     pub(super) cost: u64,
     pub(super) focused: bool,
+    /// Descobre o que tocar; o misturador só abre no primeiro som.
+    pub(super) ear: crate::warsound::Ear,
+    pub(super) mixer: Option<super::super::mixer::Mixer>,
+    /// Último Clawd visitado com o Tab.
+    pub(super) tour: usize,
+}
+
+impl WarRun {
+    fn sound(&mut self, cue: crate::warsound::Cue, volume: u8) {
+        if volume > 0 {
+            let mixer = self.mixer.get_or_insert_with(super::super::mixer::Mixer::new);
+            mixer.play(crate::warsound::render(cue, self.game.now), [0.0, 0.3, 0.6, 1.0][volume.min(3) as usize]);
+        }
+    }
 }
 
 impl App {
@@ -222,6 +239,9 @@ impl App {
             drawn_at: 0,
             cost: 0,
             focused: true,
+            ear: Default::default(),
+            mixer: None,
+            tour: 0,
         });
         self.sync_own();
         self.run_war(now);
@@ -488,6 +508,7 @@ impl App {
 
     /// Um quadro da guerra (o Clawd da tela segue a vida dele do lado).
     pub(super) fn run_war(&mut self, now: u64) {
+        let volume = if self.cfg.paused || self.fullscreen { 0 } else { self.war_volume() };
         let Some(w) = self.war.as_mut() else { return };
         w.focused = !w.folded && unsafe { GetForegroundWindow() } == w.win.hwnd;
         if !w.focused {
@@ -549,6 +570,11 @@ impl App {
             if w.game.turn != turn {
                 w.keys.fuse = 0;
             }
+            // golpe forte: tudo para por um instante
+            let hard = |e: &war::Effect| e.at == w.game.now && matches!(e.fx, war::Fx::Damage(n) if n >= HARD_HIT);
+            if !self.cfg.reduced && w.game.effects.iter().any(hard) {
+                w.at = now + HIT_PAUSE_MS;
+            }
         }
         if let Some(l) = w.link.as_mut().filter(|l| l.host && !l.gone && now >= l.sent_at + 30) {
             l.sent_at = now;
@@ -557,14 +583,8 @@ impl App {
                 lan.send_war_state(l.peer, l.sent, crate::warnet::state_json(&w.game, l.order.holes));
             }
         }
-        for n in w.game.noises.drain(..) {
-            self.sfx = Some(match n {
-                war::Noise::Shot => crate::sound::Sound::Shot,
-                war::Noise::Boom => crate::sound::Sound::Boom,
-                war::Noise::Splash => crate::sound::Sound::Splash,
-                war::Noise::Pick => crate::sound::Sound::Basket,
-                war::Noise::Over => crate::sound::Sound::Record,
-            });
+        for cue in w.ear.listen(&w.game, me) {
+            w.sound(cue, volume);
         }
         // 30 quadros por segundo bastam (em pausa, menos ainda; janela enorme em PC lento, também)
         if now >= w.drawn_at + if waits { 200 } else { (2 * w.cost).clamp(30, 100) } {
@@ -578,6 +598,8 @@ impl App {
                 notice: waiting.then_some("conectando…"),
                 focused: w.focused,
                 target: w.keys.target,
+                calm: self.cfg.reduced,
+                volume: self.cfg.war_volume.unwrap_or(if self.cfg.sounds { 2 } else { 0 }),
                 menu: w.menu,
                 mouse: w.mouse,
                 ask: w.ask.map(|(what, _)| match what {
@@ -711,7 +733,7 @@ impl App {
                 w.keys.weapon = Some(k);
                 return;
             }
-            if !matches!(spot, field::Spot::Close | field::Spot::Fold | field::Spot::Bar | field::Spot::Edge(..)) {
+            if !matches!(spot, field::Spot::Close | field::Spot::Fold | field::Spot::Volume | field::Spot::Bar | field::Spot::Edge(..)) {
                 return;
             }
         } else if right && matches!(spot, field::Spot::Field(..) | field::Spot::Weapon(_)) {
@@ -737,6 +759,10 @@ impl App {
             }
             field::Spot::Fold => {
                 self.fold_war();
+                return;
+            }
+            field::Spot::Volume => {
+                self.turn_volume();
                 return;
             }
             field::Spot::Bar => grab,
@@ -796,6 +822,22 @@ impl App {
         }
     }
 
+    /// Volume da guerra, de 0 a 3: o escolhido na janela, ou o que a chave de sons do painel diz.
+    fn war_volume(&self) -> u8 {
+        self.cfg.war_volume.unwrap_or(if self.cfg.sounds { 2 } else { 0 })
+    }
+
+    /// O alto-falante: mudo, baixo, médio, alto.
+    fn turn_volume(&mut self) {
+        let volume = (self.war_volume() + 1) % 4;
+        self.cfg.war_volume = Some(volume);
+        self.cfg.save();
+        if let Some(w) = self.war.as_mut() {
+            w.drawn_at = 0;
+            w.sound(crate::warsound::Cue::Got, volume);
+        }
+    }
+
     /// Recolhe na tirinha (H ou o botão). O teclado volta para a janela de antes.
     pub(super) fn fold_war(&mut self) {
         let Some(w) = self.war.as_mut() else { return };
@@ -829,7 +871,7 @@ impl App {
         let Some(w) = self.war.as_mut() else { return false };
         if down {
             // mexeu no jogo: a câmera volta para ele
-            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_SHIFT);
+            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_SHIFT | VK_TAB);
             if w.menu && vk == VK_ESCAPE {
                 w.menu = false;
                 return true;
@@ -878,6 +920,15 @@ impl App {
                     w.menu = !w.menu;
                 }
                 w.held_m = down;
+            }
+            // passeia pelos Clawds de pé
+            VK_TAB => {
+                let n = w.game.fighters.len();
+                if let Some(i) = (1..=n).map(|d| (w.tour + d) % n).find(|&i| w.game.fighters[i].alive).filter(|_| down) {
+                    w.tour = i;
+                    w.cam.pan(0.0, 0.0);
+                    w.cam.look(w.game.fighters[i].x, w.game.fighters[i].y - 10.0);
+                }
             }
             VK_LEFT | VK_A => k.left = down,
             VK_RIGHT | VK_D => k.right = down,

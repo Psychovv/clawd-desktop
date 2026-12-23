@@ -1,7 +1,7 @@
 //! O que cada mapa apronta: o vulcão entra em erupção, a neve desce em avalanche, a caverna solta
 //! estalactites, o foguete decola, a impressora cospe papel, o cacto espeta e o barco sobe com a maré.
 
-use super::{Fighter, Fx, Noise, Phase, Prop, Shell, Thing, War, Weapon, DT, HALF, HEADROOM, TALL};
+use super::{Fighter, Fx, Phase, Prop, Shell, Thing, War, Weapon, DT, HALF, HEADROOM, TALL};
 use crate::warmap::{Map, Spot, SHEET_W, THORN};
 use crate::warpath::Paths;
 
@@ -109,7 +109,6 @@ impl War {
             self.shells.push(Shell { y: y - 6.0, vx, vy, ..Shell::new(Weapon::Ember, x as f32 + side * 3.0, self.active) });
         }
         self.effect(Fx::Boom { r: 16.0 }, x as f32, y);
-        self.noises.push(Noise::Boom);
         true
     }
 
@@ -124,7 +123,6 @@ impl War {
                 let (y, secs) = (y as f32 - 16.0, PAPER_MS as f32 / 1000.0);
                 let paper = Shell::new(Weapon::Paper, x as f32, self.active);
                 self.shells.push(Shell { y, vx: (tx - x as f32) / secs, vy: (ty - y) / secs, fuse: PAPER_MS, ..paper });
-                self.noises.push(Noise::Pick);
                 return true;
             }
         }
@@ -194,7 +192,6 @@ impl War {
             let floor = p.y - SPIKE_LONG > anchor as f32 + 4.0 && self.world.land.at(p.x as i32, p.y as i32);
             if !hit.is_empty() || floor {
                 self.effect(Fx::Puff, p.x, p.y - 4.0);
-                self.noises.push(Noise::Boom);
                 return false;
             }
         }

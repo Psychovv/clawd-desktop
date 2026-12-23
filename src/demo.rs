@@ -848,7 +848,7 @@ fn war_moments() {
         let mut field = Field::new(&war, &cam);
         let mut c = Canvas::new(1, 1);
         let mouse = (scene == 0).then(|| (cam.size().0 / 2, cam.size().1 / 2 - 14));
-        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target, menu: scene == 0, mouse, ask: None }, &cam, &mut glyphs);
+        field.draw(&mut c, &war, &Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target, calm: false, volume: 2, menu: scene == 0, mouse, ask: None }, &cam, &mut glyphs);
         size = (c.w, c.h);
         bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
     }
@@ -905,7 +905,7 @@ fn war_preview() {
         let t = std::time::Instant::now();
         field.repaint(&war);
         war.dirty.clear();
-        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, menu: false, mouse: None, ask: None };
+        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, calm: false, volume: 2, menu: false, mouse: None, ask: None };
         field.draw(&mut c, &war, &info, &cam, &mut glyphs);
         slowest = slowest.max(t.elapsed().as_micros());
         bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));

@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Noise, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
+use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -270,21 +270,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let wind = (num("wi")? as f32 / 100.0).clamp(-1.0, 1.0);
     let sea = (num("s")? as f32 / 10.0).clamp(-100.0, h);
 
-    // conferido: agora vale. Os sons saem do que apareceu de novo
-    for e in effects.iter().filter(|e| e.at > war.now) {
-        match e.fx {
-            Fx::Boom { .. } => war.noises.push(Noise::Boom),
-            Fx::Splash => war.noises.push(Noise::Splash),
-            Fx::Got(_) => war.noises.push(Noise::Pick),
-            _ => {}
-        }
-    }
-    match (war.phase, phase) {
-        (Phase::Turn { .. }, Phase::Flying) => war.noises.push(Noise::Shot),
-        (Phase::Over { .. }, _) => {}
-        (_, Phase::Over { .. }) => war.noises.push(Noise::Over),
-        _ => {}
-    }
+    // conferido: agora vale
     for (i, &(x, y, r)) in holes.iter().enumerate() {
         if first.checked_add(i) == Some(war.holes.len()) {
             war.dig(x, y, r);
@@ -343,7 +329,7 @@ mod tests {
         assert!(host.world.land == guest.world.land);
         let mut bot = Bot::new(Level::Normal, 3);
         let mut rng = crate::rng::Rng::new(5);
-        let (mut known, mut biggest, mut noises) = (0, 0, 0);
+        let (mut known, mut biggest) = (0, 0);
         for step in 0..400_000 {
             let input = bot.input(&host);
             host.step(input);
@@ -354,7 +340,6 @@ mod tests {
                 if last || rng.chance(0.5) {
                     let text = state_json(&host, known).to_string();
                     apply(&mut guest, &serde_json::from_str(&text).unwrap()).expect("pacote bom");
-                    noises += guest.noises.drain(..).count();
                 }
                 if rng.chance(0.5) {
                     known = guest.holes.len();
@@ -370,7 +355,6 @@ mod tests {
         for (a, b) in host.fighters.iter().zip(&guest.fighters) {
             assert!((a.x - b.x).abs() < 0.1 && a.hp == b.hp && a.alive == b.alive);
         }
-        assert!(noises > 10);
         // cabe num pacote sem a rede precisar partir
         assert!(biggest < 1400, "{map:?}: {biggest} bytes");
     }
