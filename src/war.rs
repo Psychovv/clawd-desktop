@@ -9,6 +9,8 @@
 //! dos pés.
 
 mod arms;
+mod blast;
+mod body;
 mod boost;
 pub mod daily;
 mod guns;
@@ -17,6 +19,7 @@ mod news;
 pub mod reel;
 mod route;
 mod rules;
+mod shell;
 mod stunt;
 #[cfg(test)]
 mod tests;
@@ -25,16 +28,20 @@ mod train;
 mod wild;
 
 pub use arms::{Weapon, ENDLESS, WEAPONS};
+pub use body::{Fighter, World};
 pub use boost::{Boost, BOOSTS, SHIELD};
 pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
 pub use rules::{Rules, Twist, RULES};
+pub use shell::Shell;
 pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
 pub use wild::{CLOSE, UNDO};
 
 use arms::{AMMO, LOOT};
+use blast::{blast_on, in_reach};
 use news::Tally;
+use shell::{bombs, fly, shot, Flight};
 use stunt::Stunt;
 
 use crate::geom::clamp;
@@ -74,24 +81,15 @@ const CHARGE_MS: f32 = 1300.0;
 const AIM_SPEED: f32 = 75.0;
 pub const AIM_MIN: f32 = -75.0;
 pub const AIM_MAX: f32 = 88.0;
-/// Pavio do gatinho e da dinamite.
-const CAT_MS: u64 = 6000;
-const DYNAMITE_MS: u64 = 4000;
-/// Mergulho do passarinho.
-const DIVE: f32 = 330.0;
 /// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
 const CRATE_CHANCE: f32 = 0.75;
 const MAX_CRATES: usize = 3;
 const PARACHUTE: f32 = 48.0;
 pub const HEAL: i32 = 30;
-/// Alcance do empurrão.
-const REACH: f32 = 17.0;
 /// Quanto o mar cobre embaixo, no começo.
 const SEA: f32 = warmap::SEA as f32;
 /// Mochila a jato: segundos de combustível.
 pub const JET_FUEL: f32 = 3.2;
-/// Quantas batidas a estátua dá antes de sumir.
-const STATUE_HITS: u8 = 9;
 /// Minas e barris por mapa.
 /// (num mapa de tamanho comum; nos maiores, mais)
 const MINES: usize = 4;
@@ -127,112 +125,6 @@ pub struct Input {
     pub fuse: u8,
     /// Onde o mouse está no mapa.
     pub target: Option<(f32, f32)>,
-}
-
-/// A terra, a água e a gravidade.
-#[derive(Clone)]
-pub struct World {
-    pub land: Land,
-    /// Linha da água.
-    pub sea: f32,
-    gravity: f32,
-    /// Quanto o vento empurra neste mapa.
-    gust: f32,
-}
-
-impl World {
-    /// Tem terra dentro do corpo com os pés em (x, y)?
-    fn blocked(&self, x: f32, y: f32) -> bool {
-        let (x, y) = (x.round() as i32, y.round() as i32);
-        (y - TALL..y).any(|cy| (x - HALF..=x + HALF).any(|cx| self.land.at(cx, cy)))
-    }
-
-    /// Tem chão logo embaixo dos pés?
-    fn support(&self, x: f32, y: f32) -> bool {
-        let (xi, yi) = (x.round() as i32, y.round() as i32);
-        (xi - HALF..=xi + HALF).any(|cx| self.land.at(cx, yi))
-    }
-
-    /// Quanto da gravidade normal.
-    pub fn lift(&self) -> f32 {
-        self.gravity / GRAVITY
-    }
-
-    /// Aqui venta?
-    pub fn windy(&self) -> bool {
-        self.gust > 0.0
-    }
-
-    fn outside(&self, x: f32, y: f32) -> bool {
-        y >= self.sea || x < -40.0 || x > self.land.w as f32 + 40.0
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Fighter {
-    pub team: usize,
-    pub name: String,
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub grounded: bool,
-    /// 1 = olhando para a direita, -1 = para a esquerda.
-    pub dir: f32,
-    pub hp: i32,
-    pub alive: bool,
-    /// Ângulo da mira em graus (para cima é positivo).
-    pub aim: f32,
-    pub walking: bool,
-    /// Levou pancada até quando (ms do jogo).
-    pub hurt_until: u64,
-    /// Dando um mortal desde quando, e quando tocou o chão (para o desenho).
-    pub flip_at: Option<u64>,
-    pub landed_at: u64,
-    /// O último tiro dele, para acertar o próximo.
-    pub mark: Option<Mark>,
-    /// Pegou o dano em dobro e ainda não usou.
-    pub double: bool,
-    /// Quanto o escudo ainda aguenta.
-    pub shield: i32,
-}
-
-impl Fighter {
-    /// Meio do corpo.
-    pub fn center(&self) -> (f32, f32) {
-        (self.x, self.y - TALL as f32 / 2.0)
-    }
-
-    pub fn aim_dir(&self) -> (f32, f32) {
-        let a = self.aim.to_radians();
-        (a.cos() * self.dir, -a.sin())
-    }
-
-    /// De onde sai o tiro.
-    pub fn muzzle(&self) -> (f32, f32) {
-        let (cx, cy) = self.center();
-        let (dx, dy) = self.aim_dir();
-        (cx + dx * 7.0, cy + dy * 7.0)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Shell {
-    pub weapon: Weapon,
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    /// Há quanto tempo saiu (ms).
-    pub age: u64,
-    pub owner: usize,
-    /// Passarinho mergulhando.
-    pub dive: bool,
-    pub grounded: bool,
-    /// Quantas vezes já bateu (estátua).
-    pub hits: u8,
-    /// Com que idade explode, se for de pavio (ms).
-    pub fuse: u64,
 }
 
 /// Coisas do mapa que explodem.
@@ -281,28 +173,6 @@ pub struct Crate {
     pub y: f32,
     pub loot: Loot,
     pub grounded: bool,
-}
-
-impl Shell {
-    pub(crate) fn new(weapon: Weapon, x: f32, owner: usize) -> Shell {
-        Shell { weapon, x, y: 0.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false, hits: 0, fuse: if weapon == Weapon::Dynamite { DYNAMITE_MS } else { guns::FUSE as u64 * 1000 } }
-    }
-
-    fn dive(&mut self) {
-        if !self.dive {
-            self.dive = true;
-            self.vx = 0.0;
-            self.vy = DIVE;
-        }
-    }
-}
-
-/// Como acabou o passo de um tiro.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Flight {
-    On,
-    Boom,
-    Gone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1042,65 +912,6 @@ impl War {
         self.start_retreat();
     }
 
-    /// Empurra quem estiver colado na frente (amigo também!).
-    fn shove(&mut self, i: usize) {
-        let me = self.fighters[i].clone();
-        let (dx, dy) = me.aim_dir();
-        self.effect(Fx::Puff, me.x + me.dir * 9.0, me.y - 5.0);
-        let hits: Vec<usize> = (0..self.fighters.len()).filter(|&j| j != i && in_reach(&me, &self.fighters[j])).collect();
-        for j in hits {
-            let f = &mut self.fighters[j];
-            f.vx = dx * 90.0 + me.dir * 90.0;
-            f.vy = (dy * 130.0 - 60.0).min(-70.0);
-            f.grounded = false;
-            self.hurt(j, (Weapon::Shove.blast().1 * self.power(Weapon::Shove)) as i32);
-        }
-    }
-
-    fn hurt(&mut self, i: usize, dmg: i32) {
-        if dmg <= 0 || !self.fighters[i].alive {
-            return;
-        }
-        let dmg = self.block(i, dmg);
-        if dmg == 0 {
-            return;
-        }
-        let f = &mut self.fighters[i];
-        let (team, lost) = (f.team, dmg.min(f.hp));
-        f.hp = (f.hp - dmg).max(0);
-        f.hurt_until = self.now + 700;
-        let (x, y) = (f.x, f.y - 16.0);
-        self.effect(Fx::Damage(dmg), x, y);
-        self.drain(team, lost);
-    }
-
-    /// Abre um buraco na terra (raio negativo: parede, folha de papel ou o barco subindo; ver `wild`).
-    pub fn dig(&mut self, x: f32, y: f32, r: f32) {
-        let e = if r <= wild::CLOSE {
-            let far = self.world.land.panes.iter().find(|p| (p[0], p[1]) == (x as i32, y as i32)).map_or(0, |p| p[2].max(p[3]));
-            self.world.land.close(x as i32, y as i32);
-            self.wild.done = self.turn;
-            far
-        } else if r <= wild::UNDO {
-            self.world.land.restore(&self.origin, x as i32, y as i32, tools::UNDO_R as i32);
-            tools::UNDO_R as i32 + 2
-        } else if r <= wild::FLOAT {
-            self.world.land.float(x as i32, y as i32);
-            warmap::BOAT_REACH
-        } else if r <= wild::SHEET {
-            self.world.land.sheet(x, y);
-            warmap::SHEET_W
-        } else if r < 0.0 {
-            self.world.land.wall(x, y);
-            warmap::WALL_H
-        } else {
-            self.world.land.carve(x, y, r);
-            r as i32 + 5
-        };
-        self.dirty.push((x as i32 - e, y as i32 - e, x as i32 + e, y as i32 + e));
-        self.holes.push((x, y, r));
-    }
-
     /// O time desistiu: o outro ganha na hora.
     pub fn forfeit(&mut self, team: usize) {
         if !matches!(self.phase, Phase::Over { .. }) {
@@ -1108,199 +919,6 @@ impl War {
             self.drop_tools();
             self.shells.clear();
             self.phase = Phase::Over { winner: Some(1 - team), at: self.now };
-        }
-    }
-
-    fn explode(&mut self, x: f32, y: f32, r: f32, dmg: f32) {
-        // arredonda como na rede, para o buraco sair igual nos dois PCs
-        let q = |v: f32| (v * 10.0).round() / 10.0;
-        self.dig(q(x), q(y), q(r));
-        self.effect(Fx::Boom { r }, x, y);
-        for i in 0..self.fighters.len() {
-            let f = &mut self.fighters[i];
-            let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive) else { continue };
-            f.vx += dx * 230.0 * force;
-            f.vy += dy * 200.0 * force - 90.0 * force;
-            f.grounded = false;
-            f.walking = false;
-            self.hurt(i, (dmg * force).round() as i32);
-        }
-        self.chain(x, y, r);
-        self.stir(x, y, r);
-    }
-
-    /// Minas, barris e caixas atingidos vão junto.
-    fn chain(&mut self, x: f32, y: f32, r: f32) {
-        while let Some(i) = self.props.iter().position(|p| matches!(p.thing, Thing::Barrel | Thing::Mine) && (p.x - x).hypot(p.y - 4.0 - y) < r + 5.0) {
-            let p = self.props.remove(i);
-            let (r, dmg) = p.thing.blast();
-            self.explode(p.x, p.y - 3.0, r, dmg);
-        }
-        while let Some(i) = self.crates.iter().position(|c| (c.x - x).hypot(c.y - 4.0 - y) < r + 4.0) {
-            let c = self.crates.remove(i);
-            self.explode(c.x, c.y - 4.0, 12.0, 25.0);
-        }
-    }
-
-    fn drown(&mut self, i: usize) {
-        if self.fighters[i].grounded {
-            // foi a maré: não é obra de quem está jogando
-            self.tally.spare(i);
-        }
-        self.tally.wet.push(i);
-        let sea = self.world.sea;
-        let f = &mut self.fighters[i];
-        f.alive = false;
-        f.hp = 0;
-        f.walking = false;
-        let x = clamp(f.x, 0.0, self.world.land.w as f32);
-        self.effect(Fx::Splash, x, sea);
-    }
-
-    fn move_fighter(&mut self, i: usize) {
-        if !self.fighters[i].alive {
-            return;
-        }
-        let f = &mut self.fighters[i];
-        if f.grounded {
-            if self.world.support(f.x, f.y) {
-                if f.y >= self.world.sea + 2.0 {
-                    self.drown(i);
-                }
-                return;
-            }
-            f.grounded = false;
-            f.vx = 0.0;
-            f.vy = 0.0;
-        }
-        f.vy = (f.vy + self.world.gravity * DT).min(520.0);
-        if self.rules.twist() == Twist::Gale {
-            f.vx = clamp(f.vx + self.wind * self.world.gust * 80.0 * DT, -260.0, 260.0);
-        }
-        if self.glide && i == self.active {
-            f.float(self.wind * self.world.gust);
-        }
-        let steps = ((f.vx.abs().max(f.vy.abs()) * DT).ceil() as i32).max(1);
-        let (sx, sy) = (f.vx * DT / steps as f32, f.vy * DT / steps as f32);
-        let mut crash = 0.0;
-        for _ in 0..steps {
-            if f.vx != 0.0 {
-                if self.world.blocked(f.x + sx, f.y) && !self.world.blocked(f.x, f.y) {
-                    // quem está pulando guarda o embalo: passou da quina, sobe
-                    if i != self.active || f.vy > moves::CLING {
-                        f.vx = 0.0;
-                    }
-                } else {
-                    f.x += sx;
-                }
-            }
-            let y = f.y + sy;
-            if f.vy < 0.0 {
-                if self.world.blocked(f.x, y) && !self.world.blocked(f.x, f.y) {
-                    f.vy = 0.0;
-                    break;
-                }
-                f.y = y;
-                continue;
-            }
-            if self.world.blocked(f.x, y) || self.world.support(f.x, y) {
-                f.y = y.round();
-                // ficou um pouco dentro da terra: sobe até a superfície
-                for _ in 0..TALL {
-                    if !self.world.blocked(f.x, f.y) {
-                        break;
-                    }
-                    f.y -= 1.0;
-                }
-                crash = f.vy;
-                let ice = self.map.ice();
-                if f.vx.abs() > if ice { 34.0 } else { 70.0 } {
-                    // vem rolando: quica (no gelo, escorrega longe)
-                    f.vx *= if ice { 0.8 } else { 0.45 };
-                    f.vy *= -0.25;
-                } else {
-                    f.vx = 0.0;
-                    f.vy = 0.0;
-                    f.grounded = true;
-                    f.landed_at = self.now;
-                }
-                f.flip_at = None;
-                break;
-            }
-            f.y = y;
-        }
-        let (x, y) = (f.x, f.y);
-        if crash > 100.0 {
-            self.effect(Fx::Dust, x, y);
-        }
-        if crash > SAFE_FALL && !(i == self.active && self.gait.soft) {
-            self.hurt(i, ((crash - SAFE_FALL) / 6.0).ceil() as i32);
-        }
-        if self.world.outside(x, y - 5.0) {
-            self.drown(i);
-        }
-    }
-
-    fn move_shells(&mut self, input: Input) {
-        let mut i = 0;
-        while i < self.shells.len() {
-            if self.shells[i].weapon == Weapon::Train {
-                if self.chug(i) {
-                    i += 1;
-                } else {
-                    self.shells.remove(i);
-                }
-                continue;
-            }
-            let mut s = self.shells[i].clone();
-            let mut end = fly(&self.world, &self.fighters, &mut s, self.wind);
-            // apertar de novo: o gatinho explode na hora, o passarinho mergulha
-            if s.age > 200 && input.fire && self.armed && end == Flight::On {
-                match s.weapon {
-                    Weapon::Cat => end = Flight::Boom,
-                    Weapon::Bird => s.dive(),
-                    _ => {}
-                }
-            }
-            if !input.fire {
-                self.armed = true;
-            } else if s.age <= STEP_MS {
-                self.armed = false;
-            }
-            match end {
-                Flight::On => {
-                    self.shells[i] = s;
-                    i += 1;
-                }
-                Flight::Boom => {
-                    self.shells.remove(i);
-                    if s.weapon == Weapon::Paper {
-                        let q = |v: f32| (v * 10.0).round() / 10.0;
-                        self.dig(q(s.x), q(s.y), wild::SHEET);
-                        self.effect(Fx::Puff, s.x, s.y);
-                        continue;
-                    }
-                    let (r, dmg) = s.weapon.blast();
-                    self.explode(s.x, s.y, r, dmg * self.power(s.weapon));
-                    if s.weapon == Weapon::Statue && s.hits < STATUE_HITS {
-                        // pula e cai de novo, cada vez mais fundo
-                        s.hits += 1;
-                        s.vy = -95.0;
-                        self.shells.insert(i, s);
-                        i += 1;
-                    } else if s.weapon == Weapon::Triple {
-                        for (vx, vy) in [(-52.0, -130.0), (0.0, -165.0), (52.0, -130.0)] {
-                            self.shells.push(Shell { weapon: Weapon::Shard, y: s.y - 2.0, vx, vy, age: 0, ..s.clone() });
-                        }
-                    }
-                }
-                Flight::Gone => {
-                    self.shells.remove(i);
-                    if s.y >= self.world.sea {
-                        self.effect(Fx::Splash, s.x, self.world.sea);
-                    }
-                }
-            }
         }
     }
 
@@ -1333,193 +951,6 @@ impl War {
             self.next_turn();
         }
     }
-}
-
-/// Anda `dx` pelo chão, subindo e descendo degraus. `None`: parede.
-fn step_along(world: &World, x: f32, y: f32, dx: f32) -> Option<(f32, f32)> {
-    let nx = x + dx;
-    let ny = (0..=STEP_UP).map(|up| y - up as f32).find(|&ny| !world.blocked(nx, ny))?;
-    // desce a ladeira junto com o chão (buraco maior: cai)
-    let down = (0..=STEP_UP).map(|d| ny + d as f32).find(|&dy| world.support(nx, dy) && !world.blocked(nx, dy));
-    Some((nx, down.unwrap_or(ny)))
-}
-
-fn shot(f: &Fighter, owner: usize, weapon: Weapon, power: f32, force: f32) -> Shell {
-    let (dx, dy) = f.aim_dir();
-    let (x, y) = f.muzzle();
-    let v = force * (0.12 + 0.88 * power);
-    match weapon {
-        Weapon::Cat => Shell { y: f.y, vx: f.dir * 58.0, vy: -40.0, ..Shell::new(weapon, f.x + f.dir * 3.0, owner) },
-        Weapon::Dynamite => Shell { y: f.y - 2.0, ..Shell::new(weapon, f.x + f.dir * 2.0, owner) },
-        _ => Shell { y, vx: dx * v, vy: dy * v, ..Shell::new(weapon, x, owner) },
-    }
-}
-
-fn in_reach(me: &Fighter, f: &Fighter) -> bool {
-    let dx = (f.x - me.x) * me.dir;
-    f.alive && (-3.0..=REACH).contains(&dx) && (f.y - me.y).abs() <= 11.0
-}
-
-/// Força (0..1) e direção de uma explosão em alguém. `None`: longe demais.
-fn blast_on(f: &Fighter, x: f32, y: f32, r: f32) -> Option<(f32, f32, f32)> {
-    let (cx, cy) = f.center();
-    let d = (cx - x).hypot(cy - y);
-    let reach = r * 1.7;
-    if d >= reach {
-        return None;
-    }
-    // colado leva tudo; vai caindo até a borda
-    let force = clamp(1.25 * (1.0 - d / reach), 0.0, 1.0);
-    let (dx, dy) = if d < 0.5 { (0.0, -1.0) } else { ((cx - x) / d, (cy - y) / d) };
-    Some((force, dx, dy))
-}
-
-/// Um passo de um tiro no ar (ou do gatinho andando).
-fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight {
-    s.age += STEP_MS;
-    let touches = |s: &Shell| {
-        fighters.iter().enumerate().any(|(i, f)| {
-            let own = i == s.owner && s.age < 400;
-            // o gatinho só para nos inimigos
-            let friend = s.weapon == Weapon::Cat && fighters[s.owner].team == f.team;
-            let (cx, cy) = f.center();
-            f.alive && !own && !friend && (s.x - cx).abs() <= HALF as f32 + 2.0 && (s.y - cy).abs() <= TALL as f32 / 2.0 + 2.0
-        })
-    };
-    let hit = |x: f32, y: f32| world.land.at(x.round() as i32, y.round() as i32);
-    if s.weapon == Weapon::Cat {
-        if s.age >= CAT_MS {
-            return Flight::Boom;
-        }
-        let dir = s.vx.signum();
-        if s.grounded {
-            match step_along(world, s.x, s.y, dir * 58.0 * DT) {
-                Some((x, y)) if world.support(x, y) => {
-                    s.x = x;
-                    s.y = y;
-                }
-                // parede ou buraco: pula
-                _ => {
-                    s.vy = -JUMP_VY;
-                    s.grounded = false;
-                }
-            }
-        }
-        if !s.grounded {
-            s.vy += world.gravity * DT;
-            if !world.blocked(s.x + s.vx * DT, s.y) {
-                s.x += s.vx * DT;
-            } else if s.vy > 0.0 && world.support(s.x, s.y) {
-                // não passa nem pulando: vira para o outro lado
-                s.vx = -s.vx;
-            }
-            let n = (s.vy.abs() * DT).ceil().max(1.0);
-            for _ in 0..n as i32 {
-                let y = s.y + s.vy * DT / n;
-                if s.vy >= 0.0 && world.support(s.x, y) {
-                    s.y = y.round();
-                    while world.blocked(s.x, s.y) && s.y > 0.0 {
-                        s.y -= 1.0;
-                    }
-                    s.vy = 0.0;
-                    s.grounded = true;
-                    break;
-                }
-                if s.vy < 0.0 && world.blocked(s.x, y) {
-                    s.vy = 0.0;
-                    break;
-                }
-                s.y = y;
-            }
-        }
-        if touches(s) {
-            return Flight::Boom;
-        }
-        return if world.outside(s.x, s.y) { Flight::Gone } else { Flight::On };
-    }
-
-    // batendo asas, o passarinho cai devagar
-    if s.weapon == Weapon::Paper {
-        // vai planando até o lugar dela
-        (s.x, s.y) = (s.x + s.vx * DT, s.y + s.vy * DT);
-        return if s.age >= s.fuse { Flight::Boom } else { Flight::On };
-    }
-    if s.weapon == Weapon::Snow {
-        return roll(world, s, touches);
-    }
-    if s.weapon == Weapon::Rocket && s.age < wild::ROCKET_MS {
-        s.vy = wild::thrust(s.vy) - world.gravity * DT;
-    }
-    s.vy += world.gravity * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
-    if matches!(s.weapon, Weapon::Bazooka | Weapon::Triple) {
-        s.vx += wind * world.gust * 95.0 * DT;
-    } else if s.weapon == Weapon::Bomb {
-        s.vx += wind * world.gust * 45.0 * DT;
-    } else if !s.weapon.on_contact() && s.age >= s.fuse {
-        return Flight::Boom;
-    }
-    let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
-    for _ in 0..n as i32 {
-        let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
-        if s.weapon.on_contact() {
-            s.x = x;
-            s.y = y;
-            if hit(x, y) || touches(s) {
-                return Flight::Boom;
-            }
-            continue;
-        }
-        // granada: quica no que encontrar
-        let (side, floor) = (hit(x, s.y), hit(s.x, y));
-        if side || floor || hit(x, y) {
-            if side || !floor {
-                s.vx *= -0.45;
-            } else {
-                s.vx *= 0.7;
-            }
-            if floor || !side {
-                s.vy *= -0.45;
-            }
-            if s.vy.abs() < 14.0 {
-                s.vy = 0.0;
-            }
-            break;
-        }
-        s.x = x;
-        s.y = y;
-    }
-    if world.outside(s.x, s.y) {
-        Flight::Gone
-    } else {
-        Flight::On
-    }
-}
-
-/// Bola de neve: cai e rola morro abaixo, até bater em alguém ou perder o embalo.
-fn roll(world: &World, s: &mut Shell, touches: impl Fn(&Shell) -> bool) -> Flight {
-    let hit = |x: f32, y: f32| world.land.at(x.round() as i32, y.round() as i32);
-    s.vy += world.gravity * DT;
-    let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
-    for _ in 0..n as i32 {
-        let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
-        if hit(x, y) {
-            // sobe até 3 pixels de degrau; mais que isso é parede
-            let Some(up) = (0..=3).find(|&up| !hit(x, y.round() - up as f32)) else { return Flight::Boom };
-            let lift = |d: f32| (-12..=12).find(|&k| hit(x + d, y + k as f32)).unwrap_or(12) as f32;
-            s.vx += (lift(4.0) - lift(-4.0)) * 1.6 - s.vx * 0.012;
-            s.vy = s.vy.min(0.0);
-            s.y = y.round() - up as f32;
-            s.x = x;
-            s.grounded = true;
-            break;
-        }
-        (s.x, s.y) = (x, y);
-    }
-    s.vx = clamp(s.vx, -170.0, 170.0);
-    if (s.age > 250 && touches(s)) || s.age > 5000 || (s.grounded && s.age > 900 && s.vx.abs() < 9.0) {
-        return Flight::Boom;
-    }
-    if world.outside(s.x, s.y) { Flight::Gone } else { Flight::On }
 }
 
 /* ---------- Computador ---------- */
@@ -2056,12 +1487,4 @@ fn bounces(war: &War, f: &Fighter, power: f32, all: bool) -> Vec<(u8, f32, f32)>
             return out;
         }
     }
-}
-
-/// As cinco bombas do ataque aéreo em cima de `x`.
-fn bombs(x: f32, dir: f32, owner: usize) -> [Shell; 5] {
-    std::array::from_fn(|k| {
-        let k = k as f32;
-        Shell { y: -8.0 - 13.0 * k, vy: 130.0, ..Shell::new(Weapon::Bomb, x + dir * (k - 2.0) * 17.0, owner) }
-    })
 }

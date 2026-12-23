@@ -1,5 +1,6 @@
 //! Os testes das regras da guerra.
 
+use super::body::step_along;
 use super::*;
 use crate::warmap::PLACES as MAPS;
 
