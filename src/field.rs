@@ -5,6 +5,7 @@
 pub mod ending;
 mod ghost;
 mod juice;
+mod omen;
 mod scene;
 pub mod show;
 

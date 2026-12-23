@@ -1,150 +1,33 @@
-//! O susto do Parque: o trem fantasma e o palhaço que cresce no fundo contando as vezes até ele passar.
-//! O palhaço é só desenho: nasce do que os dois PCs já sabem (o turno e o trem) e não passa pela rede.
+//! O susto do Parque: o trem fantasma e o palhaço do fundo.
 
+use super::omen::{write, Pose};
 use super::scene::bayer;
-use super::{mix, speck, Cam};
+use super::{mix, speck};
 use crate::canvas::Canvas;
 use crate::war::{Phase, Shell, War};
 use crate::warmap::Car;
 
-/// Tamanho do palhaço quando faltam 1, 2, 3, 4 e 5 vezes; e rindo, com o trem passando.
-const GROWS: [f32; 5] = [0.92, 0.68, 0.5, 0.35, 0.24];
-const LAUGHING: f32 = 1.08;
-/// Metade da altura da cara com tamanho 1, em partes da altura da janela.
-const FACE: f32 = 0.285;
 /// O quadro em volta da cara, em caras: esquerda, direita, cima e baixo.
-const ROOM: (f32, f32, f32, f32) = (2.2, 1.5, 1.45, 2.0);
-/// De quanto em quanto tempo ele se mexe (ms).
-const BEAT: u64 = 90;
+pub(super) const ROOM: [f32; 4] = [2.2, 1.5, 1.45, 2.0];
 /// A cor do ar entre ele e a gente.
 const HAZE: u32 = 0xff4a2a6e;
 
 const NIGHT: u32 = 0xff14081a;
 const BLOOD: u32 = 0xff9c1626;
 
-/// Algarismos e letras de 5 × 7, uma linha por byte.
-fn glyph(c: char) -> [u8; 7] {
-    match c {
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        _ => [0; 7],
-    }
-}
-
-/// Escreve com o meio em (x, y), com contorno escuro.
-fn write(c: &mut Canvas, line: &str, x: i32, y: i32, px: i32, color: u32) {
-    let left = x - (line.chars().count() as i32 * 6 - 1) * px / 2;
-    let top = y - 7 * px / 2;
-    for (grow, color) in [(1.max(px / 2), NIGHT), (0, color)] {
-        for (n, ch) in line.chars().enumerate() {
-            for (row, bits) in glyph(ch).into_iter().enumerate() {
-                for b in (0..5).filter(|b| bits >> (4 - b) & 1 == 1) {
-                    let (x0, y0) = (left + (n as i32 * 6 + b) * px, top + row as i32 * px);
-                    c.fill(x0 - grow, y0 - grow, x0 + px + grow, y0 + px + grow, color);
-                }
-            }
-        }
-    }
-}
-
-/// O que muda no desenho dele de um quadro para o outro.
-#[derive(Clone, Copy, PartialEq, Default)]
-struct Pose {
-    /// Metade da altura da cara, em pixels.
-    r: i32,
-    /// Quantas vezes faltam (0: o trem está passando, ou já passou).
-    left: u32,
-    laughing: bool,
-    beat: u64,
-    /// Para onde olha, de -2 a 2.
-    look: i32,
-    blink: bool,
-}
-
-#[derive(Default)]
-pub(super) struct Clown {
-    size: f32,
-    /// A última vez em que o trem passou: até a próxima, ele some.
-    fled: u32,
-    pose: Pose,
-    pic: Option<Canvas>,
-    bob: f32,
-}
-
-impl Clown {
-    pub fn tick(&mut self, war: &War, cam: &Cam, dt: f32) {
-        let Some(left) = war.visit_in() else { return };
-        let laughing = war.visitor().is_some();
-        if laughing {
-            self.fled = war.turn;
-        }
-        let gone = self.gone(war);
-        let goal = if laughing {
-            LAUGHING
-        } else if gone {
-            0.0
-        } else {
-            GROWS[left as usize - 1]
-        };
-        // da primeira vez que aparece, já está do tamanho certo
-        let first = self.pic.is_none() && self.size == 0.0;
-        self.size = if first { goal } else { self.size + (goal - self.size) * (dt * if gone { 3.0 } else { 2.2 }).min(1.0) };
-        let t = war.now as f32 / 1000.0;
-        self.bob = if laughing { (t * 21.0).sin() * 0.05 } else { (t * 1.3).sin() * 0.025 };
-        let r = (self.size * FACE * cam.vh.min(420) as f32) as i32;
-        if r < 6 {
-            self.pic = None;
-            self.size = self.size.max(0.001);
-            return;
-        }
-        // quieto, só mexe os olhos
-        let away = (war.acting().x - cam.x) / cam.vw as f32 - 0.5;
-        let look = if laughing { 0 } else { (away * 5.0).round().clamp(-2.0, 2.0) as i32 };
-        let blink = !laughing && war.now % 4300 < 160;
-        let pose = Pose { r, left: if laughing || gone { 0 } else { left }, laughing, beat: if laughing { war.now / BEAT } else { 0 }, look, blink };
-        if pose != self.pose || self.pic.is_none() {
-            self.pose = pose;
-            self.pic = Some(paint(&pose, self.size));
-        }
-    }
-
-    /// O trem desta vez já passou?
-    pub fn gone(&self, war: &War) -> bool {
-        self.fled == war.turn && war.visitor().is_none()
-    }
-
-    /// O desenho e o canto dele na janela.
-    pub fn shown(&self, cam: &Cam) -> Option<(&Canvas, i32, i32)> {
-        let pic = self.pic.as_ref()?;
-        let r = self.pose.r as f32;
-        // vai um pouquinho com a câmera, que ele está longe
-        let x = cam.vw as f32 * 0.5 - (cam.x + cam.vw as f32 / 2.0 - cam.land.0 as f32 / 2.0) * 0.05;
-        let low = (cam.land.1 - cam.vh) as f32 - cam.y;
-        // chega e vai embora por trás da cidade
-        let sink = (1.0 - self.size / GROWS[4]).max(0.0);
-        let y = cam.vh as f32 * (0.42 - 0.07 * self.size.min(1.0) + 0.35 * sink) + low.max(0.0) * 0.06 + self.bob * r;
-        Some((pic, (x - ROOM.0 * r) as i32, (y - ROOM.2 * r) as i32))
-    }
-}
-
 /// O palhaço inteiro, da cor do lugar para quem está longe até o susto de perto.
-fn paint(pose: &Pose, size: f32) -> Canvas {
+pub(super) fn clown(pose: &Pose, size: f32) -> Canvas {
     let r = pose.r as f32;
-    let (w, h) = (((ROOM.0 + ROOM.1) * r) as i32, ((ROOM.2 + ROOM.3) * r) as i32);
+    let (w, h) = (((ROOM[0] + ROOM[1]) * r) as i32, ((ROOM[2] + ROOM[3]) * r) as i32);
     let mut c = Canvas::new(w as usize, h as usize);
     let haze = (0.62 * (1.0 - size)).clamp(0.0, 0.5);
     let beat = pose.beat as i32;
     // a boca abre e fecha, e a cabeça balança de um lado para o outro
-    let open = if pose.laughing { [0.55, 1.0, 0.8, 0.35][beat as usize % 4] } else { 0.1 * size };
-    let tilt = if pose.laughing { [-0.09, -0.03, 0.05, 0.1, 0.04, -0.04][beat as usize % 6] } else { 0.0 };
+    let open = if pose.wild { [0.55, 1.0, 0.8, 0.35][beat as usize % 4] } else { 0.1 * size };
+    let tilt = if pose.wild { [-0.09, -0.03, 0.05, 0.1, 0.04, -0.04][beat as usize % 6] } else { 0.0 };
     for y in 0..h {
         for x in 0..w {
-            let (u, v) = ((x as f32 + 0.5) / r - ROOM.0, (y as f32 + 0.5) / r - ROOM.2);
+            let (u, v) = ((x as f32 + 0.5) / r - ROOM[0], (y as f32 + 0.5) / r - ROOM[2]);
             // só a cabeça balança
             let head = (u + tilt * (v - 1.0), v + tilt * u * 0.6);
             let grain = bayer(x, y);
@@ -155,11 +38,11 @@ fn paint(pose: &Pose, size: f32) -> Canvas {
             c.px[(y * w + x) as usize] = if glow { color } else { mix(color, HAZE, haze) };
         }
     }
-    let at = |u: f32, v: f32| (((u + ROOM.0) * r) as i32, ((v + ROOM.2) * r) as i32);
+    let at = |u: f32, v: f32| (((u + ROOM[0]) * r) as i32, ((v + ROOM[2]) * r) as i32);
     if pose.left > 0 {
         balloon(&mut c, at(-1.42, -0.55), at(-1.2, 0.98), r, haze, pose.left);
     }
-    if pose.laughing {
+    if pose.wild {
         // HA HA HA em volta dele
         for (i, (u, v)) in [(1.12, -0.95), (-1.45, -1.0), (-1.72, -0.1), (1.12, 0.3)].into_iter().enumerate() {
             let step = (beat + i as i32 * 3) % 12;
@@ -173,7 +56,7 @@ fn paint(pose: &Pose, size: f32) -> Canvas {
 }
 
 /// Dentro da elipse com o meio em (x, y)?
-fn oval(u: f32, v: f32, x: f32, y: f32, rx: f32, ry: f32) -> bool {
+pub(super) fn oval(u: f32, v: f32, x: f32, y: f32, rx: f32, ry: f32) -> bool {
     let (a, b) = ((u - x) / rx, (v - y) / ry);
     a * a + b * b <= 1.0
 }
@@ -198,8 +81,8 @@ fn face(u: f32, v: f32, open: f32, pose: &Pose, grain: f32) -> Option<(u32, bool
     for ex in [-1.0f32, 1.0] {
         let (a, b) = eye(ex);
         if oval(a, b, 0.0, 0.0, 0.2, 0.23) {
-            let (px, py) = (pose.look as f32 * 0.035, if pose.laughing { -0.03 } else { 0.03 });
-            let lid = if pose.blink { 1.0 } else if pose.laughing { -0.12 } else { -0.1 - 0.12 * a * ex };
+            let (px, py) = (pose.look as f32 * 0.035, if pose.wild { -0.03 } else { 0.03 });
+            let lid = if pose.blink { 1.0 } else if pose.wild { -0.12 } else { -0.1 - 0.12 * a * ex };
             // a pálpebra pesada, e lá no fundo uma brasa
             return Some(if b < lid {
                 (if b > lid - 0.03 { NIGHT } else { 0xff5a4668 }, false)
@@ -238,7 +121,7 @@ fn face(u: f32, v: f32, open: f32, pose: &Pose, grain: f32) -> Option<(u32, bool
             let point = |t: f32| 1.0 - (2.0 * t - 1.0).abs();
             let (up, down) = ((v - top) / (0.07 + 0.1 * k), (low - v) / (0.06 + 0.08 * k));
             let tooth = up < 0.25 + 0.75 * point(saw(0.0)) || down < 0.2 + 0.8 * point(saw(0.06));
-            let tongue = pose.laughing && oval(u, v, 0.0, low, 0.3 * k, 0.16 * open);
+            let tongue = pose.wild && oval(u, v, 0.0, low, 0.3 * k, 0.16 * open);
             return Some((if tooth { if grain > 0.75 { 0xffc9b77c } else { 0xffeadfa8 } } else if tongue { 0xff8c2236 } else { 0xff1c040a }, false));
         }
         if (top - 0.065..low + 0.075).contains(&v) {
