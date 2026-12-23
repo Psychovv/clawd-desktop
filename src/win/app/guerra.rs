@@ -120,7 +120,14 @@ pub(super) struct WarRun {
     pub(super) folded: bool,
     /// Até quando o jogo já andou (o resto vai para o próximo quadro).
     pub(super) at: u64,
+    /// Hora marcada do último quadro (0: desenha já), quando ele saiu de verdade e se algo se mexia.
     pub(super) drawn_at: u64,
+    pub(super) painted_at: u64,
+    pub(super) lively: bool,
+    /// Mira e mouse no último quadro.
+    pub(super) aimed: (f32, Option<(i32, i32)>),
+    /// Hora do jogo do último instante guardado para o replay (de quem recebe a partida).
+    pub(super) kept_at: u64,
     /// Quanto levou para desenhar o último quadro (ms).
     pub(super) cost: u64,
     pub(super) focused: bool,
@@ -300,6 +307,10 @@ impl App {
             folded: false,
             at: now,
             drawn_at: 0,
+            painted_at: now,
+            lively: true,
+            aimed: (0.0, None),
+            kept_at: 0,
             cost: 0,
             focused: true,
             ear: Default::default(),
@@ -315,7 +326,7 @@ impl App {
         if let Some(w) = &self.war {
             w.win.focus();
         }
-        self.set_timer(16);
+        self.set_timer(field::FAST_MS as u32);
         true
     }
 
@@ -675,7 +686,7 @@ impl App {
                 w.at = now + HIT_PAUSE_MS;
             }
         }
-        if let Some(l) = w.link.as_mut().filter(|l| l.host && !l.gone && now >= l.sent_at + 30) {
+        if let Some(l) = w.link.as_mut().filter(|l| l.host && !l.gone && now >= l.sent_at + field::FAST_MS - 1) {
             l.sent_at = now;
             l.sent += 1;
             if let Some(lan) = &self.lan {
@@ -711,9 +722,22 @@ impl App {
             e.card.again = again.into();
             e.card.note = note;
         }
-        // 30 quadros por segundo bastam (em pausa, menos ainda; janela enorme em PC lento, também)
-        if now >= w.drawn_at + if waits && w.show.is_none() { 200 } else { (2 * w.cost).clamp(30, 100) } {
-            w.drawn_at = now;
+        // 60 quadros por segundo com algo se mexendo, 30 com tudo quieto (em pausa, menos ainda)
+        let aimed = (w.game.acting().aim, w.mouse);
+        let held = war::Input { target: None, ..keys } != war::Input::default();
+        let step = if w.show.is_some() {
+            field::FAST_MS
+        } else if waits {
+            200
+        } else if !w.folded && (w.lively || held || aimed != w.aimed || w.field.lively(&w.game)) {
+            field::FAST_MS
+        } else {
+            field::CALM_MS
+        };
+        if let Some(at) = field::frame_due(now, w.drawn_at, step, w.cost) {
+            let passed = now.saturating_sub(std::mem::replace(&mut w.painted_at, now)).min(100) as f32;
+            w.drawn_at = at;
+            w.aimed = aimed;
             let start = std::time::Instant::now();
             let mut show = w.show.take();
             let line = show.as_ref().map(|s| s.line.clone());
@@ -737,7 +761,7 @@ impl App {
                 replay: line.as_deref(),
                 card: w.ended.as_ref().map(|e| &e.card),
             };
-            w.cam.follow(&w.game);
+            w.lively = w.cam.follow(&w.game, passed);
             w.field.repaint(&w.game);
             w.game.dirty.clear();
             if w.folded {
@@ -748,7 +772,7 @@ impl App {
                     (cam.s, cam.vw, cam.vh) = (w.cam.s, w.cam.vw, w.cam.vh);
                     show.field.rescale(war, cam);
                 }
-                cam.follow(war);
+                cam.follow(war, passed);
                 show.field.repaint(war);
                 war.dirty.clear();
                 show.field.draw(&mut w.canvas, war, &info, cam, &mut w.text);
@@ -1197,7 +1221,11 @@ impl App {
                     if crate::warnet::apply(&mut w.game, &state).is_some() {
                         l.got = n;
                         l.heard_at = now;
-                        w.reel.state(&w.game, state.to_string());
+                        // o replay conta com um instante a cada dois passos do jogo
+                        if w.game.now >= w.kept_at + 2 * war::STEP_MS || w.game.now < w.kept_at {
+                            w.kept_at = w.game.now;
+                            w.reel.state(&w.game, state.to_string());
+                        }
                     }
                 }
             }

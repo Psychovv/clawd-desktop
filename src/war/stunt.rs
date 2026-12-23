@@ -1,7 +1,8 @@
 //! As manobras do computador: atravessar na corda, cavar um túnel, virar o vento. Cada uma é
 //! testada numa cópia do jogo antes, e só vale se deixar um tiro melhor do que o de agora.
 
-use super::{Bot, Input, Phase, War, Weapon, CHARGE_MS, STEP_MS};
+use super::trigger::CHARGE_MS;
+use super::{Bot, Input, Phase, War, Weapon, STEP_MS};
 
 /// Desiste da manobra depois disso (passos).
 const LONG: u16 = 600;
