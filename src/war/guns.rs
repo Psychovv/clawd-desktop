@@ -96,12 +96,12 @@ impl War {
 
     /// Na primeira rodada é só mira: nada do que faz estrago fácil ou leva para o colo do inimigo.
     pub fn locked(&self, w: Weapon) -> bool {
-        self.turn <= 2 && matches!(w, Weapon::Cat | Weapon::Strike | Weapon::Statue | Weapon::Triple | Weapon::Dynamite | Weapon::Teleport)
+        self.turn <= 2 && matches!(w, Weapon::Cat | Weapon::Strike | Weapon::Statue | Weapon::Triple | Weapon::Dynamite | Weapon::Teleport | Weapon::Mole | Weapon::Pigeon | Weapon::Cooker)
     }
 
-    /// Pendurado na corda ou voando: granada e dinamite ainda dá para soltar.
+    /// Pendurado na corda ou voando: o que se larga da mão ainda dá para soltar.
     pub(super) fn can_drop(&self) -> bool {
-        matches!(self.weapon, Weapon::Grenade | Weapon::Dynamite) && (self.jet.is_some() || self.rope.is_some() || (self.glide && !self.acting().grounded))
+        matches!(self.weapon, Weapon::Grenade | Weapon::Dynamite | Weapon::Sticky | Weapon::Mine | Weapon::Cooker) && (self.jet.is_some() || self.rope.is_some() || (self.glide && !self.acting().grounded))
     }
 
     /// Quanto a água sobe no turno `turn`.

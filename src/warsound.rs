@@ -15,6 +15,10 @@ pub enum Cue {
     /// Explosão, com o raio.
     Boom(f32),
     Splash,
+    /// A bomba de fedor abrindo.
+    Gas,
+    /// A panela de pressão apitando.
+    Kettle,
     /// Doeu: quem.
     Hurt(usize),
     /// Alguém fala: quem e quantas sílabas.
@@ -202,6 +206,28 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
                     t.hiss(i as f32 * 75.0, 60.0, (3000.0, 6000.0), 0.18, 1.0);
                 }
             }
+            Weapon::Pigeon => {
+                for i in 0..3 {
+                    let at = i as f32 * 150.0;
+                    t.tone(at, 130.0, (330.0 * odd, 270.0), Sine, 0.4, 0.8);
+                    t.hiss(at, 70.0, (1200.0, 2400.0), 0.18, 1.0);
+                }
+            }
+            Weapon::Mole => {
+                for i in 0..3 {
+                    t.voice(i as f32 * 80.0, 65.0, (900.0 * odd, 1250.0), 2, 0.4);
+                }
+            }
+            Weapon::Mine => {
+                t.tone(0.0, 45.0, (900.0, 700.0), Square, 0.2, 1.0);
+                t.tone(110.0, 60.0, (1350.0, 1350.0), Square, 0.16, 0.6);
+            }
+            Weapon::Cooker => {
+                // lata
+                t.tone(0.0, 260.0, (620.0 * odd, 600.0), Square, 0.16, 2.0);
+                t.tone(0.0, 340.0, (1430.0 * odd, 1400.0), Sine, 0.25, 2.0);
+                t.hiss(0.0, 60.0, (4000.0, 2000.0), 0.3, 1.5);
+            }
             // jogou da mão
             _ => t.hiss(0.0, 210.0, (700.0 * odd, 2600.0), 0.4, 1.2),
         },
@@ -212,6 +238,16 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
                 let f = 380.0 + 520.0 * t.rng.next();
                 t.tone(170.0 + i as f32 * 75.0, 60.0, (f, f * 1.7), Sine, 0.2, 1.0);
             }
+        }
+        Cue::Gas => {
+            t.tone(0.0, 260.0, (105.0 * odd, 62.0), Saw, 0.35, 0.8);
+            t.hiss(120.0, 900.0, (1500.0, 500.0), 0.4, 1.4);
+        }
+        Cue::Kettle => {
+            // sobe até doer
+            t.tone(0.0, 1450.0, (1100.0, 2500.0), Sine, 0.3, 0.2);
+            t.tone(0.0, 1450.0, (1112.0, 2530.0), Sine, 0.2, 0.2);
+            t.hiss(0.0, 1450.0, (4000.0, 7000.0), 0.16, 0.3);
         }
         Cue::Hurt(who) => {
             let f = pitch(who) * odd * 1.25;
@@ -373,6 +409,7 @@ impl Ear {
             match e.fx {
                 Fx::Boom { r } => out.push(Cue::Boom(r)),
                 Fx::Splash => out.push(Cue::Splash),
+                Fx::Gas { .. } => out.push(Cue::Gas),
                 Fx::Got(_) => out.push(Cue::Got),
                 Fx::Warp => out.push(Cue::Warp),
                 Fx::Plane => out.push(Cue::Plane),
@@ -422,14 +459,19 @@ impl Ear {
         }
         self.flying = flying;
         for s in &war.shells {
-            let hops = matches!(s.weapon, Weapon::Grenade | Weapon::Triple | Weapon::Cat);
+            let hops = matches!(s.weapon, Weapon::Grenade | Weapon::Triple | Weapon::Cat | Weapon::Cooker);
             let old = self.shells.iter().find(|o| o.weapon == s.weapon && o.owner == s.owner && o.age <= s.age);
-            if hops && old.is_some_and(|o| o.vy > 25.0 && s.vy < 0.0) {
+            // grudou
+            let stuck = s.weapon == Weapon::Sticky && s.vx == 0.0 && s.vy == 0.0 && old.is_some_and(|o| o.vx != 0.0 || o.vy != 0.0);
+            if s.whistling() && old.is_some_and(|o| !o.whistling()) {
+                out.push(Cue::Kettle);
+            }
+            if stuck || hops && old.is_some_and(|o| o.vy > 25.0 && s.vy < 0.0) {
                 out.push(Cue::Bounce);
             }
         }
         // pavio e minas: apita cada vez mais depressa
-        let left = war.shells.iter().filter(|s| matches!(s.weapon, Weapon::Grenade | Weapon::Dynamite | Weapon::Triple)).map(|s| s.fuse.saturating_sub(s.age));
+        let left = war.shells.iter().filter(|s| matches!(s.weapon, Weapon::Grenade | Weapon::Sticky | Weapon::Dynamite | Weapon::Triple)).map(|s| s.fuse.saturating_sub(s.age));
         let left = left.chain(war.props.iter().filter_map(|p| p.fuse)).min();
         if let Some(left) = left.filter(|_| now >= self.beep) {
             self.beep = now + (left / 5).clamp(90, 500);
@@ -460,7 +502,7 @@ impl Ear {
         }
         self.wind = war.wind;
         if now >= self.loops {
-            let hum = if war.train().is_some() { Some(Cue::Rails) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
+            let hum = if war.train().is_some() { Some(Cue::Rails) } else if war.drill.is_some() || war.shells.iter().any(|s| s.weapon == Weapon::Mole && s.dive) { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
             if let Some(hum) = hum {
                 self.loops = now + 150;
                 out.push(hum);

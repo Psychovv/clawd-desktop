@@ -4,8 +4,8 @@ use super::arms::{AMMO, LOOT};
 use super::{Boost, Fighter, Fx, War, Weapon, DT, ENDLESS, STEP_MS, WEAPONS};
 
 /// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
-pub(super) const CRATE_CHANCE: f32 = 0.75;
-pub(super) const MAX_CRATES: usize = 3;
+pub(super) const CRATE_CHANCE: f32 = 0.85;
+pub(super) const MAX_CRATES: usize = 4;
 const PARACHUTE: f32 = 48.0;
 pub const HEAL: i32 = 30;
 /// Minas e barris por mapa.
@@ -43,6 +43,8 @@ pub struct Prop {
     pub vy: f32,
     /// Mina apitando: quanto falta (ms).
     pub fuse: Option<u64>,
+    /// Em que vez alguém deixou esta mina (0: já era do mapa). Nessa vez ela ainda dorme.
+    pub born: u32,
 }
 
 /// O que vem na caixa.
@@ -80,7 +82,7 @@ impl War {
                 let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
                 let near = |ox: f32, oy: f32, d: f32| (ox - x).hypot(oy - y) < d;
                 if !self.fighters.iter().any(|f| near(f.x, f.y, 44.0)) && !self.props.iter().any(|p| near(p.x, p.y, 40.0)) {
-                    self.props.push(Prop { thing, x, y, vy: 0.0, fuse: None });
+                    self.props.push(Prop { thing, x, y, vy: 0.0, fuse: None, born: 0 });
                     break;
                 }
             }
@@ -140,7 +142,7 @@ impl War {
             if let Some(who) = self.fighters.iter().position(near) {
                 let f = &mut self.fighters[who];
                 match c.loot {
-                    Loot::Health => f.hp = (f.hp + HEAL).min(self.rules.hp()),
+                    Loot::Health => (f.hp, f.poison) = ((f.hp + HEAL).min(self.rules.hp()), 0),
                     Loot::Weapon(w) => {
                         let n = &mut self.ammo[f.team][w.slot()];
                         *n = n.saturating_add(1).min(9);
@@ -188,6 +190,7 @@ impl War {
             if p.thing == Thing::Mine {
                 p.fuse = match p.fuse {
                     Some(left) => Some(left.saturating_sub(STEP_MS)),
+                    None if p.born == self.turn => None,
                     None => self.fighters.iter().any(|f| f.alive && (f.x - p.x).abs() < 13.0 && (f.y - p.y).abs() < 11.0).then_some(MINE_MS),
                 };
             }

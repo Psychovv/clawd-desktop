@@ -10,7 +10,11 @@ pub const JET_FUEL: f32 = 3.2;
 
 impl War {
     pub fn has(&self, team: usize, w: Weapon) -> bool {
-        let spare = w == Weapon::Rope && self.throws > 0 && team == self.acting().team;
+        let mine = team == self.acting().team;
+        let spare = mine && (w == Weapon::Rope && self.throws > 0 || w == Weapon::Swap && self.picking);
+        if w == Weapon::Swap && (self.alive(team) < 2 || mine && !self.can_swap()) {
+            return false;
+        }
         (self.ammo[team][w.slot()] > 0 || spare || (w == Weapon::Shotgun && self.half_done())) && self.works(w) && !self.locked(w)
     }
 
@@ -33,7 +37,7 @@ impl War {
             let team = self.fighters[self.active].team;
             if self.has(team, w) {
                 self.weapon = w;
-                // granada e dinamite saem até pendurado
+                // granada, dinamite, mina e panela saem até pendurado
                 if !self.can_drop() {
                     self.drop_tools();
                 }
@@ -93,12 +97,13 @@ impl War {
             return;
         }
         self.spend();
-        if matches!(self.weapon, Weapon::Strike | Weapon::Statue) {
+        if matches!(self.weapon, Weapon::Strike | Weapon::Statue | Weapon::Pigeon) {
             self.wind_up();
         }
         match self.weapon {
             Weapon::Wall => self.build(x, y),
             Weapon::Undo => self.undo(x, y),
+            Weapon::Pigeon => self.release_pigeon(x, y),
             Weapon::Teleport => {
                 let (ox, oy) = (self.fighters[i].x, self.fighters[i].y);
                 self.effect(Fx::Warp, ox, oy);
@@ -193,6 +198,14 @@ impl War {
             self.start_retreat();
             return;
         }
+        if self.weapon == Weapon::Mine {
+            self.lay_mine();
+            return;
+        }
+        if self.weapon == Weapon::Swap {
+            self.swap();
+            return;
+        }
         self.spend();
         match self.weapon {
             Weapon::Jet => {
@@ -213,7 +226,7 @@ impl War {
             self.remember(power);
         }
         let mut s = shot(&f, i, self.weapon, power, self.force);
-        if self.weapon == Weapon::Grenade {
+        if self.weapon.timed() {
             s.fuse = self.fuse as u64 * 1000;
         }
         if !f.grounded {

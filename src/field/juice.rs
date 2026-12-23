@@ -131,6 +131,15 @@ impl Juice {
                     self.add(bit);
                 }
             }
+            Fx::Gas { r } => {
+                // a nuvem de fedor, que demora para ir embora
+                for i in 0..34 {
+                    let (dx, dy) = (self.around(r * 1.2), self.around(r * 0.8) - 2.0);
+                    let color = [0xff84a332, 0xffa3c94a, 0xff65801f][i as usize % 3];
+                    let bit = Bit { kind: Kind::Smoke, x: x + dx, y: y + dy, vx: dx * 0.8, vy: dy * 0.4, age: -30.0 * (i % 5) as f32, life: 1300.0 + 1200.0 * self.rng.next(), size: 3.0 + r * 0.1, color };
+                    self.add(bit);
+                }
+            }
             Fx::Splash => {
                 for i in 0..26 {
                     let (vx, up) = (self.around(48.0), self.rng.next());
@@ -146,15 +155,19 @@ impl Juice {
     fn trails(&mut self, war: &War) {
         for s in &war.shells {
             let (kind, life, size, color) = match s.weapon {
+                Weapon::Stink => (Kind::Smoke, 700.0, 1.4, 0xffa3c94a),
+                Weapon::Mole if s.dive => (Kind::Dirt, 420.0, 1.6, theme(war.map).dirt[(s.hits % 3) as usize]),
+                Weapon::Cooker if s.whistling() => (Kind::Smoke, 600.0, 2.0, 0xfff1f5f9),
                 Weapon::Bazooka | Weapon::Bomb => (Kind::Smoke, 520.0, 1.6, 0xffc9c8d2),
                 Weapon::Rocket if s.vy < 0.0 => (Kind::Smoke, 1100.0, 4.0, 0xff9a97a6),
                 Weapon::Ember => (Kind::Spark, 340.0, 1.2, ORANGE),
                 Weapon::Train => (Kind::Smoke, 900.0, 3.0, 0xff7fe0a8),
-                Weapon::Grenade | Weapon::Dynamite | Weapon::Cat if self.rng.chance(0.4) => (Kind::Spark, 220.0, 0.9, YELLOW),
+                Weapon::Grenade | Weapon::Sticky | Weapon::Dynamite | Weapon::Cat if self.rng.chance(0.4) => (Kind::Spark, 220.0, 0.9, YELLOW),
                 _ => continue,
             };
             let up = match s.weapon {
-                Weapon::Grenade => 5.0,
+                Weapon::Grenade | Weapon::Sticky => 5.0,
+                Weapon::Cooker => 8.0,
                 Weapon::Dynamite => 9.0,
                 Weapon::Cat => 12.0,
                 Weapon::Rocket => -14.0,
@@ -405,11 +418,12 @@ pub(super) fn held(c: &mut Canvas, war: &War, f: &Fighter, side: &Side, s: i32) 
             line(8.4, 8.8, 1.2, 1.8, 0xffcbd5e1);
             line(8.4, 8.8, 1.2, -1.8, 0xffcbd5e1);
         }
-        Weapon::Grenade | Weapon::Bird | Weapon::Triple | Weapon::Dynamite | Weapon::Cat => {
+        Weapon::Grenade | Weapon::Sticky | Weapon::Stink | Weapon::Mole | Weapon::Pigeon | Weapon::Mine | Weapon::Cooker | Weapon::Bird | Weapon::Triple | Weapon::Dynamite | Weapon::Cat => {
             // na mão, que vai para trás conforme a força
             let back = 7.0 - pull * 13.0;
             let y = match war.weapon {
-                Weapon::Dynamite => f.y - 1.0,
+                Weapon::Dynamite | Weapon::Mine => f.y - 1.0,
+                Weapon::Cooker => cy - pull * 4.0,
                 Weapon::Cat => f.y,
                 _ => cy - 1.0 - pull * 4.0,
             };

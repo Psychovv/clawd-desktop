@@ -8,14 +8,14 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Boost, Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
+use crate::war::{Bend, Boost, Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, BENDS, MAX_PROPS, SHIELD, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
 const EFFECTS: usize = 14;
 const SHELLS: usize = 8;
 /// Minas, barris, estalactites e o foguete, na ordem dos números.
-const PROPS: usize = 14;
+const PROPS: usize = MAX_PROPS;
 const THINGS: [Thing; 4] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket];
 /// Relógio do jogo maior que isso é bobagem.
 const MAX_TIME: u64 = 1 << 40;
@@ -100,7 +100,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .fighters
         .iter()
         .map(|f| {
-            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6;
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6 | ((f.poison > 0) as u8) << 7;
             json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now), f.shield])
         })
         .collect();
@@ -110,7 +110,12 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .props
         .iter()
         .take(PROPS)
-        .map(|p| json!([THINGS.iter().position(|k| *k == p.thing), p.x as i32, p.y as i32, p.fuse.map_or(0, |f| f + 1)]))
+        .map(|p| {
+            let mut v = vec![THINGS.iter().position(|k| *k == p.thing).unwrap_or(0) as i64, p.x as i64, p.y as i64, p.fuse.map_or(0, |f| f as i64 + 1)];
+            // a mina que acabou de ser deixada ainda dorme
+            v.extend((p.born == war.turn && p.born > 0).then_some(1));
+            json!(v)
+        })
         .collect();
     let crates: Vec<Value> = war.crates.iter().map(|c| json!([t(c.x), t(c.y), loot_code(c.loot), c.grounded as u8])).collect();
     let skip = war.effects.len().saturating_sub(EFFECTS);
@@ -130,6 +135,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Heal(n) => (9, n),
                 Fx::Block(n) => (10, n),
                 Fx::Gush => (11, 0),
+                Fx::Gas { r } => (12, r as i32),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -144,9 +150,13 @@ pub fn state_json(war: &War, known: usize) -> Value {
     let mark = war.mark().map(|m| [(m.dir > 0.0) as i32, m.aim.round() as i32, (m.power * 100.0) as i32]);
     let holes: Vec<Value> = war.holes[from..].iter().take(HOLES).map(|&(x, y, r)| json!([t(x), t(y), t(r)])).collect();
     let news = war.news.filter(|n| ago(n.at) < 10_000).map(|n| [n.talk.code() as u64, n.who as u64, n.foe as u64, n.n as u64, ago(n.at)]);
-    let rope = war.rope.map(|r| [t(r.x), t(r.y)]);
+    // o gancho (ou a última quina) e, atrás dele, as outras quinas
+    let rope = war.rope.map(|r| war.bends.iter().rev().fold(vec![t(r.x), t(r.y)], |mut v, b| {
+        v.extend([b.x as i64, b.y as i64]);
+        v
+    }));
     json!({
-        "g": war.id, "um": war.glide, "ns": news, "ro": rope, "dr": war.drill.is_some(), "tr": war.throws,
+        "g": war.id, "um": war.glide, "ns": news, "ro": rope, "dr": war.drill.is_some(), "tr": war.throws, "pk": war.picking,
         "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
         "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
         "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
@@ -201,6 +211,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
             hurt_until: now + f.u(5, 700)?,
             double: flags & 64 != 0,
+            poison: u8::from(flags & 128 != 0),
             shield: f.u(6, SHIELD as u64)? as i32,
             ..old.clone()
         });
@@ -220,6 +231,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             grounded: false,
             hits: 0,
             fuse: s.u(8, 100)? * 100,
+            goal: (0.0, 0.0),
         });
     }
     let mut crates = Vec::new();
@@ -227,16 +239,17 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         let c = Nums(c.as_array()?);
         crates.push(Crate { x: c.tenth(0, x0, x1)?, y: c.tenth(1, y0, y1)?, loot: loot_from(c.u(2, 255)?), grounded: c.u(3, 1)? == 1 });
     }
+    let turn = v.get("tn")?.as_u64()?.min(u32::MAX as u64) as u32;
     let mut props = Vec::new();
     for p in list(v, "pr")?.iter().take(PROPS) {
         let p = Nums(p.as_array()?);
         let thing = THINGS[p.u(0, THINGS.len() as u64 - 1)? as usize];
-        props.push(Prop { thing, x: p.f(1, x0, x1)?, y: p.f(2, y0, y1)?, vy: 0.0, fuse: p.u(3, 5000)?.checked_sub(1) });
+        props.push(Prop { thing, x: p.f(1, x0, x1)?, y: p.f(2, y0, y1)?, vy: 0.0, fuse: p.u(3, 5000)?.checked_sub(1), born: if p.u(4, 1) == Some(1) { turn } else { 0 } });
     }
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
         let e = Nums(e.as_array()?);
-        let fx = match e.u(0, 11)? {
+        let fx = match e.u(0, 12)? {
             0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
@@ -247,6 +260,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             8 => Fx::Trace,
             9 => Fx::Heal(e.u(4, 999)? as i32),
             11 => Fx::Gush,
+            12 => Fx::Gas { r: e.f(4, 1.0, 40.0)? },
             10 => Fx::Block(e.u(4, 999)? as i32),
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
@@ -266,6 +280,11 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         Some(News { talk: Talk::from_code(k.u(0, 255)?)?, who: i(1)?, foe: i(2)?, n: k.u(3, 255)? as u8, at: ago(k.u(4, 10_000)?) })
     });
     let rope = list(v, "ro").and_then(|k| Some(Rope { x: Nums(k).tenth(0, x0, x1)?, y: Nums(k).tenth(1, y0, y1)?, len: 0.0 }));
+    let bends = match list(v, "ro").filter(|_| rope.is_some()) {
+        Some(k) => (1..=BENDS).rev().filter_map(|i| Some(Bend::seen(Nums(k).f(2 * i, x0, x1)?, Nums(k).f(2 * i + 1, y0, y1)?))).collect(),
+        None => Vec::new(),
+    };
+    let picking = v.get("pk").and_then(Value::as_bool).unwrap_or(false);
     let drill = v.get("dr").and_then(Value::as_bool).unwrap_or(false).then_some(1.0);
     let glide = v.get("um").and_then(Value::as_bool).unwrap_or(false);
     let throws = v.get("tr").and_then(Value::as_u64).unwrap_or(0).min(9) as u8;
@@ -283,7 +302,6 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, -5.0, 40.0)?));
     }
     let active = (v.get("a")?.as_u64()? as usize).min(n - 1);
-    let turn = v.get("tn")?.as_u64()?.min(u32::MAX as u64) as u32;
     let turn_at = ago(v.get("ta")?.as_u64()?);
     let weapon = Weapon::from_code(v.get("wp")?.as_u64()?);
     let charge = Some(num("c")? as f32 / 100.0).filter(|c| *c >= 0.0).map(|c| c.min(1.0));
@@ -307,6 +325,9 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.jet = jet;
     war.news = news;
     war.rope = rope;
+    war.bends = bends;
+    war.picking = picking;
+    let moved = war.turn != turn || war.active != active;
     war.drill = drill;
     war.throws = throws;
     war.glide = glide;
@@ -320,6 +341,9 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.weapon = weapon;
     war.charge = charge;
     war.wind = wind;
+    if moved {
+        war.stand();
+    }
     Some(())
 }
 
@@ -435,6 +459,33 @@ mod tests {
         assert!(guest.drill.is_some() && guest.throws == 3);
         assert_eq!(guest.news, host.news);
         assert_eq!(guest.news.unwrap().feed(&guest), host.news.unwrap().feed(&host));
+    }
+
+    /// A corda dobrada, a mina dormindo, o veneno e o Escolher o Clawd chegam iguais, e o pacote mais cheio
+    /// ainda cabe.
+    #[test]
+    fn the_new_weapons_travel_and_the_packet_still_fits() {
+        let (mut host, mut guest) = (start(), start());
+        host.turn = 7;
+        host.rope = Some(Rope { x: 200.0, y: 50.0, len: 33.0 });
+        host.bends = (0..BENDS).map(|i| Bend::seen(900.0 - i as f32, 400.0 + i as f32)).collect();
+        host.picking = true;
+        host.fighters[2].poison = 3;
+        host.effects.push(Effect { fx: Fx::Gas { r: 20.0 }, x: 300.0, y: 200.0, at: host.now });
+        host.props = (0..MAX_PROPS as u32).map(|i| Prop { thing: Thing::Mine, x: 900.0 - i as f32, y: 400.0, vy: 0.0, fuse: None, born: i }).collect();
+        let text = state_json(&host, 0).to_string();
+        assert!(text.len() < 1400, "{}", text.len());
+        apply(&mut guest, &serde_json::from_str(&text).unwrap()).unwrap();
+        let at = |w: &War| w.bends.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>();
+        assert_eq!(at(&guest), at(&host));
+        assert!(guest.picking && guest.fighters[2].poison > 0 && guest.fighters[1].poison == 0);
+        assert!(guest.effects.iter().any(|e| e.fx == Fx::Gas { r: 20.0 }));
+        assert_eq!(guest.props.len(), MAX_PROPS);
+        assert!((0..MAX_PROPS).all(|i| (guest.props[i].born == guest.turn) == (i == 7)));
+        // soltou: as quinas somem junto
+        host.rope = None;
+        apply(&mut guest, &state_json(&host, 0)).unwrap();
+        assert!(guest.bends.is_empty());
     }
 
     /// O mortal, a poeira e o tempo de fugir também aparecem do outro lado.

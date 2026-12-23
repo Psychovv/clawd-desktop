@@ -15,10 +15,12 @@ mod body;
 mod boost;
 mod bot;
 pub mod daily;
+mod gadgets;
 mod guns;
 mod moves;
 mod news;
 pub mod reel;
+mod rope;
 mod route;
 mod rules;
 mod shell;
@@ -36,13 +38,15 @@ pub use arms::{Weapon, ENDLESS, WEAPONS};
 pub use body::{Fighter, World};
 pub use boost::{Boost, BOOSTS, SHIELD};
 pub use bot::{Bot, Level};
+pub use gadgets::{MAX_PROPS, WHISTLE_MS};
 pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
+pub use rope::{Bend, Rope, BENDS};
 pub use rules::{Rules, Twist, RULES};
 pub use shell::Shell;
 pub use things::{Crate, Loot, Prop, Thing, HEAL};
-pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
+pub use tools::{BUILD_REACH, UNDO_R, UNDO_REACH};
 pub use trigger::JET_FUEL;
 pub use wild::{CLOSE, UNDO};
 
@@ -118,6 +122,8 @@ pub enum Fx {
     Dust,
     /// Tiro de espingarda, que acabou ali.
     Trace,
+    /// A nuvem da bomba de fedor.
+    Gas { r: f32 },
     /// O respiro jogou alguém para o alto.
     Gush,
     /// O escudo segurou isto.
@@ -169,6 +175,8 @@ pub struct War {
     /// Furadeira ligada: quanto ainda anda (pixels).
     pub drill: Option<f32>,
     pub rope: Option<Rope>,
+    /// As quinas onde a corda dobrou, do gancho para cá.
+    pub bends: Vec<Bend>,
     /// Guarda-chuva aberto.
     pub glide: bool,
     /// Quantas vezes ainda dá para lançar a corda que já foi gasta nesta vez.
@@ -198,6 +206,10 @@ pub struct War {
     wild: wild::Wild,
     /// De quem é a vez.
     pub active: usize,
+    /// Onde ele começou a vez.
+    from: (f32, f32),
+    /// Já gastou o Escolher o Clawd: dá para continuar trocando.
+    pub picking: bool,
     pub turn: u32,
     pub turn_at: u64,
     pub weapon: Weapon,
@@ -264,6 +276,7 @@ impl War {
             jet: None,
             drill: None,
             rope: None,
+            bends: Vec::new(),
             glide: false,
             throws: 0,
             news: None,
@@ -281,6 +294,8 @@ impl War {
             sea_goal: h as f32 - SEA,
             wild: wild::Wild::default(),
             active: 0,
+            from: (0.0, 0.0),
+            picking: false,
             turn: 0,
             turn_at: 0,
             weapon: Weapon::Bazooka,
@@ -353,6 +368,7 @@ impl War {
                 landed_at: 0,
                 double: false,
                 shield: 0,
+                poison: 0,
             });
         }
     }

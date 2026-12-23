@@ -836,7 +836,7 @@ fn war_moments() {
             1 => {
                 war.fighters[me].aim = 65.0;
                 run(&mut war, 1, Input { fire: true, ..none });
-                run(&mut war, 30, Input { up: true, right: true, ..none });
+                run(&mut war, 12, Input { up: true, right: true, ..none });
                 run(&mut war, 25, Input { right: true, ..none });
             }
             2 => {
@@ -877,6 +877,93 @@ fn war_moments() {
     }
     std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
     std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": size.0, "h": size.1, "frames": 6 }).to_string()).unwrap();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
+}
+
+/// As armas que vieram do Worms, cada uma no meio da ação. `CLAWD_WAR_DIR=pasta cargo test --release
+/// war_arsenal -- --ignored`, duas vezes, com `python3 tools/war_gif.py pasta` no meio, e depois
+/// `python3 tools/war_gif.py pasta docs worms`.
+#[test]
+#[ignore]
+fn war_arsenal() {
+    use crate::field::{Cam, Field, Info, Side};
+    use crate::war::{Input, War, Weapon};
+    let Ok(dir) = std::env::var("CLAWD_WAR_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let side = |name: &str, color, kind, skin| Side { name: name.into(), color, kind, skin };
+    let sides = [side("Vini", sprite::ORANGE, sprite::Kind::Clawd, sprite::Skin::Helmet), side("Ana", sprite::PALETTE[1], sprite::Kind::Cat, sprite::Skin::Pirate)];
+    let none = Input::default();
+    let (mut bin, mut size) = (Vec::new(), (0, 0));
+    let picks = [Weapon::Rope, Weapon::Sticky, Weapon::Mole, Weapon::Pigeon, Weapon::Stink, Weapon::Cooker];
+    for pick in picks {
+        // um campo arrumado: chão, uma prateleira em cima e um pilar pendurado nela
+        let mut war = War::new(crate::warmap::Map::Isles, 4);
+        war.rename(0, &["Ana", "Bia", "Caio"].map(String::from));
+        let (w, h) = (war.world.land.w, war.world.land.h);
+        war.world.land.rect(0, 0, w, h, 0);
+        war.world.land.rect(200, 250, 420, h - 250, 1);
+        war.world.land.rect(300, 130, 200, 18, 1);
+        war.world.land.rect(372, 148, 12, 34, 1);
+        war.props.clear();
+        war.wind = 0.0;
+        war.turn = 5;
+        war.ammo.iter_mut().for_each(|a| a.fill(2));
+        while war.acting().team != 0 {
+            war.active = (war.active + 1) % war.fighters.len();
+        }
+        let me = war.active;
+        let n = war.fighters.len();
+        for (i, f) in war.fighters.iter_mut().enumerate() {
+            let x = if i == me { 345.0 } else if i == n - 1 { 440.0 } else if i == n - 2 { 462.0 } else { 215.0 + 12.0 * i as f32 };
+            (f.x, f.y, f.vx, f.vy, f.grounded, f.dir) = (x, 250.0, 0.0, 0.0, true, if i == me { 1.0 } else { -1.0 });
+        }
+        let run = |war: &mut War, n: usize, i: Input| (0..n).for_each(|_| war.step(i));
+        run(&mut war, 180, none);
+        run(&mut war, 3, Input { weapon: Some(pick), ..none });
+        let mut target = None;
+        let (aim, hold, wait) = match pick {
+            Weapon::Rope => (80.0, 1, 0),
+            Weapon::Sticky => (62.0, 55, 60),
+            Weapon::Mole => (-18.0, 20, 16),
+            Weapon::Pigeon => (60.0, 1, 18),
+            Weapon::Stink => (35.0, 27, 36),
+            _ => (40.0, 17, 0),
+        };
+        war.fighters[me].aim = aim;
+        if pick == Weapon::Pigeon {
+            target = Some((440.0, 245.0));
+        }
+        run(&mut war, hold, Input { fire: true, target, ..none });
+        run(&mut war, wait, none);
+        while pick == Weapon::Cooker && !war.shells.iter().any(|s| s.whistling()) {
+            run(&mut war, 1, none);
+        }
+        if pick == Weapon::Rope {
+            run(&mut war, 22, Input { up: true, right: true, ..none });
+            for _ in 0..400 {
+                let vx = war.acting().vx;
+                run(&mut war, 1, Input { right: vx >= 0.0, left: vx < 0.0, ..none });
+                if !war.bends.is_empty() && war.acting().x > 395.0 {
+                    break;
+                }
+            }
+        }
+        let mut cam = Cam::new(war.map.size(), 1, 2);
+        let mut field = Field::new(&war, &cam);
+        let mut c = Canvas::new(1, 1);
+        let info = Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target: None, calm: false, volume: 2, menu: false, mouse: None, ask: None, replay: None, card: None };
+        cam.look(400.0, 190.0);
+        for _ in 0..16 {
+            // uns quadros a mais, para a fumaça aparecer
+            field.draw(&mut c, &war, &info, &cam, &mut glyphs);
+            run(&mut war, 1, none);
+        }
+        size = (c.w, c.h);
+        bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+    }
+    std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
+    std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": size.0, "h": size.1, "frames": picks.len() }).to_string()).unwrap();
     std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
 }
 

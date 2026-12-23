@@ -170,7 +170,7 @@ fn theme(map: Map) -> &'static Theme {
 pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular (2× mortal para trás) · Backspace pulo reto · Espaço (segurar) atira · botão direito ou M: armas · Tab: ver cada Clawd · P passa a vez · H recolhe · Esc sai";
 
 /// Tecla de cada arma, na ordem de `WEAPONS`.
-pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E", "G", "Z"];
+pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E", "G", "Z", "Q", "T", "N", "B", "K", "X", "L"];
 
 /// Quanto a notícia e a fala ficam na tela.
 const FEED_MS: u64 = 3800;
@@ -180,8 +180,8 @@ const LAND_MS: u64 = 350;
 const SPIN_MS: u64 = 720;
 
 /// Menu de armas: colunas, tamanho de cada quadradinho, margem e o rodapé com o nome.
-const MENU_COLS: i32 = 6;
-const MENU_CELL: (i32, i32) = (26, 21);
+const MENU_COLS: i32 = 9;
+const MENU_CELL: (i32, i32) = (25, 21);
 const MENU_PAD: i32 = 4;
 const MENU_FOOT: i32 = 17;
 
@@ -193,9 +193,11 @@ const VIEW_MIN: (i32, i32) = (240, 110);
 const SKY_ROOM: i32 = 40;
 /// As duas barras, em pixels do sprite.
 const TOP_BAR: i32 = 13;
-const LOW_BAR: i32 = 14;
+const LOW_BAR: i32 = 25;
 /// De uma arma até a outra, na barra de baixo.
 const SLOT_WIDE: i32 = 11;
+/// Quantas cabem em cada uma das duas fileiras dela.
+const SLOT_COLS: usize = 13;
 /// De quanto em quanto tempo (ms) a câmera anda o passo cheio de `Cam::follow`.
 const CAM_BEAT: f32 = 32.0;
 /// De quanto em quanto tempo sai um quadro (ms): com algo se mexendo (o relógio do Windows bate a cada
@@ -405,7 +407,8 @@ impl Cam {
 
     /// Canto do quadradinho da arma `i`.
     fn slot(&self, i: usize) -> (i32, i32) {
-        (3 * self.s + i as i32 * SLOT_WIDE * self.s, self.top() + self.vh * self.s + 2 * self.s)
+        let (col, row) = ((i % SLOT_COLS) as i32, (i / SLOT_COLS) as i32);
+        ((3 + col * SLOT_WIDE) * self.s, self.top() + (self.vh + 2 + row * SLOT_WIDE) * self.s)
     }
 
     /// Canto e tamanho do menu de armas, em pixels.
@@ -452,7 +455,8 @@ impl Cam {
             };
         }
         if y >= h - LOW_BAR * s {
-            let i = (0..WEAPONS.len()).find(|&i| (-s / 2..SLOT_WIDE * s - s / 2).contains(&(x - self.slot(i).0)));
+            let near = -s / 2..SLOT_WIDE * s - s / 2;
+            let i = (0..WEAPONS.len()).find(|&i| near.contains(&(x - self.slot(i).0)) && near.contains(&(y - self.slot(i).1)));
             return i.map_or(Spot::Bar, |i| Spot::Weapon(WEAPONS[i]));
         }
         let (mx, my, mw, mh) = self.mini();
@@ -694,7 +698,7 @@ impl Field {
             Some(train) => ghost::train(c, war, train, s),
             None => ghost::alarm(c, war, s),
         }
-        for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite)) {
+        for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite | Weapon::Sticky)) {
             // quanto falta para o pavio acabar
             let left = shell.fuse.saturating_sub(shell.age).div_ceil(1000);
             let up = if shell.weapon == Weapon::Dynamite { 18.0 } else { 14.0 };
@@ -1131,14 +1135,19 @@ fn spun(src: &Canvas, turn: f32) -> Canvas {
 /// A corda, do gancho até a mão.
 fn rope(c: &mut Canvas, war: &War, s: i32) {
     let Some(r) = war.rope else { return };
-    let (cx, cy) = war.acting().center();
-    let n = ((r.x - cx).hypot(r.y - cy) / 2.0).ceil().max(1.0);
-    for i in 0..=n as i32 {
-        let k = i as f32 / n;
-        dot(c, cx + (r.x - cx) * k, cy + (r.y - cy) * k, 1.4, if i % 2 == 0 { 0xffd6a868 } else { 0xff9a6b35 }, s);
+    // da mão até a última quina, e dela até o gancho
+    let mut at = war.acting().center();
+    let hook = war.bends.first().map_or((r.x, r.y), |b| (b.x, b.y));
+    for (x, y) in std::iter::once((r.x, r.y)).chain(war.bends.iter().rev().map(|b| (b.x, b.y))) {
+        let n = ((x - at.0).hypot(y - at.1) / 2.0).ceil().max(1.0);
+        for i in 0..=n as i32 {
+            let k = i as f32 / n;
+            dot(c, at.0 + (x - at.0) * k, at.1 + (y - at.1) * k, 1.4, if i % 2 == 0 { 0xffd6a868 } else { 0xff9a6b35 }, s);
+        }
+        at = (x, y);
     }
-    dot(c, r.x, r.y, 3.0, OUTLINE, s);
-    dot(c, r.x, r.y, 2.0, 0xffcbd5e1, s);
+    dot(c, hook.0, hook.1, 3.0, OUTLINE, s);
+    dot(c, hook.0, hook.1, 2.0, 0xffcbd5e1, s);
 }
 
 /// A janela que travou fica esbranquiçada, piscando devagar.
@@ -1255,7 +1264,9 @@ fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
             r(-4.0, -3.0, 8.0, 3.0, OUTLINE);
             r(-3.0, -2.0, 6.0, 1.0, 0xff64748b);
             let on = p.fuse.map_or((war.now / 700).is_multiple_of(2), |f| (f / 90).is_multiple_of(2));
-            r(-1.0, -5.0, 2.0, 2.0, if on { RED } else { 0xff7f1d1d });
+            // (dormindo até a próxima vez: luz amarela, sem piscar)
+            let color = if p.born == war.turn { YELLOW } else if on { RED } else { 0xff7f1d1d };
+            r(-1.0, -5.0, 2.0, 2.0, color);
         }
         Thing::Spike => {
             for k in 0..7 {
@@ -1321,8 +1332,8 @@ fn crate_at(c: &mut Canvas, war: &War, k: &Crate, s: i32) {
 #[allow(clippy::too_many_arguments)]
 fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, vy): (f32, f32), age: u64, side: &Side, s: i32) {
     match weapon {
-        // nenhuma das duas sai voando
-        Weapon::Umbrella | Weapon::Undo => {}
+        // nenhuma destas sai voando
+        Weapon::Umbrella | Weapon::Undo | Weapon::Swap => {}
         // (`stage` desenha: são vários vagões)
         Weapon::Train => {}
         Weapon::Bazooka => {
@@ -1341,6 +1352,64 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             if (age / 120).is_multiple_of(2) {
                 dot(c, x + 1.0, y - 5.5, 1.4, YELLOW, s);
             }
+        }
+        Weapon::Sticky => {
+            // chiclete com pavio
+            for (dx, dy) in [(-2.5, 0.5), (2.5, 0.5), (0.0, -3.0), (0.0, 2.0)] {
+                dot(c, x + dx, y - 0.5 + dy, 2.4, 0xffdb2777, s);
+            }
+            ball(c, x, y - 0.5, 2.0, 0xfff472b6, s);
+            dot(c, x - 0.6, y - 1.4, 1.0, WHITE, s);
+            if (age / 120).is_multiple_of(2) {
+                dot(c, x + 1.0, y - 5.0, 1.4, YELLOW, s);
+            }
+        }
+        Weapon::Mole => {
+            let d = if vx < 0.0 { -1.0 } else { 1.0 };
+            let up = if (age / 80).is_multiple_of(2) { 0.0 } else { 1.0 };
+            // (com contorno: embaixo da terra tudo é marrom)
+            ball(c, x, y - 1.0, 4.0, OUTLINE, s);
+            ball(c, x, y - 1.0, 3.0, 0xffa98a78, s);
+            dot(c, x + d * 3.0, y - 0.5, 1.8, 0xfff9a8d4, s);
+            dot(c, x + d * 1.2, y - 2.4, 1.0, DARK, s);
+            // as patas não param
+            dot(c, x + d * 2.0, y + 1.6 + up, 1.6, 0xfff9a8d4, s);
+            dot(c, x - d * 2.0, y + 2.6 - up, 1.6, 0xfff9a8d4, s);
+        }
+        Weapon::Mine => {
+            c.fill(px(x - 4.0, s), px(y - 2.0, s), px(x + 4.0, s), px(y + 1.0, s), OUTLINE);
+            c.fill(px(x - 3.0, s), px(y - 1.0, s), px(x + 3.0, s), px(y, s), 0xff64748b);
+            dot(c, x, y - 3.0, 2.0, YELLOW, s);
+        }
+        Weapon::Stink => {
+            // um queijo que já era, com o cheiro subindo
+            ball(c, x, y - 1.0, 2.4, 0xff84a332, s);
+            dot(c, x - 1.0, y - 2.0, 1.2, 0xff4d6b16, s);
+            dot(c, x + 1.4, y, 1.0, 0xff4d6b16, s);
+            let k = (age % 500) as f32 / 500.0;
+            dot(c, x + (k * 9.0).sin() * 1.5, y - 5.0 - 5.0 * k, 1.8, (((1.0 - k) * 200.0) as u32) << 24 | 0xa3e635, s);
+        }
+        Weapon::Pigeon => {
+            let d = if vx < 0.0 { -1.0 } else { 1.0 };
+            ball(c, x, y, 2.4, 0xff94a3b8, s);
+            ball(c, x + d * 3.0, y - 2.0, 1.4, 0xff64748b, s);
+            dot(c, x + d * 5.0, y - 1.8, 1.4, ORANGE, s);
+            dot(c, x + d * 3.4, y - 2.6, 0.9, RED, s);
+            dot(c, x - d, if (age / 80).is_multiple_of(2) { y - 4.0 } else { y + 2.0 }, 3.4, 0xffcbd5e1, s);
+            // a carta
+            c.fill(px(x + d * 4.0 - 1.5, s), px(y, s), px(x + d * 4.0 + 1.5, s), px(y + 2.0, s), WHITE);
+        }
+        Weapon::Cooker => {
+            let hot = war.shells.iter().any(|k| k.whistling());
+            let shake = if hot && (age / 40).is_multiple_of(2) { 0.6 } else { 0.0 };
+            let mut r = |dx: f32, dy: f32, w: f32, h: f32, color: u32| c.fill(px(x + dx + shake, s), px(y - 2.0 + dy, s), px(x + dx + shake + w, s), px(y - 2.0 + dy + h, s), color);
+            r(-5.0, -5.0, 10.0, 8.0, OUTLINE);
+            r(-4.0, -4.0, 8.0, 6.0, if hot { 0xfff87171 } else { 0xff94a3b8 });
+            r(-4.0, -4.0, 2.0, 6.0, 0xffcbd5e1);
+            r(-5.0, -6.0, 10.0, 2.0, 0xff475569);
+            r(-7.0, -3.0, 2.0, 2.0, 0xff1f2937);
+            r(5.0, -3.0, 2.0, 2.0, 0xff1f2937);
+            r(-1.0, -8.0, 2.0, 2.0, RED);
         }
         Weapon::Cat => {
             let sc = s as f32 * 0.6;
@@ -1440,8 +1509,8 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
         let k = age / FX_MS as f32;
         match e.fx {
             Fx::Boom { r } => juice::boom(c, (e.x, e.y), r, age, calm, s),
-            // as gotas são do `juice`
-            Fx::Splash => {}
+            // as gotas e a nuvem são do `juice`
+            Fx::Splash | Fx::Gas { .. } => {}
             Fx::Damage(n) => {
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
@@ -1532,6 +1601,13 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, tex
     c.fill(cx - half - 1, top - 1, cx + half + 1, top + 2 * s + 1, DARK);
     let w = 2 * half * f.hp / war.rules.hp();
     c.fill(cx - half, top, cx - half + w, top + 2 * s, color);
+    if f.poison > 0 {
+        // envenenado: bolhas verdes subindo do lado
+        for i in 0..3u64 {
+            let k = ((war.now + i * 430) % 1300) as f32 / 1300.0;
+            dot(c, f.x + [-6.0, 7.0, 4.0][i as usize] + (k * 8.0).sin(), f.y - 3.0 - 11.0 * k, 2.4 - 1.2 * k, (((1.0 - k * 0.6) * 255.0) as u32) << 24 | 0x84cc16, s);
+        }
+    }
     if f.shield > 0 {
         // o escudo: outra barrinha, azul, em cima da vida
         let w = 2 * half * f.shield / SHIELD;
@@ -1600,9 +1676,12 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
             c.fill(px(x + dx, s) - 1, px(y + dy, s) - 1, px(x + dx + w, s) + 1, px(y + dy + h, s) + 1, OUTLINE);
             c.fill(px(x + dx, s), px(y + dy, s), px(x + dx + w, s), px(y + dy + h, s), color);
         }
-        return;
+        // (o pombo também tem por onde sair)
+        if war.weapon != Weapon::Pigeon {
+            return;
+        }
     }
-    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite | Weapon::Jet | Weapon::Umbrella) {
+    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite | Weapon::Jet | Weapon::Umbrella | Weapon::Mine | Weapon::Swap) {
         return;
     }
     let (cx, cy) = f.center();
@@ -1789,6 +1868,65 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(-4, -4, 1, 2, 0xff4ade80);
             r(-5, -3, 1, 1, 0xff4ade80);
         }
+        Weapon::Sticky => {
+            r(-3, -2, 6, 6, 0xfff472b6);
+            r(-2, -3, 4, 8, 0xfff472b6);
+            r(-4, 3, 3, 2, 0xffdb2777);
+            r(2, 2, 3, 2, 0xffdb2777);
+            r(-1, -1, 1, 1, WHITE);
+            r(0, -5, 2, 2, YELLOW);
+        }
+        Weapon::Mole => {
+            r(-4, -3, 7, 6, 0xff7a5540);
+            r(-3, -4, 5, 1, 0xff7a5540);
+            r(3, -1, 2, 2, 0xfff9a8d4);
+            r(1, -2, 1, 1, DARK);
+            r(-3, 3, 2, 2, 0xfff9a8d4);
+            r(1, 3, 2, 2, 0xfff9a8d4);
+        }
+        Weapon::Mine => {
+            r(-5, 1, 10, 3, 0xff64748b);
+            r(-4, 0, 8, 1, 0xff94a3b8);
+            r(-1, -2, 2, 2, RED);
+            r(-4, -4, 1, 2, YELLOW);
+            r(3, -4, 1, 2, YELLOW);
+        }
+        Weapon::Stink => {
+            r(-4, 0, 8, 4, 0xff84a332);
+            r(-3, -1, 5, 1, 0xff84a332);
+            r(-2, 1, 1, 1, 0xff3f5a10);
+            r(1, 2, 1, 1, 0xff3f5a10);
+            r(-2, -4, 1, 2, 0xffa3e635);
+            r(-1, -5, 1, 1, 0xffa3e635);
+            r(2, -4, 1, 2, 0xffa3e635);
+            r(3, -5, 1, 1, 0xffa3e635);
+        }
+        Weapon::Pigeon => {
+            r(-4, -1, 6, 4, 0xff94a3b8);
+            r(1, -4, 3, 4, 0xff64748b);
+            r(4, -3, 1, 1, ORANGE);
+            r(2, -3, 1, 1, RED);
+            r(-5, -3, 4, 2, 0xffcbd5e1);
+            r(2, 2, 3, 2, WHITE);
+        }
+        Weapon::Cooker => {
+            r(-3, -2, 6, 6, 0xff94a3b8);
+            r(-3, -2, 1, 6, 0xffe2e8f0);
+            r(-4, -3, 8, 1, 0xff475569);
+            r(-5, 0, 2, 1, HINT);
+            r(3, 0, 2, 1, HINT);
+            r(-1, -5, 2, 2, RED);
+        }
+        Weapon::Swap => {
+            // dois Clawds e a setinha de um para o outro
+            r(-5, 0, 4, 4, 0xffd97757);
+            r(1, 0, 4, 4, 0xffd97757);
+            r(-4, 1, 1, 1, DARK);
+            r(3, 1, 1, 1, DARK);
+            r(-3, -3, 6, 1, YELLOW);
+            r(2, -5, 1, 5, YELLOW);
+            r(3, -4, 1, 3, YELLOW);
+        }
         Weapon::Rope => {
             r(-4, 0, 6, 1, 0xffd6a868);
             r(-4, 4, 6, 1, 0xffd6a868);
@@ -1880,8 +2018,8 @@ fn top_bar(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Te
 fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     let (s, w, h) = (cam.s, c.w as i32, c.h as i32);
     let team = war.acting().team;
-    c.fill(0, h - 14 * s, w, h, PANEL);
-    c.fill(0, h - 14 * s, w, h - 14 * s + 1, PANEL_EDGE);
+    c.fill(0, h - LOW_BAR * s, w, h, PANEL);
+    c.fill(0, h - LOW_BAR * s, w, h - LOW_BAR * s + 1, PANEL_EDGE);
     let slot = (SLOT_WIDE - 1) * s;
     let tiny = (3 * s).max(9);
     for (i, k) in WEAPONS.iter().enumerate() {
@@ -1905,28 +2043,26 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
         if left != ENDLESS {
             let n = text.mask(&format!("x{left}"), tiny, slot);
             c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, YELLOW);
-        } else if *k == Weapon::Grenade {
+        } else if k.timed() {
             let n = text.mask(&format!("{}s", war.fuse), tiny, slot);
             c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, if *k == war.weapon { YELLOW } else { HINT });
         }
     }
-    let y = h - 7 * s;
+    // o nome da arma em cima, o vento embaixo
+    let (top, y) = (h - 18 * s, h - 7 * s);
     let reach = 16 * s;
     let wx = w - reach - 4 * s;
-    // o nome da arma, se couber entre elas e o vento
-    let from = cam.slot(WEAPONS.len()).0 + 2 * s;
+    let from = cam.slot(SLOT_COLS - 1).0 + (SLOT_WIDE + 2) * s;
     let label = text.mask("Vento", tiny.max(10), 40 * s);
     let wind_x = wx - reach - label.w as i32 - 2 * s;
     let small = (4 * s).max(11);
     let label_of = match war.weapon {
-        Weapon::Grenade => format!("Granada · {} s", war.fuse),
+        w if w.timed() => format!("{} · {} s", w.name(), war.fuse),
         Weapon::Shotgun if war.half_done() => "Espingarda · falta 1".to_string(),
         w => w.name().to_string(),
     };
-    let name = text.mask(&label_of, small, 200 * s);
-    if from + (name.w as i32) < wind_x {
-        c.blit_mask(from, y - name.h as i32 / 2, &name, HINT);
-    }
+    let name = text.mask(&label_of, small, (w - from - 3 * s).max(1));
+    c.blit_mask(from, top - name.h as i32 / 2, &name, WHITE);
     if from < wind_x {
         c.blit_mask(wind_x, y - label.h as i32 / 2, &label, HINT);
     }
@@ -1953,7 +2089,7 @@ fn menu(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextR
     let s = cam.s;
     let (x, y, w, h) = cam.menu();
     let team = info.me;
-    c.fill(0, cam.top(), c.w as i32, c.h as i32 - 14 * s, 0x90000000);
+    c.fill(0, cam.top(), c.w as i32, c.h as i32 - LOW_BAR * s, 0x90000000);
     c.rounded(x, y, x + w, y + h, 3 * s, PANEL, PANEL_EDGE);
     let over = info.mouse.and_then(|(mx, my)| cam.menu_hit(mx, my));
     let tiny = (3 * s).max(9);
@@ -2055,7 +2191,9 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
     } else if escape(war).is_some() && war.acting().team == info.me {
         outlined(c, text, "corra!", small, cx, y, SKY);
     } else if war.weapon.targets() && war.acting().team == info.me && matches!(war.phase, Phase::Turn { .. }) {
-        outlined(c, text, if matches!(war.weapon, Weapon::Wall | Weapon::Undo) { "clique perto do seu Clawd" } else { "clique no mapa" }, small, cx, c.h as i32 - 24 * s, HINT);
+        outlined(c, text, if matches!(war.weapon, Weapon::Wall | Weapon::Undo) { "clique perto do seu Clawd" } else { "clique no mapa" }, small, cx, c.h as i32 - (LOW_BAR + 10) * s, HINT);
+    } else if war.weapon == Weapon::Swap && war.acting().team == info.me && matches!(war.phase, Phase::Turn { .. }) {
+        outlined(c, text, "Espaço troca de Clawd", small, cx, c.h as i32 - (LOW_BAR + 10) * s, HINT);
     }
 }
 
@@ -2359,7 +2497,7 @@ mod tests {
             for s in 1..4 {
                 let cam = Cam::new(LAND, size, s);
                 let (x, y, w, h) = cam.menu();
-                assert!(x >= 0 && y >= cam.top() && x + w <= cam.size().0 && y + h <= cam.size().1 - 14 * s, "{size} {s}");
+                assert!(x >= 0 && y >= cam.top() && x + w <= cam.size().0 && y + h <= cam.size().1 - LOW_BAR * s, "{size} {s}");
                 for (i, k) in WEAPONS.into_iter().enumerate() {
                     let (x, y) = cam.menu_cell(i);
                     assert_eq!(cam.menu_hit(x + 3, y + 3), Some(k));

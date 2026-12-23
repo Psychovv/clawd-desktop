@@ -39,6 +39,9 @@ impl War {
         self.gait = moves::Gait::default();
         self.drop_tools();
         self.glide = false;
+        self.sicken();
+        self.stand();
+        self.picking = false;
         self.tally = Tally::start(self);
         self.weapon = Weapon::Bazooka;
         self.charge = None;

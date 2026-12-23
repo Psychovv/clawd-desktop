@@ -70,6 +70,8 @@ pub struct Fighter {
     pub double: bool,
     /// Quanto o escudo ainda aguenta.
     pub shield: i32,
+    /// Por mais quantas vezes do time o veneno tira vida.
+    pub poison: u8,
 }
 
 impl Fighter {
@@ -133,9 +135,16 @@ impl War {
         let steps = ((f.vx.abs().max(f.vy.abs()) * DT).ceil() as i32).max(1);
         let (sx, sy) = (f.vx * DT / steps as f32, f.vy * DT / steps as f32);
         let mut crash = 0.0;
+        // pendurado não gruda em nada: quica
+        let roped = i == self.active && self.rope.is_some();
         for _ in 0..steps {
+            let f = &mut self.fighters[i];
             if f.vx != 0.0 {
                 if self.world.blocked(f.x + sx, f.y) && !self.world.blocked(f.x, f.y) {
+                    if roped {
+                        self.kick_off(sx);
+                        break;
+                    }
                     // quem está pulando guarda o embalo: passou da quina, sobe
                     if i != self.active || f.vy > moves::CLING {
                         f.vx = 0.0;
@@ -147,7 +156,7 @@ impl War {
             let y = f.y + sy;
             if f.vy < 0.0 {
                 if self.world.blocked(f.x, y) && !self.world.blocked(f.x, f.y) {
-                    f.vy = 0.0;
+                    f.vy = if roped { super::rope::rebound(f.vy) } else { 0.0 };
                     break;
                 }
                 f.y = y;
@@ -166,7 +175,7 @@ impl War {
                 let ice = self.map.ice();
                 if f.vx.abs() > if ice { 34.0 } else { 70.0 } {
                     // vem rolando: quica (no gelo, escorrega longe)
-                    f.vx *= if ice { 0.8 } else { 0.45 };
+                    f.vx *= if ice || roped { 0.8 } else { 0.45 };
                     f.vy *= -0.25;
                 } else {
                     f.vx = 0.0;
@@ -179,7 +188,7 @@ impl War {
             }
             f.y = y;
         }
-        let (x, y) = (f.x, f.y);
+        let (x, y) = (self.fighters[i].x, self.fighters[i].y);
         if crash > 100.0 {
             self.effect(Fx::Dust, x, y);
         }

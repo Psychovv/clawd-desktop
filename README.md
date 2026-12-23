@@ -427,8 +427,8 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **Backspace** | pulo reto, para cima |
 | **Espaço** | segurar dá força, soltar atira |
 | **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
-| **1 a 9, 0, -, =, F, V, C, E, G e Z** (ou clique na barra) | trocar de arma |
-| **roda do mouse** (ou **2** de novo) | com a granada na mão: pavio de 1 a 5 segundos |
+| **1 a 9, 0, -, = e as letras F, V, C, E, G, Z, Q, T, N, B, K, X e L** (ou clique na barra) | trocar de arma |
+| **roda do mouse** (ou **2** de novo; na grudenta, **Q**) | com uma granada na mão: pavio de 1 a 5 segundos |
 | **Tab** | ver onde está cada Clawd |
 | **P** (duas vezes) | passar a vez |
 | **H** | recolher |
@@ -447,7 +447,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **2. Granada** | quica e explode quando o pavio acaba (1 a 5 segundos, você escolhe); o vento não mexe. Dá para soltar pendurado na corda ou voando |
 | **3. Empurrão** | tira pouca vida, mas joga longe quem está colado (na água, de preferência) |
 | **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Só vem em caixa |
-| **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 2 |
+| **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 1 |
 | **6. Bomba tripla** | explode e solta três pedaços que explodem também. Só a partir da segunda rodada. Começa com 1 |
 | **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Também cai da corda e da mochila. Só a partir da segunda rodada. Começa com 1 |
 | **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali; o vento empurra um pouco. Só vem em caixa |
@@ -457,12 +457,21 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **=. Parede** | clique perto dele: sobe uma parede de pedra, para se esconder ou fazer ponte. A vez continua. Começa com 2 |
 | **F. Furadeira** | abre um túnel para onde você mira (W/S fazem a curva, Espaço para). A vez continua. Começa com 2 |
 | **V. Ventilador** | segure Espaço para dar força: ele sopra para onde o Clawd olha, e o vento fica assim por 3 vezes. A vez continua. Começa com 1 |
-| **C. Corda** | prende onde a mira aponta (o ponto verde mostra onde; vermelho não alcança): A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
-| **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 2 |
+| **C. Corda** | prende onde a mira aponta (o ponto verde mostra onde; vermelho não alcança): A/D balançam, W sobe, S desce, Espaço ou Enter solta. Ela **dobra nas quinas** da terra e desdobra na volta; **encurtar no meio do balanço dá velocidade**, e ele **quica nas paredes** em vez de grudar. Soltou, voa com o embalo que tinha, e no ar dá para mirar e lançar de novo (8 por corda). A vez continua. Começa com 3 |
+| **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 1 |
 | **G. Guarda-chuva** | até o fim da vez ele desce devagar, sem se machucar, e o vento carrega (A/D manobram; junto com o Ventilador vai longe). Abre no chão ou no meio da queda, e dá para soltar granada e dinamite lá de cima. A vez continua. Começa com 2 |
 | **Z. Reverter** | clique perto dele: num círculo, a terra **volta a ser como era** no começo. Tapa buraco, refaz ponte e enterra o vizinho (que sai pulando). A mira mostra o que volta. A vez continua. Só vem em caixa |
+| **Q. Granada grudenta** | **gruda onde bater**, até no teto, e explode quando o pavio acaba (1 a 5 segundos). Se a terra dali sumir, ela cai. Também sai da corda. Começa com 1 |
+| **T. Toupeira** | onde cair, continua **por baixo da terra** no mesmo rumo, abrindo um túnel, e explode no inimigo ou no fim. Espaço explode antes. Boa contra quem se escondeu. Só a partir da segunda rodada. Começa com 1 |
+| **N. Mina de mão** | fica no seu pé, dormindo (luz amarela), e **acorda quando a vez acaba**: aí explode com quem chegar perto. Também cai da corda. Começa com 1 |
+| **B. Bomba de fedor** | machuca pouco e não abre buraco, mas **envenena**: tira 5 de vida no começo de cada uma das 3 vezes seguintes do time. Nunca mata (para em 1), e a caixa de vida cura. O vento empurra. Só vem em caixa |
+| **K. Pombo-correio** | mire por onde ele sai e clique aonde ele vai: ele **faz a curva** até lá e explode no que estiver no caminho. Só a partir da segunda rodada. Só vem em caixa |
+| **X. Panela de pressão** | quica pouco, para, **apita um segundo e meio** e leva tudo em volta. Só a partir da segunda rodada. Só vem em caixa |
+| **L. Escolher o Clawd** | **troca quem joga** nesta vez: cada Espaço passa para o próximo. Só antes de sair do lugar. A vez continua. Começa com 1 |
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
+
+![A corda dobrando na quina, a granada grudenta, a toupeira cavando, o pombo-correio, a bomba de fedor e a panela de pressão](docs/guerra-worms.png)
 
 **Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
 tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
@@ -494,7 +503,8 @@ dobro da vida que sobrou no time e um bônus por acabar rápido. Pode tentar qua
 **Placar de hoje** mostra você e os colegas que apareceram online hoje.
 
 **Caixas de paraquedas** 📦 caem quase toda vez: a branca dá 30 de vida, a de madeira dá uma arma. **Gatinho-bomba,
-Ataque aéreo, Reverter e Estátua só vêm nelas**, então vale correr atrás (o robô corre). É só encostar.
+Ataque aéreo, Reverter, Estátua, Bomba de fedor, Pombo-correio e Panela de pressão só vêm nelas**, então vale correr atrás
+(o robô corre). Cabem até quatro no mapa ao mesmo tempo. É só encostar.
 As **coloridas dão um efeito na hora** para quem pegou:
 
 | Caixa | Efeito |

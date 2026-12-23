@@ -407,9 +407,9 @@ impl App {
     }
 
     /// Ctrl + roda do mouse: aproxima ou afasta o mapa, sem mudar a janela.
-    /// A roda do mouse, com a granada na mão: o pavio.
+    /// A roda do mouse, com uma granada na mão: o pavio.
     pub(super) fn war_fuse(&mut self, more: bool) {
-        let Some(w) = self.war.as_mut().filter(|w| !w.folded && w.game.acting().team == w.me && w.game.weapon == war::Weapon::Grenade) else { return };
+        let Some(w) = self.war.as_mut().filter(|w| !w.folded && w.game.acting().team == w.me && w.game.weapon.timed()) else { return };
         let fuse = if more { w.game.fuse + 1 } else { w.game.fuse.saturating_sub(1) };
         w.keys.fuse = fuse.clamp(*war::FUSES.start(), *war::FUSES.end());
     }
@@ -1108,7 +1108,7 @@ impl App {
         }
         if down {
             // mexeu no jogo: a câmera volta para ele
-            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_G | VK_Z | VK_SHIFT | VK_TAB);
+            w.cam.free &= matches!(vk, VK_SPACE | VK_M | VK_1..=VK_9 | VK_0 | VK_OEM_MINUS | VK_OEM_PLUS | VK_F | VK_V | VK_C | VK_E | VK_G | VK_Z | VK_Q | VK_T | VK_N | VK_B | VK_K | VK_X | VK_L | VK_SHIFT | VK_TAB);
             if w.menu && vk == VK_ESCAPE {
                 w.menu = false;
                 return true;
@@ -1175,8 +1175,9 @@ impl App {
             VK_BACK => k.hop = down,
             VK_SPACE => k.fire = down,
             VK_SHIFT => k.fine = down,
-            // com a granada na mão, 2 muda o pavio
+            // com a granada na mão, 2 muda o pavio (e com a grudenta, Q)
             VK_2 | VK_NUMPAD2 if down && w.game.weapon == war::Weapon::Grenade => k.fuse = w.game.fuse % war::FUSES.end() + 1,
+            VK_Q if down && w.game.weapon == war::Weapon::Sticky => k.fuse = w.game.fuse % war::FUSES.end() + 1,
             VK_1..=VK_9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
             VK_NUMPAD1..=VK_NUMPAD9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
             VK_0 | VK_NUMPAD0 if down => k.weapon = Some(war::Weapon::Jet),
@@ -1188,6 +1189,13 @@ impl App {
             VK_E if down => k.weapon = Some(war::Weapon::Shotgun),
             VK_G if down => k.weapon = Some(war::Weapon::Umbrella),
             VK_Z if down => k.weapon = Some(war::Weapon::Undo),
+            VK_Q if down => k.weapon = Some(war::Weapon::Sticky),
+            VK_T if down => k.weapon = Some(war::Weapon::Mole),
+            VK_N if down => k.weapon = Some(war::Weapon::Mine),
+            VK_B if down => k.weapon = Some(war::Weapon::Stink),
+            VK_K if down => k.weapon = Some(war::Weapon::Pigeon),
+            VK_X if down => k.weapon = Some(war::Weapon::Cooker),
+            VK_L if down => k.weapon = Some(war::Weapon::Swap),
             _ => return false,
         }
         true

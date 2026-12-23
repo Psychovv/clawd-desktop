@@ -2,6 +2,7 @@
 //! o caminho até um lugar em `route`.
 
 use super::blast::{blast_on, in_reach};
+use super::gadgets::{pigeon, POISON, POISON_TURNS};
 use super::shell::{bombs, fly, shot, Flight};
 use super::stunt::Stunt;
 use super::{guns, moves, route, Fighter, Input, Phase, Shell, Thing, War, Weapon, AIM_MAX, AIM_MIN, FUSES, STEP_MS, TALL};
@@ -260,17 +261,23 @@ impl Bot {
     /// Depois do tiro: mergulha o passarinho na hora certa e foge da dinamite.
     fn follow(&self, war: &War) -> Input {
         let mut input = Input::default();
-        let (Some(s), Some(plan)) = (war.shells.first(), self.plan) else { return input };
+        let Some(plan) = self.plan else { return input };
+        let me = war.acting();
+        let mut flee = |from: f32| {
+            let away = -plan.dir;
+            if (me.x - from).abs() < 60.0 && safe_run(war, me, away, 8.0) {
+                input.right = away > 0.0;
+                input.left = !input.right;
+            }
+        };
+        if war.weapon == Weapon::Mine {
+            flee(war.props.last().map_or(me.x, |p| p.x));
+            return input;
+        }
+        let Some(s) = war.shells.first() else { return input };
         match s.weapon {
             Weapon::Bird => input.fire = plan.dive.is_some_and(|at| s.age + STEP_MS >= at),
-            Weapon::Dynamite | Weapon::Grenade => {
-                let me = war.acting();
-                let away = -plan.dir;
-                if (me.x - s.x).abs() < 60.0 && safe_run(war, me, away, 8.0) {
-                    input.right = away > 0.0;
-                    input.left = !input.right;
-                }
-            }
+            Weapon::Dynamite | Weapon::Grenade | Weapon::Sticky | Weapon::Cooker => flee(s.x),
             _ => {}
         }
         input
@@ -344,7 +351,9 @@ impl Bot {
         let mut score = 0.0;
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             let Some((force, dx, _)) = blast_on(f, x, y, r) else { continue };
-            let mut v = (dmg * force).min(f.hp as f32 + 10.0);
+            // o veneno continua tirando depois
+            let later = if weapon == Weapon::Stink && f.poison == 0 { (POISON * POISON_TURNS as i32) as f32 } else { 0.0 };
+            let mut v = (dmg * force + later).min(f.hp as f32 + 10.0);
             if dmg * force >= f.hp as f32 {
                 v += 25.0;
             }
@@ -398,6 +407,42 @@ impl Bot {
                     for (fuse, x, y) in bounces(war, &f, power, self.level != Level::Easy) {
                         keep(Plan { weapon: Weapon::Grenade, dir, aim: f.aim, power, score: Self::worth(war, x, y, Weapon::Grenade), fuse, ..Plan::idle(&me) });
                     }
+                }
+            }
+            // as do Worms que se jogam: menos tentativas, e na dúvida elas ganham da granada
+            for weapon in [Weapon::Sticky, Weapon::Mole, Weapon::Stink, Weapon::Cooker] {
+                if self.level == Level::Easy || !war.has(me.team, weapon) {
+                    continue;
+                }
+                for (a, p) in (0..10).flat_map(|a| (1..=7).map(move |p| (a, p))) {
+                    f.aim = -20.0 + a as f32 * 11.0;
+                    let power = p as f32 / 7.0;
+                    if let Some((x, y)) = land_at(war, &f, weapon, power) {
+                        keep(Plan { weapon, dir, aim: f.aim, power, score: Self::worth(war, x, y, weapon) * 1.25, ..Plan::idle(&me) });
+                    }
+                }
+            }
+            // o pombo desvia do que está no caminho: tenta sair para cima, reto e para baixo
+            if self.level != Level::Easy && war.has(me.team, Weapon::Pigeon) {
+                for foe in war.fighters.iter().filter(|o| o.alive && o.team != me.team) {
+                    for aim in [-10.0, 15.0, 40.0, 65.0, 85.0] {
+                        f.aim = aim;
+                        let goal = (foe.x, foe.y - 5.0);
+                        if let Some((x, y)) = ends_at(war, pigeon(&f, war.active, goal)) {
+                            keep(Plan { weapon: Weapon::Pigeon, dir, aim, target: Some(goal), score: Self::worth(war, x, y, Weapon::Pigeon) * 1.25, ..Plan::idle(&me) });
+                        }
+                    }
+                }
+            }
+            // mina no pé de quem está colado: ela acorda na vez dele
+            if self.level != Level::Easy && war.has(me.team, Weapon::Mine) && safe_run(war, &me, -dir, 45.0) {
+                let (r, dmg) = Thing::Mine.blast();
+                let at = me.x + dir * 5.0;
+                let wakes = war.fighters.iter().any(|o| o.alive && o.team != me.team && (o.x - at).abs() < 11.0 && (o.y - me.y).abs() < 9.0);
+                let others = war.fighters.iter().enumerate().filter(|(i, o)| *i != war.active && o.alive);
+                let hits = others.filter_map(|(_, o)| blast_on(o, at, me.y - 2.0, r).map(|b| dmg * b.0 * if o.team == me.team { -1.4 } else { 0.8 }));
+                if wakes {
+                    keep(Plan { weapon: Weapon::Mine, dir, score: hits.sum(), ..Plan::idle(&me) });
                 }
             }
             // empurrão: vale muito se tem água ou buraco do outro lado
@@ -465,6 +510,10 @@ impl Bot {
 
     /// Erra um pouco, conforme o nível.
     fn sloppy(&mut self, mut p: Plan) -> Plan {
+        if let Some((x, y)) = p.target.filter(|_| p.weapon == Weapon::Pigeon) {
+            let off = if self.level == Level::Hard { 3.0 } else { 11.0 };
+            p.target = Some((x + (self.rng.next() * 2.0 - 1.0) * off, y + (self.rng.next() * 2.0 - 1.0) * off));
+        }
         if !p.weapon.charges() && p.weapon != Weapon::Shotgun {
             return p;
         }
@@ -523,6 +572,8 @@ pub(super) fn land_at(war: &War, f: &Fighter, weapon: Weapon, power: f32) -> Opt
 fn ends_at(war: &War, mut s: Shell) -> Option<(f32, f32)> {
     for _ in 0..800 {
         match fly(&war.world, &war.fighters, &mut s, war.wind) {
+            // grudou, ou parou para apitar: não sai mais dali
+            Flight::On if s.weapon == Weapon::Sticky && s.grounded || s.whistling() => return Some((s.x, s.y)),
             Flight::On => {}
             Flight::Boom => return Some((s.x, s.y)),
             Flight::Gone => return None,

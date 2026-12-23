@@ -35,6 +35,20 @@ pub enum Weapon {
     Umbrella,
     /// Reverter: a terra volta a ser o que era num círculo. A vez continua.
     Undo,
+    /// Granada grudenta: para onde bater, até no teto.
+    Sticky,
+    /// Toupeira: cava no rumo em que caiu e explode lá embaixo.
+    Mole,
+    /// Mina de mão: fica no chão e acorda na próxima vez.
+    Mine,
+    /// Bomba de fedor: envenena quem estiver perto. Só em caixa.
+    Stink,
+    /// Pombo-correio: faz a curva até onde você clicar. Só em caixa.
+    Pigeon,
+    /// Panela de pressão: rola, para, apita e explode. Só em caixa.
+    Cooker,
+    /// Escolher o Clawd: troca quem joga nesta vez. A vez continua.
+    Swap,
     /// Pedaço da bomba tripla (não se escolhe).
     Shard,
     /// Bomba do ataque aéreo (não se escolhe).
@@ -49,7 +63,7 @@ pub enum Weapon {
 }
 
 /// As que dá para escolher, na ordem das teclas.
-pub const WEAPONS: [Weapon; 18] = [
+pub const WEAPONS: [Weapon; 25] = [
     Weapon::Bazooka,
     Weapon::Grenade,
     Weapon::Shove,
@@ -68,6 +82,13 @@ pub const WEAPONS: [Weapon; 18] = [
     Weapon::Shotgun,
     Weapon::Umbrella,
     Weapon::Undo,
+    Weapon::Sticky,
+    Weapon::Mole,
+    Weapon::Mine,
+    Weapon::Stink,
+    Weapon::Pigeon,
+    Weapon::Cooker,
+    Weapon::Swap,
 ];
 
 /// As que não se escolhem; na rede, os números continuam daqui.
@@ -77,10 +98,10 @@ const EXTRAS: [Weapon; 7] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon:
 pub const ENDLESS: u8 = u8::MAX;
 
 /// Com quanto de cada arma um time começa. Zero: só vem em caixa.
-pub(super) const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 0, 2, 1, 1, 0, 2, 2, 0, 2, 2, 1, 3, 2, 2, 0];
+pub(super) const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 0, 1, 1, 1, 0, 2, 2, 0, 2, 2, 1, 3, 1, 2, 0, 1, 1, 1, 0, 0, 0, 1];
 
 /// O peso de cada uma no sorteio das caixas: o que só vem nelas sai mais (menos a estátua, que é rara).
-pub(super) const LOOT: [u8; WEAPONS.len()] = [0, 0, 0, 5, 2, 2, 2, 5, 2, 2, 1, 1, 1, 1, 1, 1, 1, 3];
+pub(super) const LOOT: [u8; WEAPONS.len()] = [0, 0, 0, 5, 2, 2, 2, 5, 2, 2, 1, 1, 1, 1, 1, 1, 1, 3, 2, 2, 2, 5, 3, 2, 1];
 
 impl Weapon {
     pub fn name(self) -> &'static str {
@@ -103,6 +124,13 @@ impl Weapon {
             Weapon::Shotgun => "Espingarda",
             Weapon::Umbrella => "Guarda-chuva",
             Weapon::Undo => "Reverter",
+            Weapon::Sticky => "Granada grudenta",
+            Weapon::Mole => "Toupeira",
+            Weapon::Mine => "Mina de mão",
+            Weapon::Stink => "Bomba de fedor",
+            Weapon::Pigeon => "Pombo-correio",
+            Weapon::Cooker => "Panela de pressão",
+            Weapon::Swap => "Escolher o Clawd",
             Weapon::Ember => "Vulcão",
             Weapon::Snow => "Avalanche",
             Weapon::Rocket => "Foguete",
@@ -128,10 +156,17 @@ impl Weapon {
             Weapon::Wall => "clique perto de você; a vez continua",
             Weapon::Drill => "abre um túnel para onde você mira",
             Weapon::Fan => "segure: escolhe o vento de 3 vezes",
-            Weapon::Rope => "prende e balança; Espaço ou Enter solta",
+            Weapon::Rope => "balança e dobra nas quinas; Espaço solta",
             Weapon::Shotgun => "tiro reto, sem vento; são dois por vez",
             Weapon::Umbrella => "desça devagar, com o vento, até o fim da vez",
             Weapon::Undo => "clique: a terra dali volta a ser como era",
+            Weapon::Sticky => "gruda onde bater; a roda (ou Q) muda o pavio",
+            Weapon::Mole => "cava onde cair; Espaço explode antes",
+            Weapon::Mine => "solta no pé: acorda na próxima vez",
+            Weapon::Stink => "envenena: tira 5 em 3 vezes do time",
+            Weapon::Pigeon => "mire a saída e clique aonde ele vai",
+            Weapon::Cooker => "rola, para, apita e… corra!",
+            Weapon::Swap => "Espaço troca quem joga, antes de andar",
             Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => "",
         }
     }
@@ -152,13 +187,19 @@ impl Weapon {
             Weapon::Ember => (10.0, 20.0),
             Weapon::Snow => (9.0, 16.0),
             Weapon::Rocket => (26.0, 60.0),
+            Weapon::Sticky => (15.0, 40.0),
+            Weapon::Mole => (16.0, 40.0),
+            Weapon::Stink => (20.0, 10.0),
+            Weapon::Pigeon => (14.0, 35.0),
+            Weapon::Cooker => (28.0, 70.0),
+            Weapon::Mine | Weapon::Swap => (0.0, 0.0),
             Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper | Weapon::Train => (0.0, 0.0),
         }
     }
 
     /// Segura para dar força.
     pub fn charges(self) -> bool {
-        matches!(self, Weapon::Bazooka | Weapon::Grenade | Weapon::Bird | Weapon::Triple | Weapon::Fan)
+        matches!(self, Weapon::Bazooka | Weapon::Grenade | Weapon::Bird | Weapon::Triple | Weapon::Fan | Weapon::Sticky | Weapon::Mole | Weapon::Stink | Weapon::Cooker)
     }
 
     /// Número da arma na rede.
@@ -172,12 +213,17 @@ impl Weapon {
 
     /// Precisa de um lugar no mapa (o do mouse).
     pub fn targets(self) -> bool {
-        matches!(self, Weapon::Strike | Weapon::Teleport | Weapon::Statue | Weapon::Wall | Weapon::Undo)
+        matches!(self, Weapon::Strike | Weapon::Teleport | Weapon::Statue | Weapon::Wall | Weapon::Undo | Weapon::Pigeon)
+    }
+
+    /// O pavio se escolhe.
+    pub fn timed(self) -> bool {
+        matches!(self, Weapon::Grenade | Weapon::Sticky)
     }
 
     /// Explode no que encostar.
     pub(super) fn on_contact(self) -> bool {
-        matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard | Weapon::Bomb | Weapon::Statue | Weapon::Ember | Weapon::Rocket)
+        matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard | Weapon::Bomb | Weapon::Statue | Weapon::Ember | Weapon::Rocket | Weapon::Stink | Weapon::Pigeon)
     }
 
     /// Ninguém começa com ela nas regras normais.

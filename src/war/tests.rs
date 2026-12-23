@@ -22,12 +22,12 @@ fn war_world(map: Map, seed: u64) -> std::rc::Rc<World> {
     })
 }
 
-fn none() -> Input {
+pub(super) fn none() -> Input {
     Input::default()
 }
 
 /// Campo liso (chão em y = 200), só com quem o teste puser.
-fn flat() -> War {
+pub(super) fn flat() -> War {
     let mut war = War::new(Map::Isles, 7);
     war.world.land = Land::empty(W, H);
     war.world.land.rect(0, 200, W, H - 200, 1);
@@ -50,13 +50,13 @@ fn flat() -> War {
     war
 }
 
-fn run(war: &mut War, n: usize, input: Input) {
+pub(super) fn run(war: &mut War, n: usize, input: Input) {
     for _ in 0..n {
         war.step(input);
     }
 }
 
-fn until_next_turn(war: &mut War) {
+pub(super) fn until_next_turn(war: &mut War) {
     let turn = war.turn;
     for _ in 0..2000 {
         if war.turn != turn || matches!(war.phase, Phase::Over { .. }) {
@@ -96,8 +96,8 @@ fn the_same_seed_makes_the_same_map() {
 fn a_mine_beeps_and_blows_and_a_barrel_goes_with_the_blast() {
     let mut war = flat();
     war.props = vec![
-        Prop { thing: Thing::Mine, x: 90.0, y: 200.0, vy: 0.0, fuse: None },
-        Prop { thing: Thing::Barrel, x: 108.0, y: 200.0, vy: 0.0, fuse: None },
+        Prop { thing: Thing::Mine, x: 90.0, y: 200.0, vy: 0.0, fuse: None, born: 0 },
+        Prop { thing: Thing::Barrel, x: 108.0, y: 200.0, vy: 0.0, fuse: None, born: 0 },
     ];
     war.fighters[1].x = 400.0;
     run(&mut war, 60, none());
@@ -551,7 +551,7 @@ fn the_cat_bomb_walks_to_the_enemy_and_is_only_one() {
     assert_ne!(war.weapon, Weapon::Cat, "só um por time");
 }
 
-fn throw(war: &mut War, weapon: Weapon, hold: usize) {
+pub(super) fn throw(war: &mut War, weapon: Weapon, hold: usize) {
     run(war, 2, Input { weapon: Some(weapon), ..none() });
     run(war, hold, Input { fire: true, ..none() });
     war.step(none());
@@ -714,7 +714,7 @@ fn every_set_of_rules_makes_a_whole_war() {
 }
 
 /// Usa uma ferramenta (as que não acabam com a vez).
-fn tool(war: &mut War, weapon: Weapon, aim: f32) {
+pub(super) fn tool(war: &mut War, weapon: Weapon, aim: f32) {
     war.fighters[war.active].aim = aim;
     run(war, 2, Input { weapon: Some(weapon), ..none() });
     assert_eq!(war.weapon, weapon);
@@ -983,7 +983,7 @@ fn the_rope_holds_swings_and_lets_go() {
     war.step(Input { fire: true, ..none() });
     assert!(war.rope.is_some());
     assert_eq!(war.ammo[0][Weapon::Rope.slot()], left - 1);
-    // o teto some: cai
+    // o teto some: cai (com quina ou sem)
     war.world.land.rect(0, 100, W, 10, 0);
     for y in 100..110 {
         for x in 0..W {
@@ -1102,7 +1102,7 @@ fn the_sure_shots_wait_for_the_second_round() {
     let mut war = flat();
     for turn in 1..=3 {
         war.turn = turn;
-        for w in [Weapon::Cat, Weapon::Strike, Weapon::Triple, Weapon::Dynamite, Weapon::Teleport] {
+        for w in [Weapon::Cat, Weapon::Strike, Weapon::Triple, Weapon::Dynamite, Weapon::Teleport, Weapon::Mole] {
             assert_eq!(war.has(0, w), turn > 2, "{turn} {w:?}");
         }
         assert!(war.has(0, Weapon::Bazooka) && war.has(0, Weapon::Shotgun));
@@ -1112,7 +1112,7 @@ fn the_sure_shots_wait_for_the_second_round() {
 #[test]
 fn some_weapons_only_come_in_crates_and_they_come_more_often() {
     let mut war = War::new(Map::Isles, 5);
-    let only = [Weapon::Cat, Weapon::Strike, Weapon::Statue, Weapon::Undo];
+    let only = [Weapon::Cat, Weapon::Strike, Weapon::Statue, Weapon::Undo, Weapon::Stink, Weapon::Pigeon, Weapon::Cooker];
     assert!(WEAPONS.iter().all(|w| w.crate_only() == only.contains(w) && (war.ammo[0][w.slot()] == 0) == only.contains(w)));
     let mut seen = [0; WEAPONS.len()];
     for _ in 0..4000 {
@@ -1367,7 +1367,7 @@ fn a_blast_high_on_the_snow_starts_an_avalanche() {
 fn stalactites_hang_until_the_roof_shakes() {
     let mut war = flat();
     war.world.land.rect(0, 80, W, 10, 1);
-    let spike = |x: f32| Prop { thing: Thing::Spike, x, y: 102.0, vy: 0.0, fuse: None };
+    let spike = |x: f32| Prop { thing: Thing::Spike, x, y: 102.0, vy: 0.0, fuse: None, born: 0 };
     war.props = vec![spike(war.fighters[1].x), spike(560.0)];
     run(&mut war, 100, none());
     assert_eq!(war.props.len(), 2);
@@ -1384,7 +1384,7 @@ fn stalactites_hang_until_the_roof_shakes() {
 #[test]
 fn a_hit_rocket_takes_off_and_comes_down_hard() {
     let mut war = flat();
-    war.props = vec![Prop { thing: Thing::Rocket, x: 500.0, y: 200.0, vy: 0.0, fuse: None }];
+    war.props = vec![Prop { thing: Thing::Rocket, x: 500.0, y: 200.0, vy: 0.0, fuse: None, born: 0 }];
     run(&mut war, 60, none());
     assert_eq!(war.props.len(), 1);
     war.explode(490.0, 190.0, 10.0, 5.0);
@@ -1420,7 +1420,7 @@ fn the_boat_floats_up_with_the_tide_and_carries_people() {
     assert_eq!(was, sea - 5);
     let f = &mut war.fighters[0];
     (f.x, f.y, f.grounded) = (x as f32 + 12.0, was as f32, true);
-    war.props = vec![Prop { thing: Thing::Barrel, x: x as f32 - 12.0, y: was as f32, vy: 0.0, fuse: None }];
+    war.props = vec![Prop { thing: Thing::Barrel, x: x as f32 - 12.0, y: was as f32, vy: 0.0, fuse: None, born: 0 }];
     war.sea_goal -= 30.0;
     run(&mut war, 250, none());
     assert_eq!(deck(&war), was - 30);
@@ -1540,4 +1540,90 @@ fn bot_levels() {
     eprintln!("difícil {hard}/30, média de {} turnos, pensar no máximo {slowest} µs", turns / 30);
     eprintln!("tiros por arma: {used:?}");
     assert!(hard > 20);
+}
+
+/// Quanto cada arma rende na mão do computador, quanto dura a partida e quem ganha.
+#[test]
+#[ignore = "estatística: GAMES=200 cargo test --release weapon_stats -- --ignored --nocapture"]
+fn weapon_stats() {
+    #[derive(Default, Clone)]
+    struct Tab {
+        turns: Vec<u32>,
+        first: u32,
+        crates: usize,
+        dead: u32,
+        wet: u32,
+        poison: i32,
+        /// Por arma: usos, estrago nos outros e no próprio time.
+        by: [[i32; 3]; WEAPONS.len()],
+    }
+    fn game(seed: u64, tab: &mut Tab) {
+        let mut war = War::new(MAPS[seed as usize % MAPS.len()], seed);
+        let opener = war.acting().team;
+        let mut bots = [Bot::new(Level::Normal, seed), Bot::new(Level::Normal, seed + 99)];
+        let mut used = None;
+        while !matches!(war.phase, Phase::Over { .. }) {
+            let input = bots[war.acting().team].input(&war);
+            let (was, team, weapon) = (war.phase, war.acting().team, war.weapon);
+            let (turn, crates) = (war.turn, war.crates.len());
+            let before: Vec<_> = war.fighters.iter().map(|f| (f.hp, f.alive, f.poison)).collect();
+            let laid = |war: &War| war.props.iter().filter(|p| p.born > 0).count();
+            let mines = laid(&war);
+            war.step(input);
+            tab.crates += war.crates.len().saturating_sub(crates);
+            if used.is_none() && was != war.phase && war.phase == Phase::Flying || war.barrels > 0 && used.is_none() {
+                used = Some(weapon.slot());
+                tab.by[weapon.slot()][0] += 1;
+            }
+            let boom = laid(&war) < mines;
+            for (f, (hp, alive, poison)) in war.fighters.iter().zip(before) {
+                let lost = hp - f.hp;
+                if alive && !f.alive {
+                    tab.dead += 1;
+                    tab.wet += u32::from(lost > 0);
+                }
+                if lost <= 0 {
+                } else if f.poison < poison {
+                    tab.poison += lost;
+                } else if let Some(w) = if boom { Some(Weapon::Mine.slot()) } else { used } {
+                    let mine = if boom { false } else { f.team == team };
+                    tab.by[w][if mine { 2 } else { 1 }] += lost;
+                }
+            }
+            if war.turn != turn {
+                used = None;
+            }
+        }
+        tab.turns.push(war.turn);
+        tab.first += u32::from(matches!(war.phase, Phase::Over { winner: Some(w), .. } if w == opener));
+    }
+    let games: u64 = std::env::var("GAMES").ok().and_then(|g| g.parse().ok()).unwrap_or(100);
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let tabs: Vec<Tab> = std::thread::scope(|s| {
+        let work = || {
+            let mut tab = Tab::default();
+            loop {
+                let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if seed >= games {
+                    return tab;
+                }
+                game(seed, &mut tab);
+            }
+        };
+        let all: Vec<_> = (0..std::thread::available_parallelism().map_or(2, |n| n.get())).map(|_| s.spawn(work)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut turns: Vec<u32> = tabs.iter().flat_map(|t| t.turns.clone()).collect();
+    turns.sort();
+    let (n, mean) = (turns.len(), turns.iter().sum::<u32>() as f32 / turns.len() as f32);
+    let sum = |f: &dyn Fn(&Tab) -> u32| tabs.iter().map(f).sum::<u32>();
+    eprintln!("{n} partidas: {mean:.1} vezes (de {} a {}), quem começa ganha {}", turns[n / 10], turns[n * 9 / 10], sum(&|t| t.first));
+    eprintln!("caixas por partida {:.1}, na água {} de {}, veneno {}", sum(&|t| t.crates as u32) as f32 / n as f32, sum(&|t| t.wet), sum(&|t| t.dead), sum(&|t| t.poison as u32));
+    for w in WEAPONS {
+        let k = [0, 1, 2].map(|i| tabs.iter().map(|t| t.by[w.slot()][i]).sum::<i32>());
+        if k[0] > 0 {
+            eprintln!("{:<18} {:>5} usos, tira {:>5.1}, em si {:>4.1}", w.name(), k[0], k[1] as f32 / k[0] as f32, k[2] as f32 / k[0] as f32);
+        }
+    }
+    assert!((16.0..32.0).contains(&mean), "a partida ficou curta ou comprida demais");
 }

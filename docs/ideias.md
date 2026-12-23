@@ -90,7 +90,7 @@ aniversários, tchau ao desligar.
 ## Guerra de Clawds
 
 Feito ✅: 3 contra 3 por turnos numa janelinha que recolhe, contra o computador ou um colega. Oito mapas maiores que a
-janela (câmera e minimapa), quinze armas (com menu), caixas de paraquedas, minas e barris, ranking na aba Guerra e seis skins. Regras da partida,
+janela (câmera e minimapa), 25 armas (com menu), caixas de paraquedas, minas e barris, ranking na aba Guerra e seis skins. Regras da partida,
 nomes e falas dos Clawds, corda, parede, furadeira, ventilador e mapa do dia com placar da equipe.
 
 Próximos passos:

@@ -81,7 +81,7 @@ impl War {
                 }
                 Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal => continue,
             };
-            self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None });
+            self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None, born: 0 });
         }
     }
 

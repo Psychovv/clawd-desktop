@@ -1,7 +1,7 @@
 //! Os tiros no ar: como cada um sai, voa, quica, rola e onde acaba.
 
 use super::body::step_along;
-use super::{guns, wild, Fighter, Fx, Input, War, Weapon, World, DT, HALF, JUMP_VY, STEP_MS, TALL};
+use super::{gadgets, guns, wild, Fighter, Fx, Input, War, Weapon, World, DT, HALF, JUMP_VY, STEP_MS, TALL};
 use crate::geom::clamp;
 
 /// Pavio do gatinho e da dinamite.
@@ -29,11 +29,18 @@ pub struct Shell {
     pub hits: u8,
     /// Com que idade explode, se for de pavio (ms).
     pub fuse: u64,
+    /// Aonde o pombo vai.
+    pub goal: (f32, f32),
 }
 
 impl Shell {
     pub(crate) fn new(weapon: Weapon, x: f32, owner: usize) -> Shell {
-        Shell { weapon, x, y: 0.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false, hits: 0, fuse: if weapon == Weapon::Dynamite { DYNAMITE_MS } else { guns::FUSE as u64 * 1000 } }
+        let fuse = match weapon {
+            Weapon::Dynamite => DYNAMITE_MS,
+            Weapon::Cooker => gadgets::COOKER_MS,
+            _ => guns::FUSE as u64 * 1000,
+        };
+        Shell { weapon, x, y: 0.0, vx: 0.0, vy: 0.0, age: 0, owner, dive: false, grounded: false, hits: 0, fuse, goal: (0.0, 0.0) }
     }
 
     pub(super) fn dive(&mut self) {
@@ -67,10 +74,10 @@ impl War {
             }
             let mut s = self.shells[i].clone();
             let mut end = fly(&self.world, &self.fighters, &mut s, self.wind);
-            // apertar de novo: o gatinho explode na hora, o passarinho mergulha
+            // apertar de novo: o gatinho e a toupeira explodem na hora, o passarinho mergulha
             if s.age > 200 && input.fire && self.armed && end == Flight::On {
                 match s.weapon {
-                    Weapon::Cat => end = Flight::Boom,
+                    Weapon::Cat | Weapon::Mole => end = Flight::Boom,
                     Weapon::Bird => s.dive(),
                     _ => {}
                 }
@@ -82,6 +89,7 @@ impl War {
             }
             match end {
                 Flight::On => {
+                    self.burrow(&s);
                     self.shells[i] = s;
                     i += 1;
                 }
@@ -94,7 +102,12 @@ impl War {
                         continue;
                     }
                     let (r, dmg) = s.weapon.blast();
-                    self.explode(s.x, s.y, r, dmg * self.power(s.weapon));
+                    let dmg = dmg * self.power(s.weapon);
+                    if s.weapon == Weapon::Stink {
+                        self.reek(s.x, s.y, r, dmg);
+                        continue;
+                    }
+                    self.explode(s.x, s.y, r, dmg);
                     if s.weapon == Weapon::Statue && s.hits < STATUE_HITS {
                         // pula e cai de novo, cada vez mais fundo
                         s.hits += 1;
@@ -201,7 +214,17 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
         return if world.outside(s.x, s.y) { Flight::Gone } else { Flight::On };
     }
 
-    // batendo asas, o passarinho cai devagar
+    if s.weapon == Weapon::Mole {
+        return gadgets::tunnel(world, s, touches);
+    }
+    if s.weapon == Weapon::Sticky && s.grounded {
+        let near = |d: i32| (-d..=d).any(|dx| (-d..=d).any(|dy| hit(s.x + dx as f32, s.y + dy as f32)));
+        if near(2) {
+            return if s.age >= s.fuse { Flight::Boom } else { Flight::On };
+        }
+        // a terra em que ela grudou se foi
+        s.grounded = false;
+    }
     if s.weapon == Weapon::Paper {
         // vai planando até o lugar dela
         (s.x, s.y) = (s.x + s.vx * DT, s.y + s.vy * DT);
@@ -213,8 +236,15 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
     if s.weapon == Weapon::Rocket && s.age < wild::ROCKET_MS {
         s.vy = wild::thrust(s.vy) - world.gravity * DT;
     }
-    s.vy += world.gravity * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
-    if matches!(s.weapon, Weapon::Bazooka | Weapon::Triple) {
+    if s.weapon == Weapon::Pigeon {
+        if gadgets::steer(s) {
+            return Flight::Boom;
+        }
+    } else {
+        // batendo asas, o passarinho cai devagar
+        s.vy += world.gravity * DT * if s.weapon == Weapon::Bird && !s.dive { 0.5 } else { 1.0 };
+    }
+    if matches!(s.weapon, Weapon::Bazooka | Weapon::Triple | Weapon::Stink) {
         s.vx += wind * world.gust * 95.0 * DT;
     } else if s.weapon == Weapon::Bomb {
         s.vx += wind * world.gust * 45.0 * DT;
@@ -235,16 +265,26 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
         // granada: quica no que encontrar
         let (side, floor) = (hit(x, s.y), hit(s.x, y));
         if side || floor || hit(x, y) {
+            if s.weapon == Weapon::Sticky {
+                (s.vx, s.vy, s.grounded) = (0.0, 0.0, true);
+                break;
+            }
+            // a panela é pesada
+            let heavy = if s.weapon == Weapon::Cooker { 0.7 } else { 1.0 };
             if side || !floor {
-                s.vx *= -0.45;
+                s.vx *= -0.45 * heavy;
             } else {
-                s.vx *= 0.7;
+                s.vx *= 0.7 * heavy;
             }
             if floor || !side {
-                s.vy *= -0.45;
+                s.vy *= -0.45 * heavy;
             }
             if s.vy.abs() < 14.0 {
                 s.vy = 0.0;
+            }
+            if s.weapon == Weapon::Cooker && !s.grounded && s.vy == 0.0 && s.vx.abs() < 8.0 {
+                // parou: agora apita
+                (s.vx, s.grounded, s.fuse) = (0.0, true, s.age + super::WHISTLE_MS);
             }
             break;
         }

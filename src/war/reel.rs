@@ -62,6 +62,8 @@ pub struct Reel {
     now: Option<Take>,
     turn: u32,
     weapon: Option<Weapon>,
+    /// Quem usou (o Escolher o Clawd troca no meio da vez).
+    who: usize,
     /// O mapa começou a aprontar: o que vem agora não é obra de quem jogou.
     wild: bool,
     settled: bool,
@@ -99,7 +101,7 @@ impl Reel {
         if let Some(t) = self.now.as_mut() {
             let at = t.frames.len();
             if self.weapon.is_none() && (war.phase == Phase::Flying || war.half_done()) {
-                self.weapon = Some(war.weapon);
+                (self.weapon, self.who) = (Some(war.weapon), war.active);
                 t.shot = at;
                 t.last = at;
             }
@@ -124,7 +126,7 @@ impl Reel {
     /// A vez acabou: faz as contas e guarda, se foi a melhor.
     fn wrap(&mut self, war: &War) {
         let Some(take) = self.now.take() else { return };
-        let who = take.start.active;
+        let who = if self.weapon.is_some() { self.who } else { take.start.active };
         let team = take.start.acting().team;
         let mut feat = Feat { who, weapon: self.weapon.unwrap_or(Weapon::Bazooka), dealt: 0, own: 0, kills: 0 };
         for (a, b) in take.start.fighters.iter().zip(&war.fighters).filter(|(a, _)| a.alive) {
@@ -143,7 +145,7 @@ impl Reel {
         let s = &mut self.stats;
         s.dealt[team] += feat.dealt;
         s.kills[team] += feat.kills;
-        if self.weapon.is_some_and(|w| w != Weapon::Teleport) {
+        if self.weapon.is_some_and(|w| !matches!(w, Weapon::Teleport | Weapon::Mine)) {
             s.shots[team] += 1;
             s.hits[team] += u32::from(feat.dealt > 0);
         }
