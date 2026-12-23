@@ -719,6 +719,15 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     if m == warmap::VINE {
         return th.rope;
     }
+    if m == warmap::TENT {
+        // lona listrada, na sombra
+        return if x.rem_euclid(44) < 22 { warmap::COLORS[m as usize] } else { 0xffa8927f };
+    }
+    if m == warmap::PLANKS {
+        let row = y.div_euclid(6);
+        let seam = y.rem_euclid(6) == 0 || (x + (row & 1) * 15).rem_euclid(30) == 0;
+        return if seam || speck(x / 2, y / 2) % 13 == 0 { 0xff3b2a20 } else { warmap::COLORS[m as usize] };
+    }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
     }
@@ -822,6 +831,8 @@ fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
         // folhas e papeizinhos: também mostram o vento
         Map::Isles => (9, 0xd06fce58, 0.0, 9.0),
         Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
+        // confete
+        Map::Park => (12, 0xd0f27fb2, 0.0, 11.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);
