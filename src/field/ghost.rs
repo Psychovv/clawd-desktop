@@ -2,7 +2,7 @@
 //! O palhaço é só desenho: nasce do que os dois PCs já sabem (o turno e o trem) e não passa pela rede.
 
 use crate::canvas::Canvas;
-use crate::war::{Shell, War};
+use crate::war::{Phase, Shell, War};
 use crate::warmap::Car;
 
 
@@ -33,6 +33,21 @@ pub(super) fn train(c: &mut Canvas, war: &War, train: &Shell, s: i32) {
                     c.fill((x + dx) * s, (y + dy) * s, (x + dx + 1) * s, (y + dy + 1) * s, color);
                 }
             }
+        }
+    }
+}
+
+/// Na vez do trem, luzinhas correm pelo trilho, no sentido em que ele vem.
+pub(super) fn alarm(c: &mut Canvas, war: &War, s: i32) {
+    if war.train_in() != Some(1) || !matches!(war.phase, Phase::Turn { .. }) {
+        return;
+    }
+    let step = (war.now / 90) as usize;
+    for (i, (x, y)) in war.world.land.rail.dots.iter().enumerate().step_by(8) {
+        let on = (i / 8 + 1_000_000 - step % 1_000_000) % 6;
+        if on < 2 {
+            let color = if on == 0 { 0xfffff0a0 } else { 0xffff5040 };
+            c.fill((x - 1) * s, (y + 1) * s, (x + 1) * s, (y + 3) * s, color);
         }
     }
 }

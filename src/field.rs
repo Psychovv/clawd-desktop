@@ -655,8 +655,9 @@ impl Field {
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
-        if let Some(train) = war.train() {
-            ghost::train(c, war, train, s);
+        match war.train() {
+            Some(train) => ghost::train(c, war, train, s),
+            None => ghost::alarm(c, war, s),
         }
         for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite)) {
             // quanto falta para o pavio acabar
