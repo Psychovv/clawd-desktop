@@ -380,8 +380,8 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 
 | Mapa | O que muda |
 | --- | --- |
-| **Ilhas** | praia, coqueiros, pontes de corda e ilhotas; num canal tem um **barco que sobe com a maré**, levando quem estiver em cima |
-| **Caverna** | tem teto (sem ataque aéreo) e quase não venta; uma rampa liga os dois andares e as **estalactites caem** quando algo explode perto (25 de dano) |
+| **Ilhas** | picos com gancho, chapadas, grutas e uma ponte de corda lá no alto. O **barco sobe com a maré**, no canal ou embaixo de um arco, levando quem estiver em cima. Tem um Clawd de pedra: dá para subir nele |
+| **Caverna** | tem teto (sem ataque aéreo) e quase não venta. Cada ala sai de um jeito: bolsões, rampa, degraus ou galerias em zigue-zague, com um salão, um monte ou um poço no meio. As **estalactites caem** quando algo explode perto (25 de dano) |
 | **Neve** | gelo: quem é jogado escorrega longe. Tem cavernas, e explosão no alto do morro vira **avalanche** |
 | **Deserto** | muito vento, areia movediça embaixo, pirâmide com corredores e **cactos que espetam** (8 de dano) |
 | **Lua** | metade da gravidade e nenhum vento. O **foguete** decola se levar uma explosão, e cai explodindo |
@@ -403,8 +403,9 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
   completa com outras.
 
 - Ninguém nasce preso, e os dois times começam mais ou menos na mesma altura.
-- Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Degraus em zigue-zague levam a algumas das
-  ilhotas e prateleiras; para as outras, corda, mochila ou teleporte.
+- Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Em **Ilhas** e **Caverna**, quem cai acha o
+  caminho de volta: todo pico tem um lado por onde se sobe andando. Nos outros, degraus em zigue-zague levam a algumas das
+  ilhotas e prateleiras; para as demais, corda, mochila ou teleporte.
 
 | Tecla | O quê |
 | --- | --- |

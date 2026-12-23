@@ -3347,6 +3347,29 @@ mod tests {
 
     /// Os dois times começam na mesma altura, em média.
     #[test]
+    fn nobody_is_born_on_top_of_another() {
+        std::thread::scope(|all| {
+            for part in 0..4 {
+                all.spawn(move || {
+                    for map in crate::warmap::PLACES {
+                        for seed in (0..24).filter(|s| s % 4 == part) {
+                            for size in 0..3 {
+                                let war = War::with_rules(map, seed, Rules::from_picks([size, 1, 1, 1, 1, 0]));
+                                for (i, a) in war.fighters.iter().enumerate() {
+                                    for b in &war.fighters[i + 1..] {
+                                        let far = (a.x - b.x).hypot(a.y - b.y);
+                                        assert!(far >= 12.0, "{map:?} semente {seed}, {} por time: {} e {} a {far} px", war.fighters.len() / 2, a.name, b.name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
     fn teams_start_level() {
         for map in MAPS {
             for seed in 0..10 {

@@ -5,6 +5,7 @@
 //! terreno, pixel por pixel, a partir da mesma semente.
 
 pub mod desk;
+mod mass;
 
 pub use desk::Pane;
 
@@ -329,6 +330,25 @@ impl Dice {
         a + (self.rng.next() * (b - a + 1) as f32) as i32
     }
 
+    /// Manchas suaves (-1..1) de uns `period` pixels.
+    fn grain(&self, x: i32, y: i32, period: i32, k: u32) -> f32 {
+        let spot = |ix: i32, iy: i32| {
+            let mut h = (ix as u32).wrapping_mul(0x9e37_79b1) ^ (iy as u32).wrapping_mul(0x27d4_eb2f) ^ self.salt.wrapping_add(k.wrapping_mul(0x85eb_ca6b));
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2c1b_3c6d);
+            h ^= h >> 12;
+            h = h.wrapping_mul(0x297a_2d39);
+            ((h ^ (h >> 15)) & 0xffff) as f32 / 32767.5 - 1.0
+        };
+        let ease = |v: i32| {
+            let t = (v % period) as f32 / period as f32;
+            t * t * (3.0 - 2.0 * t)
+        };
+        let (ix, iy, tx, ty) = (x / period, y / period, ease(x), ease(y));
+        let row = |iy: i32| spot(ix, iy) * (1.0 - tx) + spot(ix + 1, iy) * tx;
+        row(iy) * (1.0 - ty) + row(iy + 1) * ty
+    }
+
     /// Onda suave (-1..1) que muda a cada `period` pixels.
     fn wave(&self, x: f32, period: f32, k: u32) -> f32 {
         let hash = |i: i32| {
@@ -401,8 +421,8 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
     let mut land = Land::empty(W, H);
     let mut d = Dice { rng: Rng::new(seed ^ 0x3a9_u64.wrapping_mul(map.code() as u64 + 1)), salt: seed as u32 ^ (seed >> 32) as u32 };
     match map {
-        Map::Isles => isles(&mut land, &mut d),
-        Map::Cave => cave(&mut land, &mut d),
+        Map::Isles => mass::isles(&mut land, &mut d),
+        Map::Cave => mass::cave(&mut land, &mut d),
         Map::Snow => snow(&mut land, &mut d),
         Map::Desert => desert(&mut land, &mut d),
         Map::Moon => moon(&mut land, &mut d),
@@ -410,6 +430,9 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Office => office(&mut land, &mut d),
         Map::Volcano => volcano(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
+    }
+    if matches!(map, Map::Isles | Map::Cave) {
+        mass::tidy(&mut land);
     }
     land
 }
@@ -451,17 +474,6 @@ fn burrow(land: &mut Land, x: i32, y: i32) {
 fn summit(land: &Land, a: i32, b: i32) -> (i32, i32) {
     let ground = |x: i32| (0..land.h).rev().find(|&y| land.mat(x, y) != GROUND).map_or(0, |y| y + 1);
     (a..b).map(|x| (x, ground(x))).min_by_key(|&(x, y)| (y, (x - (a + b) / 2).abs())).unwrap_or((a, land.h))
-}
-
-/// Alarga o canal em `cut`, com a beirada redonda.
-fn widen(land: &mut Land, cut: i32, half: i32) {
-    for x in cut - half - 24..=cut + half + 24 {
-        let shore = (x - cut).abs() - half;
-        let keep = clamp(shore as f32 / 24.0, 0.0, 1.0).sqrt();
-        let Some(top) = land.top(x) else { continue };
-        let top = land.h - ((land.h - top) as f32 * keep) as i32;
-        land.rect(x, 0, 1, top, 0);
-    }
 }
 
 /// Um degrau solto com o meio em (x, y).
@@ -618,20 +630,6 @@ fn wide_spot(land: &Land, d: &mut Dice, half: i32) -> Option<(i32, i32)> {
     })
 }
 
-/// Ponte de madeira de um lado ao outro de cada canal.
-fn bridge(land: &mut Land, cut: i32) {
-    let (Some(a), Some(b)) = (land.top(cut - 24), land.top(cut + 24)) else { return };
-    for i in 0..=48 {
-        // a corda cede no meio
-        let y = a + (b - a) * i / 48 + 6 * i * (48 - i) / 576;
-        land.rect(cut - 24 + i, y, 1, 3, WOOD);
-        if i % 12 == 0 {
-            land.fill_air(cut - 24 + i, y - 8, 1, 8, VINE);
-        }
-        land.fill_air(cut - 24 + i, y - 8 + i % 2, 1, 1, VINE);
-    }
-}
-
 /// Barco com a linha da água em `sea`.
 fn boat(land: &mut Land, cx: i32, sea: i32) {
     for k in 0..9 {
@@ -641,100 +639,6 @@ fn boat(land: &mut Land, cx: i32, sea: i32) {
     land.rect(cx, sea - 33, 1, 28, VINE);
     for k in 0..18 {
         land.rect(cx + 1, sea - 32 + k, 1 + k * 3 / 4, 1, SAIL);
-    }
-}
-
-fn isles(land: &mut Land, d: &mut Dice) {
-    let cuts = hills(land, d, 3, |d, x| 108.0 + 46.0 * d.wave(x, 95.0, 1) + 16.0 * d.wave(x, 31.0, 2));
-    // um canal largo, com um barco; nos outros, ponte
-    let pick = d.int(0, 2) as usize;
-    widen(land, cuts[pick], 31);
-    cuts.iter().enumerate().filter(|(i, _)| *i != pick).for_each(|(_, cut)| bridge(land, *cut));
-    land.spots.push((Spot::Boat, cuts[pick], H - SEA));
-    let (x, y) = summit(land, cuts[1 - pick / 2] + 60, cuts[1 - pick / 2] + 180);
-    burrow(land, x, y + 32);
-    floating(land, d, 6, (96, 168), GROUND);
-    for (i, (x, y)) in spots(land, d, 7).into_iter().enumerate() {
-        if i == 3 {
-            // cabana
-            land.rect(x - 13, y - 15, 26, 18, WOOD);
-            land.rect(x - 4, y - 11, 8, 11, 0);
-            land.peak(x, y - 26, 18, 12, LEAF);
-            continue;
-        }
-        // coqueiro meio torto
-        let (tall, lean) = (d.int(20, 32), d.int(-5, 5));
-        for i in 0..tall {
-            land.rect(x + lean * i / tall, y + 2 - i, 3, 1, WOOD);
-        }
-        let (tx, ty) = (x + lean + 1, y + 2 - tall);
-        land.oval(tx, ty, 13, 3, LEAF);
-        land.oval(tx - 9, ty + 3, 4, 4, LEAF);
-        land.oval(tx + 9, ty + 3, 4, 4, LEAF);
-        land.oval(tx, ty - 3, 6, 3, LEAF);
-    }
-}
-
-fn cave(land: &mut Land, d: &mut Dice) {
-    land.rect(0, 0, W, H, GROUND);
-    // dois andares de galerias, ligados por poços
-    for x in 14..W - 14 {
-        let xf = x as f32;
-        let roof = 44.0 + 16.0 * d.wave(xf, 70.0, 1) + 9.0 * d.wave(xf, 17.0, 2);
-        let mid = 158.0 + 20.0 * d.wave(xf, 110.0, 3) + 5.0 * d.wave(xf, 23.0, 4);
-        let low = 196.0 + 18.0 * d.wave(xf, 120.0, 5) + 9.0 * d.wave(xf, 19.0, 6);
-        let floor = 300.0 + 24.0 * d.wave(xf, 100.0, 7) + 5.0 * d.wave(xf, 29.0, 8);
-        land.rect(x, roof as i32, 1, (mid - roof) as i32, 0);
-        land.rect(x, low as i32, 1, (floor - low) as i32, 0);
-    }
-    for i in 0..4 {
-        let x = W * (2 * i + 1) / 8 + d.int(-50, 50);
-        let half = d.int(17, 26);
-        land.rect(x - half, 130, 2 * half, 100, 0);
-        // um degrau no meio do poço
-        land.rect(x - 9, 190 + d.int(-8, 8), 18, 5, WOOD);
-    }
-    // lagos no fundo
-    for i in 0..3 {
-        let x = W * (2 * i + 1) / 6 + d.int(-60, 60);
-        land.isle(x, 270, d.int(26, 40), 100, 0);
-    }
-    // na ponta, um trilho sobe da galeria de baixo para a de cima
-    let left = d.rng.chance(0.5);
-    let side = |x: i32| if left { x } else { W - 1 - x };
-    let foot = (150..340).rev().find(|&y| !land.at(side(196), y)).map_or(300, |y| y + 1);
-    for x in 22..196 {
-        let y = 176 + (foot - 176) * (x - 22) / 174;
-        land.rect(side(x), y - 30, 1, 30, 0);
-        land.rect(side(x), y, 1, 26, GROUND);
-        land.rect(side(x), y, 1, 1, METAL);
-        if x % 7 < 3 {
-            land.rect(side(x), y + 1, 1, 2, WOOD);
-        }
-    }
-    // estalactites no teto e escoras de mina
-    for i in 0..9 {
-        let x = 60 + i * 100 + d.int(-20, 20);
-        if let Some(y) = (30..120).find(|&y| land.at(x, y - 1) && !land.at(x, y)) {
-            let long = d.int(7, 15);
-            // umas soltas (caem), outras cravadas
-            if i % 2 == 0 {
-                land.spots.push((Spot::Spike, x, y));
-                continue;
-            }
-            for k in 0..long {
-                let half = (15 - k) / 5;
-                land.rect(x - half, y + k - 2, 2 * half + 1, 1, BLUE);
-            }
-        }
-    }
-    for i in 0..4 {
-        let x = 150 + i * 210 + d.int(-30, 30);
-        if let Some(y) = (215..340).find(|&y| land.at(x, y) && !land.at(x, y - 1)) {
-            land.rect(x - 16, y - 34, 32, 4, WOOD);
-            land.rect(x - 14, y - 30, 3, 32, WOOD);
-            land.rect(x + 11, y - 30, 3, 32, WOOD);
-        }
     }
 }
 
@@ -1049,6 +953,33 @@ mod tests {
                 (wide, worst) = (wide + w, worst.min(w));
             }
             println!("{:<11} ligado: média {} pior {} | gerar: média {:.0} ms pior {:.0} ms", map.name(), wide / 24, worst, ms / 24.0, slow);
+        }
+    }
+
+    /// Quem cai acha o caminho de volta: do quarto mais baixo do chão, andando e pulando, se chega a
+    /// quase todo o quarto mais alto.
+    #[test]
+    fn a_fall_costs_turns_but_not_the_game() {
+        let climb = |map: Map, seed: u64| {
+            let p = Paths::new(&generate(map, seed), H - SEA, map.gravity());
+            let mut ys: Vec<i32> = p.spots.iter().map(|s| s.1).collect();
+            ys.sort();
+            let (high, low) = (ys[ys.len() / 4], ys[ys.len() * 3 / 4]);
+            let (mut all, mut got) = (0, 0);
+            for i in (0..p.spots.len()).filter(|&i| p.spots[i].1 >= low).step_by(61) {
+                let there = p.reach(i);
+                all += p.spots.iter().filter(|s| s.1 <= high).count();
+                got += p.spots.iter().zip(&there).filter(|(s, on)| s.1 <= high && **on).count();
+            }
+            got * 100 / all
+        };
+        for map in [Map::Isles, Map::Cave] {
+            let all: Vec<usize> = std::thread::scope(|s| {
+                let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
+                jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+            });
+            let mean = all.iter().sum::<usize>() / all.len();
+            assert!(mean >= 85 && all.iter().all(|c| *c >= 55), "{map:?}: média {mean}, {all:?}");
         }
     }
 }

@@ -263,24 +263,52 @@ impl War {
     /// times ficam na mesma altura, em média.
     pub(super) fn starts(&mut self, lanes: &[(f32, f32)]) -> Vec<Option<(f32, f32)>> {
         let paths = Paths::new(&self.world.land, self.world.sea as i32, self.world.lift());
-        let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| self.world.support(x as f32 + d, y as f32)) && (y as f32) < self.world.sea - 26.0;
+        // na ladeira pode; na beira de um buraco, não
+        let ledge = |x: f32, y: i32| (-7..=7).any(|k| self.world.support(x, (y + k) as f32));
+        let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| ledge(x as f32 + d, y)) && (y as f32) < self.world.sea - 26.0;
         let good: Vec<(f32, f32)> =
             paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
-        let places: Vec<Vec<(f32, f32)>> = lanes.iter().map(|&(a, b)| good.iter().copied().filter(|p| (a..b).contains(&p.0)).collect()).collect();
+        let places: Vec<Vec<(f32, f32)>> = lanes
+            .iter()
+            .map(|&(a, b)| {
+                let here: Vec<(f32, f32)> = good.iter().copied().filter(|p| (a..b).contains(&p.0)).collect();
+                if !here.is_empty() {
+                    return here;
+                }
+                // faixa só de encosta ou de água: os lugares bons mais perto
+                let off = |p: &(f32, f32)| (p.0 - (a + b) / 2.0).abs();
+                let near = good.iter().map(off).fold(f32::MAX, f32::min);
+                good.iter().copied().filter(|p| off(p) < near + 90.0).collect()
+            })
+            .collect();
         let half = lanes.len() / 2;
-        let mut best = (f32::MAX, vec![None; lanes.len()]);
-        for _ in 0..40 {
-            let picks: Vec<Option<(f32, f32)>> =
-                places.iter().map(|list| (!list.is_empty()).then(|| list[((self.rng.next() * list.len() as f32) as usize).min(list.len() - 1)])).collect();
-            let mean = |team: &[Option<(f32, f32)>]| team.iter().flatten().map(|p| p.1).sum::<f32>() / half as f32;
-            let gap = (mean(&picks[..half]) - mean(&picks[half..])).abs();
-            if gap < best.0 {
-                best = (gap, picks);
+        let mean = |team: &[Option<(f32, f32)>]| team.iter().flatten().map(|p| p.1).sum::<f32>() / half as f32;
+        // quanto o sorteio está ruim: diferença de altura entre os times e gente colada
+        let gap = |all: &[Option<(f32, f32)>]| {
+            let put: Vec<(f32, f32)> = all.iter().flatten().copied().collect();
+            let close = put.iter().enumerate().map(|(i, a)| put[i + 1..].iter().filter(|b| (a.0 - b.0).hypot(a.1 - b.1) < 30.0).count()).sum::<usize>();
+            (mean(&all[..half]) - mean(&all[half..])).abs() + close as f32 * 1000.0
+        };
+        let mut pick = |list: &[(f32, f32)]| (!list.is_empty()).then(|| list[((self.rng.next() * list.len() as f32) as usize).min(list.len() - 1)]);
+        let mut best: Vec<_> = places.iter().map(|list| pick(list)).collect();
+        // troca o lugar de um de cada vez, enquanto isso aproximar as alturas; se empacar, recomeça
+        for _ in 0..12 {
+            let mut now: Vec<_> = places.iter().map(|list| pick(list)).collect();
+            for k in 0..60 {
+                let i = k % lanes.len();
+                let old = (now[i], gap(&now));
+                now[i] = pick(&places[i]);
+                if gap(&now) > old.1 {
+                    now[i] = old.0;
+                }
             }
-            if gap < 12.0 {
+            if gap(&now) < gap(&best) {
+                best = now;
+            }
+            if gap(&best) < 12.0 {
                 break;
             }
         }
-        best.1
+        best
     }
 }
