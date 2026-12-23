@@ -23,8 +23,11 @@ mod shell;
 mod stunt;
 #[cfg(test)]
 mod tests;
+mod things;
 mod tools;
 mod train;
+mod trigger;
+mod turns;
 mod wild;
 
 pub use arms::{Weapon, ENDLESS, WEAPONS};
@@ -35,10 +38,11 @@ pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
 pub use rules::{Rules, Twist, RULES};
 pub use shell::Shell;
+pub use things::{Crate, Loot, Prop, Thing, HEAL};
 pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
+pub use trigger::JET_FUEL;
 pub use wild::{CLOSE, UNDO};
 
-use arms::{AMMO, LOOT};
 use blast::{blast_on, in_reach};
 use news::Tally;
 use shell::{bombs, fly, shot, Flight};
@@ -56,14 +60,6 @@ pub(crate) const DT: f32 = STEP_MS as f32 / 1000.0;
 pub const MAX_TEAM: usize = 4;
 /// Quanto a faixa do começo do turno fica na tela.
 pub const BANNER_MS: u64 = 1600;
-/// Resultado na tela antes do replay e do resumo.
-const END_MS: u64 = 2200;
-/// Depois de tudo parar, quanto espera até o próximo turno.
-const CALM_MS: u64 = 700;
-/// E um pouco mais quando alguém tem algo a dizer.
-const TALK_MS: u64 = 600;
-/// Ninguém para quieto por esse tempo: segue o jogo assim mesmo.
-const SETTLE_MAX_MS: u64 = 9000;
 
 pub(crate) const GRAVITY: f32 = 320.0;
 pub(crate) const JUMP_VX: f32 = 62.0;
@@ -77,25 +73,11 @@ pub const TALL: i32 = 9;
 pub(crate) const SAFE_FALL: f32 = 250.0;
 /// Força cheia de quem atira.
 const SHOT: f32 = 500.0;
-const CHARGE_MS: f32 = 1300.0;
 const AIM_SPEED: f32 = 75.0;
 pub const AIM_MIN: f32 = -75.0;
 pub const AIM_MAX: f32 = 88.0;
-/// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
-const CRATE_CHANCE: f32 = 0.75;
-const MAX_CRATES: usize = 3;
-const PARACHUTE: f32 = 48.0;
-pub const HEAL: i32 = 30;
 /// Quanto o mar cobre embaixo, no começo.
 const SEA: f32 = warmap::SEA as f32;
-/// Mochila a jato: segundos de combustível.
-pub const JET_FUEL: f32 = 3.2;
-/// Minas e barris por mapa.
-/// (num mapa de tamanho comum; nos maiores, mais)
-const MINES: usize = 4;
-const BARRELS: usize = 4;
-/// A mina apita antes de explodir.
-const MINE_MS: u64 = 1300;
 /// Perto do topo do mapa ninguém nasce.
 const HEADROOM: f32 = 24.0;
 
@@ -125,54 +107,6 @@ pub struct Input {
     pub fuse: u8,
     /// Onde o mouse está no mapa.
     pub target: Option<(f32, f32)>,
-}
-
-/// Coisas do mapa que explodem.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Thing {
-    /// Explode quando uma explosão pega nele.
-    Barrel,
-    /// Apita quando alguém chega perto e explode logo depois.
-    Mine,
-    /// Estalactite: pendurada até uma explosão balançar. O `y` é a ponta.
-    Spike,
-    /// Foguete pousado: atingido, decola e cai explodindo.
-    Rocket,
-}
-
-impl Thing {
-    /// Raio e dano de quem explode sozinho.
-    fn blast(self) -> (f32, f32) {
-        if self == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Prop {
-    pub thing: Thing,
-    pub x: f32,
-    pub y: f32,
-    pub vy: f32,
-    /// Mina apitando: quanto falta (ms).
-    pub fuse: Option<u64>,
-}
-
-/// O que vem na caixa.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Loot {
-    Health,
-    Weapon(Weapon),
-    Boost(Boost),
-}
-
-/// Caixa que cai de paraquedas: quem encosta leva; se explodirem, ela explode junto.
-#[derive(Clone, Copy, Debug)]
-pub struct Crate {
-    pub x: f32,
-    /// Linha de baixo da caixa.
-    pub y: f32,
-    pub loot: Loot,
-    pub grounded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -431,29 +365,6 @@ impl War {
         }
     }
 
-    /// Espalha as minas e os barris, longe de quem acabou de nascer.
-    fn scatter(&mut self) {
-        let w = self.world.land.w as f32;
-        let more = (self.world.land.w / 480 - 2).max(0) as usize;
-        let mines = MINES + more;
-        for i in 0..mines + BARRELS + more {
-            let thing = if i < mines { Thing::Mine } else { Thing::Barrel };
-            for _ in 0..30 {
-                let x = (w * (0.05 + 0.9 * self.rng.next())).round();
-                let tops = self.standing(x);
-                if tops.is_empty() {
-                    continue;
-                }
-                let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
-                let near = |ox: f32, oy: f32, d: f32| (ox - x).hypot(oy - y) < d;
-                if !self.fighters.iter().any(|f| near(f.x, f.y, 44.0)) && !self.props.iter().any(|p| near(p.x, p.y, 40.0)) {
-                    self.props.push(Prop { thing, x, y, vy: 0.0, fuse: None });
-                    break;
-                }
-            }
-        }
-    }
-
     /// Alturas onde dá para ficar em pé na coluna `x`.
     fn standing(&self, x: f32) -> Vec<f32> {
         (HEADROOM as i32..self.world.sea as i32 - 3)
@@ -477,204 +388,6 @@ impl War {
 
     pub fn acting(&self) -> &Fighter {
         &self.fighters[self.active]
-    }
-
-    /// O resultado já ficou tempo bastante na tela?
-    pub fn finished(&self) -> Option<Option<usize>> {
-        match self.phase {
-            Phase::Over { winner, at } if self.now >= at + END_MS => Some(winner),
-            _ => None,
-        }
-    }
-
-    pub fn tide(&self) -> bool {
-        self.turn >= self.rules.tide_turn(self.map)
-    }
-
-    fn begin_turn(&mut self) {
-        self.turn += 1;
-        self.turn_at = self.now;
-        let wind = (self.rng.next() * 2.0 - 1.0).clamp(-1.0, 1.0);
-        if self.gale > 0 {
-            self.gale -= 1;
-        } else {
-            self.wind = wind;
-        }
-        self.throws = 0;
-        self.gait = moves::Gait::default();
-        self.drop_tools();
-        self.glide = false;
-        self.tally = Tally::start(self);
-        self.weapon = Weapon::Bazooka;
-        self.charge = None;
-        (self.fuse, self.barrels) = (guns::FUSE, 0);
-        self.armed = false;
-        self.strong = false;
-        self.phase = Phase::Turn { until: self.now + self.rules.turn_ms() };
-        self.raise_tide();
-        if self.turn > 1 && self.crates.len() < MAX_CRATES && self.rng.chance(CRATE_CHANCE) {
-            self.drop_crate();
-        }
-        if self.crates.len() < MAX_CRATES {
-            self.bait();
-        }
-    }
-
-    /// Uma caixa desce onde tem chão.
-    fn drop_crate(&mut self) {
-        let loot = self.loot();
-        for _ in 0..20 {
-            let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
-            let tops = self.standing(x);
-            if !tops.is_empty() {
-                // na caverna ela sai do teto daquele andar
-                let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)] as i32;
-                let roof = (0..y - 2).rev().find(|&k| self.world.land.at(x as i32, k)).map_or(0, |k| k + 1);
-                self.crates.push(Crate { x, y: roof as f32, loot, grounded: false });
-                return;
-            }
-        }
-    }
-
-    /// O que vem numa caixa.
-    fn loot(&mut self) -> Loot {
-        let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
-        if self.rng.chance(0.5) || scarce.is_empty() {
-            self.treat()
-        } else {
-            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
-            let mut left = self.rng.next() * total;
-            let pick = scarce.iter().find(|w| {
-                left -= f32::from(LOOT[w.slot()]);
-                left < 0.0
-            });
-            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
-        }
-    }
-
-    /// As caixas descem, afundam ou vão para quem encostar.
-    fn move_crates(&mut self) {
-        let mut i = 0;
-        while i < self.crates.len() {
-            let c = &mut self.crates[i];
-            c.grounded = self.world.support(c.x, c.y);
-            if c.grounded {
-                c.y = c.y.round();
-            } else {
-                c.y = (c.y + PARACHUTE * DT).min(c.y.floor() + 1.0);
-            }
-            let c = *c;
-            if c.y >= self.world.sea + 2.0 {
-                self.crates.remove(i);
-                self.effect(Fx::Splash, c.x, self.world.sea);
-                continue;
-            }
-            let near = |f: &Fighter| f.alive && f.hp > 0 && (f.x - c.x).abs() <= 9.0 && (f.y - c.y).abs() <= 10.0;
-            if let Some(who) = self.fighters.iter().position(near) {
-                let f = &mut self.fighters[who];
-                match c.loot {
-                    Loot::Health => f.hp = (f.hp + HEAL).min(self.rules.hp()),
-                    Loot::Weapon(w) => {
-                        let n = &mut self.ammo[f.team][w.slot()];
-                        *n = n.saturating_add(1).min(9);
-                    }
-                    Loot::Boost(b) => self.boost(who, b),
-                }
-                self.crates.remove(i);
-                self.effect(Fx::Got(c.loot), c.x, c.y - 16.0);
-                continue;
-            }
-            i += 1;
-        }
-    }
-
-    pub fn has(&self, team: usize, w: Weapon) -> bool {
-        let spare = w == Weapon::Rope && self.throws > 0 && team == self.acting().team;
-        (self.ammo[team][w.slot()] > 0 || spare || (w == Weapon::Shotgun && self.half_done())) && self.works(w) && !self.locked(w)
-    }
-
-    /// Serve neste mapa? Na caverna nada cai do céu, e na lua não venta.
-    fn works(&self, w: Weapon) -> bool {
-        match w {
-            Weapon::Strike => !self.map.roofed(),
-            Weapon::Fan => self.world.windy(),
-            _ => true,
-        }
-    }
-
-    /// As minas e os barris caem junto com o chão; a mina apita quando alguém chega perto.
-    fn move_props(&mut self) {
-        let mut i = 0;
-        while i < self.props.len() {
-            let mut p = self.props[i];
-            if p.thing == Thing::Spike {
-                if self.drop_spike(&mut p) {
-                    self.props[i] = p;
-                    i += 1;
-                } else {
-                    self.props.remove(i);
-                }
-                continue;
-            }
-            if self.world.support(p.x, p.y) {
-                p.vy = 0.0;
-                p.y = p.y.round();
-            } else {
-                p.vy = (p.vy + self.world.gravity * DT).min(300.0);
-                p.y = (p.y + p.vy * DT).min(p.y.floor() + 5.0);
-                // passou do chão: volta para cima dele
-                while p.vy > 0.0 && self.world.land.at(p.x as i32, p.y as i32 - 1) {
-                    p.y = p.y.floor() - 1.0;
-                }
-            }
-            if p.y >= self.world.sea + 2.0 {
-                self.props.remove(i);
-                self.effect(Fx::Splash, p.x, self.world.sea);
-                continue;
-            }
-            if p.thing == Thing::Mine {
-                p.fuse = match p.fuse {
-                    Some(left) => Some(left.saturating_sub(STEP_MS)),
-                    None => self.fighters.iter().any(|f| f.alive && (f.x - p.x).abs() < 13.0 && (f.y - p.y).abs() < 11.0).then_some(MINE_MS),
-                };
-            }
-            if p.fuse == Some(0) {
-                self.props.remove(i);
-                self.explode(p.x, p.y - 2.0, 17.0, 42.0);
-                continue;
-            }
-            self.props[i] = p;
-            i += 1;
-        }
-    }
-
-    /// Passa a vez para o próximo vivo do outro time, ou acaba.
-    fn next_turn(&mut self) {
-        let left = [0, 1].map(|t| if self.king(t).is_some_and(|k| !self.fighters[k].alive) { 0 } else { self.alive(t) });
-        if left.contains(&0) {
-            let winner = match left {
-                [0, 0] => None,
-                [0, _] => Some(1),
-                _ => Some(0),
-            };
-            self.phase = Phase::Over { winner, at: self.now };
-            return;
-        }
-        let team = self.next_team();
-        let size = self.rules.team();
-        let pick = (0..size).map(|i| (self.next[team] + i) % size).find(|&i| self.fighters[team * size + i].alive).unwrap_or(0);
-        self.next[team] = (pick + 1) % size;
-        self.active = team * size + pick;
-        self.begin_turn();
-    }
-
-    fn settle(&mut self) {
-        self.charge = None;
-        self.barrels = 0;
-        self.drop_tools();
-        self.glide = false;
-        self.fighters[self.active].walking = false;
-        self.phase = Phase::Settle { since: self.now, calm: self.now };
     }
 
     fn effect(&mut self, fx: Fx, x: f32, y: f32) {
@@ -708,247 +421,6 @@ impl War {
             Phase::Flying if self.shells.is_empty() && !self.fleeing() => self.settle(),
             Phase::Settle { since, calm } => self.count_damage(since, calm),
             _ => {}
-        }
-    }
-
-    /// A vez de alguém: andar, mirar, carregar, atirar.
-    fn play(&mut self, input: Input, until: u64) {
-        if !input.fire {
-            self.armed = true;
-        }
-        let pressed = input.fire && !self.prev.fire && self.armed;
-        if let Some(w) = input.weapon.filter(|_| self.charge.is_none() && !self.half_done()) {
-            let team = self.fighters[self.active].team;
-            if self.has(team, w) {
-                self.weapon = w;
-                // granada e dinamite saem até pendurado
-                if !self.can_drop() {
-                    self.drop_tools();
-                }
-            }
-        }
-        if self.charge.is_none() && FUSES.contains(&input.fuse) {
-            self.fuse = input.fuse;
-        }
-        if input.skip && !self.prev.skip {
-            self.settle();
-            return;
-        }
-        let f = &mut self.fighters[self.active];
-        f.walking = false;
-        if input.up != input.down && self.jet.is_none() && self.rope.is_none() {
-            f.aim = guns::tilt(f.aim, input);
-        }
-        if self.charge.is_none() || self.can_drop() {
-            self.steer(input);
-        }
-        if self.now >= until {
-            if let Some(power) = self.charge {
-                self.fire(power);
-            } else {
-                self.settle();
-            }
-            return;
-        }
-        if let Some(c) = self.charge {
-            let c = c + STEP_MS as f32 / CHARGE_MS;
-            if !input.fire || c >= 1.0 {
-                self.fire(c.min(1.0));
-            } else {
-                self.charge = Some(c);
-            }
-        } else if pressed && !self.can_drop() && (self.jet.is_some() || self.drill.is_some() || self.rope.is_some()) {
-            self.drop_tools();
-        } else if pressed && self.weapon == Weapon::Rope && self.throws > 0 {
-            // no ar também vale: solta de um lado e prende do outro
-            self.throw_rope();
-        } else if pressed && (self.fighters[self.active].grounded || self.can_drop() || self.weapon == Weapon::Umbrella) && self.has(self.fighters[self.active].team, self.weapon) {
-            if self.weapon.charges() {
-                self.charge = Some(0.0);
-            } else if self.weapon.targets() {
-                self.aim_at(input.target);
-            } else {
-                self.fire(1.0);
-            }
-        }
-    }
-
-    /// Armas que usam o lugar do mouse: não vale fora do mapa nem dentro da terra.
-    fn aim_at(&mut self, target: Option<(f32, f32)>) {
-        let Some((x, y)) = target else { return };
-        let (w, i) = (self.world.land.w as f32, self.active);
-        if !(6.0..w - 6.0).contains(&x) || !self.can_aim(x, y) {
-            return;
-        }
-        self.spend();
-        if matches!(self.weapon, Weapon::Strike | Weapon::Statue) {
-            self.wind_up();
-        }
-        match self.weapon {
-            Weapon::Wall => self.build(x, y),
-            Weapon::Undo => self.undo(x, y),
-            Weapon::Teleport => {
-                let (ox, oy) = (self.fighters[i].x, self.fighters[i].y);
-                self.effect(Fx::Warp, ox, oy);
-                self.effect(Fx::Warp, x, y);
-                let f = &mut self.fighters[i];
-                (f.x, f.y, f.vx, f.vy, f.grounded) = (x, y, 0.0, 0.0, false);
-                self.settle();
-            }
-            Weapon::Strike => {
-                self.effect(Fx::Plane, x, 26.0);
-                let dir = self.fighters[i].dir;
-                self.shells.extend(bombs(x, dir, i));
-                self.start_retreat();
-            }
-            _ => {
-                self.shells.push(Shell { y: -20.0, vy: 60.0, ..Shell::new(self.weapon, x, i) });
-                self.start_retreat();
-            }
-        }
-    }
-
-    /// A arma de clicar de agora vale em (x, y)?
-    pub fn can_aim(&self, x: f32, y: f32) -> bool {
-        match self.weapon {
-            Weapon::Teleport => self.can_warp(x, y),
-            Weapon::Wall => self.can_build(x, y),
-            Weapon::Undo => self.can_undo(x, y),
-            _ => true,
-        }
-    }
-
-    /// Cabe alguém com os pés em (x, y)?
-    pub fn can_warp(&self, x: f32, y: f32) -> bool {
-        (6.0..self.world.land.w as f32 - 6.0).contains(&x) && y > TALL as f32 && y < self.world.sea - 2.0 && !self.world.blocked(x, y)
-    }
-
-    /// Gasta a munição da arma de agora.
-    fn spend(&mut self) {
-        let left = &mut self.ammo[self.fighters[self.active].team][self.weapon.slot()];
-        if *left != ENDLESS {
-            *left = left.saturating_sub(1);
-        }
-    }
-
-    /// Voando com a mochila: para cima sobe, para os lados empurra.
-    fn fly_jet(&mut self, input: Input, fuel: f32) {
-        let f = &mut self.fighters[self.active];
-        let side = f32::from(i8::from(input.right) - i8::from(input.left));
-        let mut left = fuel;
-        if input.up {
-            f.grounded = false;
-            f.vy = (f.vy - 620.0 * DT).max(-105.0);
-            left -= DT;
-        }
-        if side != 0.0 {
-            f.dir = side;
-        }
-        if !f.grounded {
-            if side != 0.0 {
-                f.vx = clamp(f.vx + side * 260.0 * DT, -88.0, 88.0);
-                left -= DT * 0.4;
-            } else {
-                f.vx *= 0.96;
-            }
-        }
-        self.jet = (left > 0.0).then_some(left);
-    }
-
-    fn fire(&mut self, power: f32) {
-        self.charge = None;
-        let i = self.active;
-        let f = self.fighters[i].clone();
-        if self.weapon == Weapon::Rope {
-            self.throw_rope();
-            return;
-        }
-        if self.weapon == Weapon::Umbrella {
-            if !self.glide {
-                self.spend();
-                self.glide = true;
-                self.effect(Fx::Puff, f.x, f.y - 14.0);
-            }
-            return;
-        }
-        if self.weapon == Weapon::Shotgun {
-            self.blast_gun();
-            return;
-        }
-        if self.weapon == Weapon::Shove {
-            self.wind_up();
-            self.shove(i);
-            self.start_retreat();
-            return;
-        }
-        self.spend();
-        match self.weapon {
-            Weapon::Jet => {
-                self.jet = Some(JET_FUEL);
-                return;
-            }
-            Weapon::Drill => {
-                self.start_drill();
-                return;
-            }
-            Weapon::Fan => {
-                self.blow(power);
-                return;
-            }
-            _ => self.wind_up(),
-        }
-        if self.weapon.charges() {
-            self.remember(power);
-        }
-        let mut s = shot(&f, i, self.weapon, power, self.force);
-        if self.weapon == Weapon::Grenade {
-            s.fuse = self.fuse as u64 * 1000;
-        }
-        if !f.grounded {
-            // pendurado ou voando: sai com o embalo dele
-            (s.vx, s.vy) = (s.vx + f.vx, s.vy + f.vy);
-        }
-        self.shells.push(s);
-        self.start_retreat();
-    }
-
-    /// O time desistiu: o outro ganha na hora.
-    pub fn forfeit(&mut self, team: usize) {
-        if !matches!(self.phase, Phase::Over { .. }) {
-            self.charge = None;
-            self.drop_tools();
-            self.shells.clear();
-            self.phase = Phase::Over { winner: Some(1 - team), at: self.now };
-        }
-    }
-
-    /// Espera todo mundo parar; quem zerou a vida explode, um de cada vez.
-    fn count_damage(&mut self, since: u64, calm: u64) {
-        let late = self.now > since + SETTLE_MAX_MS;
-        let moving = self.fighters.iter().any(|f| f.alive && !f.grounded) || self.props.iter().any(|p| p.fuse.is_some() || p.vy > 0.0) || !self.shells.is_empty();
-        if moving && !late {
-            self.phase = Phase::Settle { since, calm: self.now };
-            return;
-        }
-        if self.now < calm + CALM_MS && !late {
-            return;
-        }
-        if let Some(i) = self.fighters.iter().position(|f| f.alive && f.hp <= 0) {
-            let (x, y) = (self.fighters[i].x, self.fighters[i].y - 3.0);
-            self.fighters[i].alive = false;
-            self.explode(x, y, 10.0, 18.0);
-            self.phase = Phase::Settle { since: self.now, calm: self.now };
-            return;
-        }
-        if !std::mem::replace(&mut self.tally.told, true) {
-            if let Some(news) = self.judge() {
-                self.news = Some(news);
-                self.phase = Phase::Settle { since: self.now, calm: self.now + TALK_MS };
-                return;
-            }
-        }
-        if !self.surprise() {
-            self.next_turn();
         }
     }
 }
