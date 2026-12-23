@@ -36,6 +36,12 @@ pub struct PanelWin {
     scale: f32,
     /// Tamanho de antes de encher o monitor (clique duplo em cima).
     before: Option<RECT>,
+    /// O tamanho que você escolheu, como num monitor a 100%. `None`: o de sempre.
+    want: Option<(i32, i32)>,
+    /// Os pixels que a gente mesmo deu à janela; se mudarem, foi você.
+    placed: (i32, i32),
+    /// No meio da troca de zoom (o Windows pode avisar de outra enquanto a janela muda).
+    rescaling: bool,
     last: String,
     /// Último quadro, o ritmo do relógio agora e quanto o último quadro custou (ms).
     ticked: Instant,
@@ -61,17 +67,7 @@ impl PanelWin {
         }
         let scale = system::dpi_scale(p.x as f32, p.y as f32).max(0.5);
         let work = mi.rcWork;
-        let (w, h) = match size {
-            Some((w, h)) => {
-                let (least, full) = (View::least(scale), (work.right - work.left, work.bottom - work.top));
-                let fit = |v: i32, least: i32, full: i32| ((v as f32 * scale).round() as i32).min(full).max(least);
-                (fit(w, least.0, full.0), fit(h, least.1, full.1))
-            }
-            None => {
-                let v = View::normal(scale);
-                (v.w, v.h)
-            }
-        };
+        let (w, h) = View::fit(size, scale, (work.right - work.left, work.bottom - work.top));
         let x = work.left + ((work.right - work.left - w) / 2).max(0);
         let y = work.top + ((work.bottom - work.top - h) / 2).max(0);
         let hwnd = unsafe {
@@ -106,6 +102,9 @@ impl PanelWin {
             hits: Vec::new(),
             scale,
             before: None,
+            want: size,
+            placed: (w, h),
+            rescaling: false,
             last: String::new(),
             ticked: Instant::now(),
             pace: 0,
@@ -262,14 +261,32 @@ impl PanelWin {
 
     /// O menor tamanho que as bordas deixam.
     pub fn least(&self) -> (i32, i32) {
-        View::least(self.scale)
+        View::least(self.scale, room(&self.work()))
     }
 
-    /// O tamanho de agora, como ficaria num monitor a 100%.
-    pub fn size(&self) -> (i32, i32) {
+    /// A área livre (sem a barra de tarefas) do monitor onde a janela está.
+    fn work(&self) -> RECT {
+        work_of(unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    /// Se você mudou o tamanho (bordas, encaixe do Windows, clique duplo), o novo, como ficaria num
+    /// monitor a 100%. Só arrastar não conta.
+    pub fn resized(&mut self) -> Option<(i32, i32)> {
         let rc = self.rect();
+        let now = (rc.right - rc.left, rc.bottom - rc.top);
+        if now == self.placed {
+            return None;
+        }
+        self.placed = now;
         let at = |v: i32| (v as f32 / self.scale).round() as i32;
-        (at(rc.right - rc.left), at(rc.bottom - rc.top))
+        self.want = Some((at(now.0), at(now.1)));
+        self.want
+    }
+
+    /// Está enchendo o monitor?
+    pub fn filled(&self) -> bool {
+        let (rc, work) = (self.rect(), room(&self.work()));
+        rc.right - rc.left >= work.0 && rc.bottom - rc.top >= work.1 - 2
     }
 
     /// Clique duplo em cima: enche o monitor, ou volta ao tamanho de antes. O lugar novo.
@@ -278,20 +295,30 @@ impl PanelWin {
         if let Some(old) = self.before.take() {
             return old;
         }
-        let mut mi: MONITORINFO = unsafe { zeroed() };
-        mi.cbSize = size_of::<MONITORINFO>() as u32;
-        unsafe { GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) };
-        // um tiquinho menor, para o Windows não achar que é um jogo em tela cheia
-        let (work, full) = (mi.rcWork, RECT { bottom: mi.rcWork.bottom - 2, ..mi.rcWork });
-        let (wide, high) = (full.right - full.left, full.bottom - full.top);
-        if now.right - now.left >= wide && now.bottom - now.top >= high {
+        let work = self.work();
+        if self.filled() {
             // já abriu cheia: volta ao tamanho de sempre, no meio
-            let v = View::normal(self.scale);
-            let (left, top) = (work.left + ((wide - v.w) / 2).max(0), work.top + ((high - v.h) / 2).max(0));
-            return RECT { left, top, right: left + v.w, bottom: top + v.h };
+            let (w, h) = View::fit(None, self.scale, room(&work));
+            let (left, top) = (work.left + (room(&work).0 - w) / 2, work.top + (room(&work).1 - h) / 2);
+            return RECT { left, top, right: left + w, bottom: top + h };
         }
         self.before = Some(now);
-        full
+        // um tiquinho menor, para o Windows não achar que é um jogo em tela cheia
+        RECT { bottom: work.bottom - 2, ..work }
+    }
+
+    /// Começou a arrastar a janela cheia, pegando em `(x, y)` da tela: como no Windows, ela volta ao
+    /// tamanho de antes, continuando debaixo do mouse.
+    pub fn unfill(&mut self, x: i32, y: i32) -> RECT {
+        let now = self.rect();
+        let (w, h) = match self.before.take() {
+            Some(old) => (old.right - old.left, old.bottom - old.top),
+            None => View::fit(None, self.scale, room(&self.work())),
+        };
+        let shrink = w as f32 / (now.right - now.left).max(1) as f32;
+        let left = x - ((x - now.left) as f32 * shrink).round() as i32;
+        let top = y - ((y - now.top) as f32 * shrink).round() as i32;
+        RECT { left, top, right: left + w, bottom: top + h }
     }
 
     /// Puxou uma borda: o "antes" do clique duplo não vale mais.
@@ -299,18 +326,38 @@ impl PanelWin {
         self.before = None;
     }
 
-    /// Mudou de monitor com outro zoom: redesenha no tamanho novo, onde o Windows sugeriu.
-    pub fn rescale(&mut self, dpi: u32, suggested: &RECT, st: &State) {
-        let (w, h) = self.size();
+    /// Mudou de monitor com outro zoom: o lugar novo, no canto que o Windows sugeriu e sem passar da
+    /// tela de lá. `None`: já está mudando.
+    pub fn rescale(&mut self, dpi: u32, suggested: &RECT) -> Option<RECT> {
         self.scale = (dpi as f32 / 96.0).max(0.5);
-        self.before = None;
-        let at = |v: i32| (v as f32 * self.scale).round() as i32;
-        let (w, h) = (at(w), at(h));
-        unsafe {
-            SetWindowPos(self.hwnd, null_mut(), suggested.left, suggested.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        if self.rescaling {
+            return None;
         }
-        self.draw(st, true);
+        self.rescaling = true;
+        self.before = None;
+        let work = work_of(unsafe { MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST) });
+        let (w, h) = View::fit(self.want, self.scale, room(&work));
+        self.placed = (w, h);
+        let (left, top) = (suggested.left, suggested.top);
+        Some(RECT { left, top, right: left + w, bottom: top + h })
     }
+
+    /// A janela já está no lugar novo.
+    pub fn rescaled(&mut self) {
+        self.rescaling = false;
+    }
+}
+
+fn work_of(monitor: HMONITOR) -> RECT {
+    let mut mi: MONITORINFO = unsafe { zeroed() };
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    unsafe { GetMonitorInfoW(monitor, &mut mi) };
+    mi.rcWork
+}
+
+/// Largura e altura.
+fn room(rc: &RECT) -> (i32, i32) {
+    (rc.right - rc.left, rc.bottom - rc.top)
 }
 
 impl Drop for PanelWin {

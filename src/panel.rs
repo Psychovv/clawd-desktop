@@ -410,10 +410,26 @@ impl View {
         View { s: scale, ..View::new(((W + 2.0 * MARGIN) * scale).ceil() as i32, ((H + 2.0 * MARGIN) * scale).ceil() as i32) }
     }
 
-    /// O menor que dá para deixar puxando as bordas.
-    pub fn least(scale: f32) -> (i32, i32) {
+    /// Com que tamanho (em pixels) abrir num monitor de escala `scale` com `room` de espaço livre.
+    /// `want` é o que você deixou, como num monitor a 100%. Nunca maior que a tela.
+    pub fn fit(want: Option<(i32, i32)>, scale: f32, room: (i32, i32)) -> (i32, i32) {
+        let base = View::normal(1.0);
+        // sem tamanho escolhido, sobra uma folga em volta para pegar as bordas
+        let ((w, h), most) = match want {
+            Some(w) => (w, 1.0),
+            None => ((base.w, base.h), 0.9),
+        };
+        let (w, h) = (w as f32 * scale, h as f32 * scale);
+        let k = (most * room.0 as f32 / w).min(most * room.1 as f32 / h).min(1.0);
+        let least = View::least(scale, room);
+        (((w * k).round() as i32).max(least.0), ((h * k).round() as i32).max(least.1))
+    }
+
+    /// O menor que dá para deixar puxando as bordas: sempre bem menor que a tela.
+    pub fn least(scale: f32, room: (i32, i32)) -> (i32, i32) {
         let v = View::normal(0.8 * scale);
-        (v.w, v.h)
+        let k = (0.6 * room.0 as f32 / v.w as f32).min(0.6 * room.1 as f32 / v.h as f32).min(1.0);
+        ((v.w as f32 * k).round() as i32, (v.h as f32 * k).round() as i32)
     }
 
     /// Largura e altura do cartão, em pontos.
@@ -1456,7 +1472,7 @@ mod tests {
 
     #[test]
     fn every_tab_draws_and_its_hits_stay_on_the_card() {
-        let (least, base) = (View::least(1.0), View::normal(1.0));
+        let (least, base) = (View::least(1.0, (1920, 1040)), View::normal(1.0));
         let odd = [View::new(least.0, least.1), View::new(base.w + 500, base.h), View::new(base.w, base.h + 420), View::new(1920, 1040)];
         for view in [1.0, 1.25, 1.5, 2.0].map(View::normal).into_iter().chain(odd) {
             let page = |war_map, war_page| State { war_map, war_page, ..busy_state() };
@@ -1495,6 +1511,18 @@ mod tests {
         // as duas: tudo maior
         assert!(View::new(base.w * 3 / 2, base.h * 3 / 2).s > 1.45);
         assert_eq!(View::normal(1.5).card(), (W, H));
+        // nunca maior que a tela, nem com zoom alto num monitor pequeno
+        for (scale, room) in [(1.0, (1920, 1040)), (1.5, (1366, 728)), (2.0, (1920, 1040)), (3.0, (1280, 680))] {
+            for want in [None, Some((base.w, base.h)), Some((1920, 1040))] {
+                let (w, h) = View::fit(want, scale, room);
+                assert!(w <= room.0 && h <= room.1, "{scale} {want:?}: {w}x{h} em {room:?}");
+                let least = View::least(scale, room);
+                assert!(least.0 <= room.0 * 3 / 5 + 1 && least.1 <= room.1 * 3 / 5 + 1, "dá para diminuir");
+            }
+        }
+        // cabendo, é o tamanho de sempre vezes o zoom
+        assert_eq!(View::fit(None, 1.0, (1920, 1040)), (base.w, base.h));
+        assert_eq!(View::fit(Some((900, 700)), 1.5, (2560, 1400)), (1350, 1050));
         let st = State { people: (0..9).map(|i| Peer { name: "Ana".into(), detail: String::new(), id: Some(i) }).collect(), ..busy_state() };
         let people = |view: View| draw(&mut Canvas::new(1, 1), &mut Canvas::new(1, 1), view, &st, &Ui { tab: Tab::Online, hover: None, t: 0 }, &mut Blocks).iter().filter(|h| matches!(h.act, Act::Visit(_))).count();
         assert!(people(high) > people(base), "mais alta, mais colegas");
