@@ -6,7 +6,7 @@ use super::shell::{shot, Flight};
 use super::{Fighter, Fx, Prop, Shell, Thing, War, Weapon, World, DT};
 
 /// Veneno: quanto tira de cada vez, por quantas vezes do time. Nunca mata: para em 1 de vida.
-pub(super) const POISON: i32 = 5;
+pub(super) const POISON: i32 = 8;
 pub(super) const POISON_TURNS: u8 = 3;
 /// Quanto do empurrão de uma explosão o fedor dá.
 const WAFT: f32 = 0.3;
@@ -279,8 +279,9 @@ mod tests {
         let mut war = armed();
         war.fighters[3].x = 160.0;
         war.fighters[3].hp = 100;
-        war.reek(160.0, 195.0, 20.0, 10.0);
-        assert_eq!((war.fighters[3].hp, war.fighters[3].poison), (90, 3));
+        let (r, dmg) = Weapon::Stink.blast();
+        war.reek(160.0, 195.0, r, dmg);
+        assert_eq!((war.fighters[3].hp, war.fighters[3].poison), (85, 3));
         assert!(war.holes.is_empty(), "a terra fica inteira");
         let mut left = Vec::new();
         for _ in 0..9 {
@@ -288,8 +289,8 @@ mod tests {
             until_next_turn(&mut war);
             left.push(war.fighters[3].hp);
         }
-        assert_eq!(left.iter().min(), Some(&75), "{left:?}");
-        assert_eq!(left[0], 85, "já dói na primeira vez do time");
+        assert_eq!(left.iter().min(), Some(&61), "{left:?}");
+        assert_eq!(left[0], 77, "já dói na primeira vez do time");
         // com pouca vida para em 1, e a caixa de vida cura
         let f = &mut war.fighters[3];
         (f.hp, f.poison) = (3, 3);

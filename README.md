@@ -464,7 +464,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **Q. Granada grudenta** | **gruda onde bater**, até no teto, e explode quando o pavio acaba (1 a 5 segundos). Se a terra dali sumir, ela cai. Também sai da corda. Começa com 1 |
 | **T. Toupeira** | onde cair, continua **por baixo da terra** no mesmo rumo, abrindo um túnel, e explode no inimigo ou no fim. Espaço explode antes. Boa contra quem se escondeu. Só a partir da segunda rodada. Começa com 1 |
 | **N. Mina de mão** | fica no seu pé, dormindo (luz amarela), e **acorda quando a vez acaba**: aí explode com quem chegar perto. Também cai da corda. Começa com 1 |
-| **B. Bomba de fedor** | machuca pouco e não abre buraco, mas **envenena**: tira 5 de vida no começo de cada uma das 3 vezes seguintes do time. Nunca mata (para em 1), e a caixa de vida cura. O vento empurra. Só vem em caixa |
+| **B. Bomba de fedor** | pega longe e não abre buraco. Machuca pouco na hora, mas **envenena**: tira 8 de vida no começo de cada uma das 3 vezes seguintes do time. Nunca mata (para em 1), e a caixa de vida cura. O vento empurra. Só vem em caixa |
 | **K. Pombo-correio** | mire por onde ele sai e clique aonde ele vai: ele **faz a curva** até lá e explode no que estiver no caminho. Só a partir da segunda rodada. Só vem em caixa |
 | **X. Panela de pressão** | quica pouco, para, **apita um segundo e meio** e leva tudo em volta. Só a partir da segunda rodada. Só vem em caixa |
 | **L. Escolher o Clawd** | **troca quem joga** nesta vez: cada Espaço passa para o próximo. Só antes de sair do lugar. A vez continua. Começa com 1 |
