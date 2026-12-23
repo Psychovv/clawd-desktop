@@ -60,6 +60,10 @@ pub enum Weapon {
     Rocket,
     Paper,
     Train,
+    /// A cobra gigante da Selva.
+    Snake,
+    /// A pedra que rola quando tiram o ídolo do altar.
+    Boulder,
 }
 
 /// As que dá para escolher, na ordem das teclas.
@@ -92,7 +96,7 @@ pub const WEAPONS: [Weapon; 25] = [
 ];
 
 /// As que não se escolhem; na rede, os números continuam daqui.
-const EXTRAS: [Weapon; 7] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
+const EXTRAS: [Weapon; 9] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train, Weapon::Snake, Weapon::Boulder];
 
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
@@ -136,6 +140,8 @@ impl Weapon {
             Weapon::Rocket => "Foguete",
             Weapon::Paper => "Papel",
             Weapon::Train => "Trem fantasma",
+            Weapon::Snake => "Cobra gigante",
+            Weapon::Boulder => "Pedra do templo",
         }
     }
 
@@ -167,7 +173,7 @@ impl Weapon {
             Weapon::Pigeon => "mire a saída e clique aonde ele vai",
             Weapon::Cooker => "rola, para, apita e… corra!",
             Weapon::Swap => "Espaço troca quem joga, antes de andar",
-            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => "",
+            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake | Weapon::Boulder => "",
         }
     }
 
@@ -193,7 +199,7 @@ impl Weapon {
             Weapon::Pigeon => (14.0, 35.0),
             Weapon::Cooker => (28.0, 70.0),
             Weapon::Mine | Weapon::Swap => (0.0, 0.0),
-            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper | Weapon::Train => (0.0, 0.0),
+            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper | Weapon::Train | Weapon::Snake | Weapon::Boulder => (0.0, 0.0),
         }
     }
 

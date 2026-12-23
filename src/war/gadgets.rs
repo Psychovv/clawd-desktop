@@ -17,7 +17,7 @@ const PIGEON_WAIT: u64 = 200;
 const PIGEON_MS: u64 = 6000;
 /// Toupeira: velocidade embaixo da terra, por quantos passos cava e o raio do túnel.
 const MOLE_SPEED: f32 = 90.0;
-const MOLE_STEPS: u8 = 50;
+const MOLE_STEPS: u16 = 50;
 const MOLE_R: f32 = 5.0;
 /// Panela: quanto dura no máximo, e quanto apita depois de parar.
 pub(super) const COOKER_MS: u64 = 8000;
@@ -49,7 +49,7 @@ impl War {
         self.effect(Fx::Gas { r }, x, y);
         for i in 0..self.fighters.len() {
             let f = &mut self.fighters[i];
-            let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive) else { continue };
+            let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive && !f.swallowed()) else { continue };
             f.vx += dx * 230.0 * force * WAFT;
             f.vy += (dy * 200.0 - 90.0) * force * WAFT;
             f.grounded = false;

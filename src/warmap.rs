@@ -1,18 +1,21 @@
 //! Os mapas da Guerra de Clawds: o terreno de cada tema (ilhas, caverna, neve, deserto, lua, queijo,
-//! escritório, vulcão e parque), sorteado pela semente.
+//! escritório, vulcão, parque e selva), sorteado pela semente.
 //!
 //! Só contas simples (nada de seno do sistema): os dois PCs de uma guerra pela rede geram o mesmo
 //! terreno, pixel por pixel, a partir da mesma semente.
 
 mod cheese;
 pub mod desk;
+mod jungle;
 mod mass;
 mod moon;
 mod park;
+mod pen;
 mod snow;
 mod volcano;
 
 pub use desk::Pane;
+pub use jungle::{faces, torches};
 
 use crate::geom::clamp;
 use crate::rng::Rng;
@@ -49,23 +52,34 @@ pub const PURPLE: u8 = 16;
 pub const TEAL: u8 = 17;
 pub const ORANGE: u8 = 18;
 pub const RAIL: u8 = 19;
+/// Pedra do templo, casca da árvore gigante, a copa dela e ouro.
+pub const TEMPLE: u8 = 20;
+pub const BARK: u8 = 21;
+pub const CANOPY: u8 = 22;
+pub const GOLD: u8 = 23;
 /// Daqui em diante é só desenho, não segura nada: o fundo das tocas (a cor é do tema), cipó e vela.
-pub const BACK: u8 = 20;
-pub const VINE: u8 = 21;
-pub const SAIL: u8 = 22;
+pub const BACK: u8 = 24;
+pub const VINE: u8 = 25;
+pub const SAIL: u8 = 26;
 /// O fundo das janelas.
-pub const PANE: u8 = 23;
+pub const PANE: u8 = 27;
 /// Ferragem, luz acesa, lona por dentro e parede de tábuas.
-pub const STEEL: u8 = 24;
-pub const LAMP: u8 = 25;
-pub const TENT: u8 = 26;
-pub const PLANKS: u8 = 27;
+pub const STEEL: u8 = 28;
+pub const LAMP: u8 = 29;
+pub const TENT: u8 = 30;
+pub const PLANKS: u8 = 31;
 /// O trilho onde ele encosta no chão: dá para passar andando.
-pub const TRACK: u8 = 28;
+pub const TRACK: u8 = 32;
+/// O templo por dentro, o oco da árvore, folhagem e a água da cachoeira.
+pub const RUIN: u8 = 33;
+pub const HOLLOW: u8 = 34;
+pub const FOLIAGE: u8 = 35;
+pub const FALLS: u8 = 36;
 /// Cor de cada material (posição = número; os dois primeiros e o fundo não usam).
-pub const COLORS: [u32; 29] = [
+pub const COLORS: [u32; 37] = [
     0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0xffe8641e, 0xff9fd3ee,
-    0xfff2c53d, 0xffee78ac, 0xff7650b8, 0xff35ab9c, 0xffee8436, 0xffe0483e, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a, 0xff6d7389, 0xffffdf85, 0xff8a3846, 0xff4a3426, 0xffb03a3c,
+    0xfff2c53d, 0xffee78ac, 0xff7650b8, 0xff35ab9c, 0xffee8436, 0xffe0483e, 0xffa99a74, 0xff7a5233, 0xff3f9b4b, 0xfff2c53d, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a,
+    0xff6d7389, 0xffffdf85, 0xff8a3846, 0xff4a3426, 0xffb03a3c, 0xff4b4636, 0xff3d2a1e, 0xff2f7a45, 0xff6fc3e8,
 ];
 
 /// Este material segura quem pisa?
@@ -102,6 +116,11 @@ pub enum Spot {
     Spring,
     /// Uma das duas bocas do buraco de minhoca (pular nela leva para a outra).
     Portal,
+    /// O altar do ídolo de ouro, e o poço por onde a pedra que o guarda vai embora.
+    Idol,
+    Hatch,
+    /// Onde a cobra cospe quem engoliu.
+    Nest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,12 +136,13 @@ pub enum Map {
     /// As janelas abertas no PC de quem chamou.
     Desktop,
     Park,
+    Jungle,
 }
 
-pub const MAPS: [Map; 9] = [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Park];
+pub const MAPS: [Map; 10] = [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Park, Map::Jungle];
 /// Os mapas sorteados e a sua tela, na ordem dos números deles.
-pub const PLACES: [Map; 10] =
-    [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Desktop, Map::Park];
+pub const PLACES: [Map; 11] =
+    [Map::Isles, Map::Cave, Map::Snow, Map::Desert, Map::Moon, Map::Cheese, Map::Office, Map::Volcano, Map::Desktop, Map::Park, Map::Jungle];
 
 impl Map {
     pub fn name(self) -> &'static str {
@@ -137,6 +157,7 @@ impl Map {
             Map::Volcano => "Vulcão",
             Map::Desktop => "Sua tela",
             Map::Park => "Parque",
+            Map::Jungle => "Selva",
         }
     }
 
@@ -153,6 +174,7 @@ impl Map {
     pub fn size(self) -> (i32, i32) {
         match self {
             Map::Park => (2400, 720),
+            Map::Jungle => (1900, 600),
             Map::Volcano => (1600, 520),
             Map::Snow | Map::Moon => (1280, 440),
             Map::Cheese => (1200, 440),
@@ -199,6 +221,7 @@ impl Map {
             Map::Cheese => "O molho está subindo!",
             Map::Desktop => "A tela azul está subindo!",
             Map::Park => "O lago está subindo!",
+            Map::Jungle => "O rio está subindo!",
             _ => "A maré está subindo!",
         }
     }
@@ -213,11 +236,11 @@ pub struct Land {
     pub spots: Vec<(Spot, i32, i32)>,
     /// Janelas abertas, da mais de cima para a mais de baixo.
     pub panes: Vec<Pane>,
-    /// Por onde o trem do parque passa.
+    /// Por onde o trem do parque (e a cobra da selva) passa.
     pub rail: Rail,
 }
 
-/// O caminho do trem: um ponto a cada 2 pixels de trilho, e quantos ms depois da saída ele chega lá.
+/// O caminho do trem ou da cobra: um ponto a cada 2 pixels, e quantos ms depois da saída ele chega lá.
 #[derive(Clone, Default, PartialEq)]
 pub struct Rail {
     pub dots: Vec<(i32, i32)>,
@@ -560,8 +583,9 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
         Map::Park => park::build(&mut land, &mut d),
+        Map::Jungle => jungle::build(&mut land, &mut d),
     }
-    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Cheese | Map::Volcano | Map::Park) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Cheese | Map::Volcano | Map::Park | Map::Jungle) {
         mass::tidy(&mut land);
     }
     land
@@ -571,7 +595,7 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
 fn ledge(land: &mut Land, map: Map, x: i32, y: i32) {
     match map {
         // folha grande de cipó
-        Map::Isles => {
+        Map::Isles | Map::Jungle => {
             land.fill_air(x - 7, y, 15, 2, LEAF);
             land.fill_air(x - 5, y + 2, 11, 1, LEAF);
         }
@@ -934,7 +958,7 @@ mod tests {
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Cheese, Map::Volcano, Map::Park] {
+        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Cheese, Map::Volcano, Map::Park, Map::Jungle] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

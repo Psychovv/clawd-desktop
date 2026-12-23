@@ -58,7 +58,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 
 - **Clique no ícone** do Clawd perto do relógio: abre o **painel**, uma janela escura e minimalista com
   todas as configurações. Arraste pela parte de cima; **Esc** ou o **X** fecha.
-  Puxe as **bordas ou os cantos** para mudar o tamanho: maior, tudo cresce; só mais larga ou mais
+  Puxe as **bordas ou os cantos** (ou a alça no canto de baixo) para mudar o tamanho: maior, tudo cresce; só mais larga ou mais
   alta, cabe mais coisa. **Clique duplo** em cima enche o monitor, e arrastar a janela cheia volta ao
   tamanho de antes. Ela nunca passa da tela, e o tamanho fica guardado.
 - **Botão direito** no ícone ou no Clawd: o **menu rápido**, só com o que se usa toda hora: abrir o
@@ -355,7 +355,7 @@ acumulam).
 
 ### Guerra de Clawds 💣 (por turnos)
 
-Inspirada em Worms: dois times de um a quatro Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
+Inspirada em Worms: dois times de um a cinco Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
 tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Jogar → Guerra**, escolha o mapa e clique em
 **Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
 O cartaz da aba é uma partida de verdade, robô contra robô, com o seu Clawd e os nomes do seu time, no mapa e com as
@@ -473,7 +473,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 
 ![A corda dobrando na quina, a granada grudenta, a toupeira cavando, o pombo-correio, a bomba de fedor e a panela de pressão](docs/guerra-worms.png)
 
-**Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
+**Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 5), a vida, o
 tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
 quando é você que chama o colega: o convite já diz as regras.
 

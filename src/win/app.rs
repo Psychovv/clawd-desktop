@@ -4545,9 +4545,18 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
             }
             Some(0)
         }
-        // nas bordas, as setas do Windows
-        WM_SETCURSOR if !matches!(lp as u32 & 0xffff, HTCLIENT | HTCAPTION) => Some(DefWindowProcW(hwnd, msg, wp, lp)),
         WM_SETCURSOR => {
+            // nas bordas, as setas de redimensionar
+            if let Some(edge) = with_app(|a| a.panel.as_ref().and_then(|p| p.edge_now())).flatten() {
+                let id = match edge {
+                    (_, 0) => IDC_SIZEWE,
+                    (0, _) => IDC_SIZENS,
+                    (x, y) if x == y => IDC_SIZENWSE,
+                    _ => IDC_SIZENESW,
+                };
+                SetCursor(LoadCursorW(null_mut(), id));
+                return Some(1);
+            }
             if (lp as u32 & 0xffff) == HTCLIENT && with_app(|a| a.panel.as_ref().is_some_and(|p| p.over_button())) == Some(true) {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 return Some(1);
@@ -4556,6 +4565,10 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
             Some(1)
         }
         WM_MOUSEMOVE => {
+            if let Some(rc) = with_app(|a| a.panel.as_ref().and_then(|p| p.stretch())).flatten() {
+                place(hwnd, rc);
+                return Some(0);
+            }
             let (x, y) = (loword(lp), hiword(lp));
             with_app(|a| {
                 if a.panel.as_mut().is_some_and(|p| p.mouse_move(x, y)) {
@@ -4574,6 +4587,11 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
             Some(0)
         }
         WM_LBUTTONDOWN => {
+            // (a captura fica fora do `with_app`: ela manda mensagem na hora)
+            if with_app(|a| a.panel.as_mut().is_some_and(|p| p.start_sizing())) == Some(true) {
+                SetCapture(hwnd);
+                return Some(0);
+            }
             let (x, y) = (loword(lp), hiword(lp));
             with_app(|a| {
                 if let Some(p) = a.panel.as_mut() {
@@ -4582,7 +4600,20 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
             });
             Some(0)
         }
+        // soltou a borda (ou o Windows tirou o mouse da gente): guarda o tamanho
+        WM_CAPTURECHANGED => {
+            with_app(|a| {
+                if a.panel.as_mut().is_some_and(|p| p.end_sizing()) {
+                    a.note_panel_size(true);
+                }
+            });
+            Some(0)
+        }
         WM_LBUTTONUP => {
+            if GetCapture() == hwnd {
+                ReleaseCapture();
+                return Some(0);
+            }
             let (x, y) = (loword(lp), hiword(lp));
             if let Some(Some(act)) = with_app(|a| a.panel.as_mut().and_then(|p| p.mouse_up(x, y))) {
                 panel_act(act);

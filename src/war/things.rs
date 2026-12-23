@@ -2,6 +2,7 @@
 
 use super::arms::{AMMO, LOOT};
 use super::{Boost, Fighter, Fx, War, Weapon, DT, ENDLESS, STEP_MS, WEAPONS};
+use crate::warmap::Spot;
 
 /// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
 pub(super) const CRATE_CHANCE: f32 = 0.85;
@@ -26,6 +27,8 @@ pub enum Thing {
     Spike,
     /// Foguete pousado: atingido, decola e cai explodindo.
     Rocket,
+    /// O ídolo de ouro da Selva: quem encosta leva.
+    Idol,
 }
 
 impl Thing {
@@ -81,7 +84,8 @@ impl War {
                 }
                 let y = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
                 let near = |ox: f32, oy: f32, d: f32| (ox - x).hypot(oy - y) < d;
-                if !self.fighters.iter().any(|f| near(f.x, f.y, 44.0)) && !self.props.iter().any(|p| near(p.x, p.y, 40.0)) {
+                let holy = self.world.land.spot(Spot::Idol).is_some_and(|(ix, iy)| near(ix as f32, iy as f32, 60.0));
+                if !holy && !self.fighters.iter().any(|f| near(f.x, f.y, 44.0)) && !self.props.iter().any(|p| near(p.x, p.y, 40.0)) {
                     self.props.push(Prop { thing, x, y, vy: 0.0, fuse: None, born: 0 });
                     break;
                 }
@@ -185,6 +189,10 @@ impl War {
             if p.y >= self.world.sea + 2.0 {
                 self.props.remove(i);
                 self.effect(Fx::Splash, p.x, self.world.sea);
+                continue;
+            }
+            if p.thing == Thing::Idol && self.grab((p.x, p.y)) {
+                self.props.remove(i);
                 continue;
             }
             if p.thing == Thing::Mine {

@@ -64,6 +64,7 @@ impl Map {
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
             Map::Park => "o palhaço está contando… no zero, o trem passa!",
+            Map::Jungle => "a cobra vem pelas grutas… e quem tiver coragem que pegue o ídolo!",
         }
     }
 }
@@ -75,11 +76,12 @@ impl War {
             let (thing, y) = match spot {
                 Spot::Spike => (Thing::Spike, y as f32 + SPIKE_LONG),
                 Spot::Rocket => (Thing::Rocket, y as f32),
+                Spot::Idol => (Thing::Idol, y as f32),
                 Spot::Boat => {
                     self.wild.boat = y;
                     continue;
                 }
-                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal => continue,
+                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal | Spot::Hatch | Spot::Nest => continue,
             };
             self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None, born: 0 });
         }
@@ -90,8 +92,8 @@ impl War {
         if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
             return Some("o vulcão vai explodir no fim desta vez!");
         }
-        if self.train_in() == Some(1) {
-            return Some("o trem fantasma passa no fim desta vez: saia do trilho!");
+        if self.visit_in() == Some(1) {
+            return Some(if self.map == Map::Jungle { "a cobra gigante passa no fim desta vez: saia das grutas!" } else { "o trem fantasma passa no fim desta vez: saia do trilho!" });
         }
         self.stuck_pane().map(|_| "uma janela travou: fecha no fim desta vez!")
     }
@@ -161,7 +163,7 @@ impl War {
             Map::Volcano if self.turn.is_multiple_of(ERUPTION) => self.erupt(),
             Map::Office if self.turn.is_multiple_of(PRINT) => self.print(),
             Map::Desktop => self.crash(),
-            Map::Park if self.train_in() == Some(1) => self.depart(),
+            _ if self.visit_in() == Some(1) => self.depart(),
             _ => false,
         };
         if done {
@@ -313,8 +315,10 @@ impl War {
         let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| ledge(x as f32 + d, y)) && (y as f32) < self.world.sea - 26.0;
         // em cima de ponte, espeto ou gelo fino o primeiro tiro já derruba (mesa e janela são assim mesmo)
         let firm = |x: i32, y: i32| matches!(self.map, Map::Office | Map::Desktop) || (0..14).all(|k| self.world.land.at(x, y + k));
+        let idol = self.world.land.spot(Spot::Idol);
+        let away = |x: i32, y: i32| idol.is_none_or(|(ix, iy)| (x - ix).pow(2) + (y - iy).pow(2) > 62 * 62);
         let good: Vec<(f32, f32)> =
-            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1) && firm(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
+            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && away(s.0, s.1) && roomy(s.0, s.1) && firm(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
         let places: Vec<Vec<(f32, f32)>> = lanes
             .iter()
             .map(|&(a, b)| {
@@ -354,6 +358,15 @@ impl War {
             }
             if gap(&best) < 12.0 {
                 break;
+            }
+        }
+        // time grande em mapa apertado: quem ainda ficou colado vai para o lugar bom mais perto com folga
+        for i in 1..best.len() {
+            let Some(me) = best[i] else { continue };
+            let room = |p: (f32, f32), far: f32| best.iter().enumerate().all(|(j, o)| j == i || o.is_none_or(|o| (p.0 - o.0).hypot(p.1 - o.1) >= far));
+            if !room(me, 16.0) {
+                let off = |p: &(f32, f32)| (p.0 - me.0).hypot(p.1 - me.1);
+                best[i] = good.iter().copied().filter(|p| room(*p, 30.0)).min_by(|a, b| off(a).total_cmp(&off(b))).or(best[i]);
             }
         }
         best

@@ -4,8 +4,11 @@
 
 pub mod ending;
 mod ghost;
+mod idol;
 mod juice;
+mod omen;
 mod scene;
+mod snake;
 pub mod show;
 
 use crate::behavior::{Action, CROUCH_MS};
@@ -151,6 +154,17 @@ fn theme(map: Map) -> &'static Theme {
             foam: 0xe6a9c8ff,
             rope: 0xffd9c27a,
             cloud: 0xff4d3478,
+        },
+        Map::Jungle => &Theme {
+            sky: [0xff3f8f8a, 0xffd8efb0],
+            far: [0xff6fb09a, 0xff4a8f78],
+            dirt: [0xff6e5638, 0xff624b30, 0xff7c6343],
+            deep: 0xff3f3020,
+            top: [0xff64b84a, 0xff3f8f38],
+            sea: 0xe0256b5f,
+            foam: 0xe6a8f0d0,
+            rope: 0xff4c7a35,
+            cloud: 0xffe8f8e0,
         },
         Map::Desktop => &Theme {
             sky: [0xff123a4a, 0xff7fd0b4],
@@ -337,7 +351,7 @@ impl Cam {
         let me = war.acting();
         match war.phase {
             Phase::Flying => {
-                if let Some(s) = war.shells.first() {
+                if let Some(s) = war.shells.iter().find(|s| s.weapon != Weapon::Boulder).or(war.shells.first()) {
                     return (s.x, s.y);
                 }
                 // o tiro já foi e ele continua fugindo: a câmera vai junto
@@ -565,7 +579,7 @@ impl Field {
     pub fn lively(&self, war: &War) -> bool {
         let moving = |f: &Fighter| f.alive && (f.walking || !f.grounded || f.flip_at.is_some());
         let tool = war.jet.is_some() || war.drill.is_some() || war.rope.is_some() || war.charge.is_some();
-        matches!(war.phase, Phase::Flying | Phase::Settle { .. }) || tool || !war.shells.is_empty() || !war.effects.is_empty() || self.juice.busy() || war.train().is_some() || war.fighters.iter().any(moving)
+        matches!(war.phase, Phase::Flying | Phase::Settle { .. }) || tool || !war.shells.is_empty() || !war.effects.is_empty() || self.juice.busy() || war.visitor().is_some() || war.fighters.iter().any(moving)
     }
 
     /// Refaz o minimapa.
@@ -637,7 +651,7 @@ impl Field {
         self.stage(c, war, info, cam, text);
         self.minimap(c, war, info, cam);
         if !self.scene.gone(war) {
-            train_clock(c, war, cam, text);
+            visit_clock(c, war, cam, text);
         }
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
@@ -677,6 +691,8 @@ impl Field {
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
         frozen(c, war, s, text);
         pads(c, war, s);
+        falls(c, war, cam, s);
+        idol::temple(c, war, s);
         self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
             prop_at(c, war, p, s);
@@ -684,17 +700,23 @@ impl Field {
         for k in &war.crates {
             crate_at(c, war, k, s);
         }
-        for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
+        for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive && !f.swallowed()) {
             fighter(c, war, i, f, &info.sides[f.team], s);
             bubble(c, war, f, s);
         }
-        juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
+        if !war.acting().swallowed() {
+            juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
+        }
         rope(c, war, s);
         umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
-        match war.train() {
+        if let Some(stone) = war.boulder() {
+            idol::boulder(c, war, stone, s);
+        }
+        match war.visitor() {
+            Some(who) if who.weapon == Weapon::Snake => snake::crawl(c, war, who, s),
             Some(train) => ghost::train(c, war, train, s),
             None => ghost::alarm(c, war, s),
         }
@@ -733,6 +755,12 @@ impl Field {
             let (px, py) = at(k.x, k.y);
             c.fill(px - 1, py - 2, px + 1, py, if matches!(k.loot, Loot::Boost(_)) { YELLOW } else { WHITE });
         }
+        for p in war.props.iter().filter(|p| p.thing == Thing::Idol) {
+            // é para todo mundo saber que ele está lá
+            let (px, py) = at(p.x, p.y);
+            c.fill(px - 2, py - 4, px + 2, py, DARK);
+            c.fill(px - 1, py - 3, px + 1, py - 1, if (war.now / 400).is_multiple_of(2) { YELLOW } else { WHITE });
+        }
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             let (px, py) = at(f.x, f.y);
             let blink = i == war.active && (war.now / 300).is_multiple_of(2);
@@ -747,13 +775,14 @@ impl Field {
     }
 }
 
-/// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
-fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
-    let Some(left) = war.train_in().filter(|_| war.train().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
+/// Quanto falta para a visita passar, embaixo do minimapa: quem conta pode estar atrás de alguma coisa.
+fn visit_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let Some(left) = war.visit_in().filter(|_| war.visitor().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
     let (x, y, w, h) = cam.mini();
+    let who = war.map.visitor().map_or("", Weapon::name).to_lowercase();
     let (line, color) = match left {
-        1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
-        n => (format!("trem fantasma em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
+        1 => (format!("{who} nesta vez!"), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
+        n => (format!("{who} em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
     };
     outlined(c, text, &line, (4 * cam.s).max(11), x + w / 2, y + h + 5 * cam.s, color);
 }
@@ -782,6 +811,9 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
         let row = y.div_euclid(6);
         let seam = y.rem_euclid(6) == 0 || (x + (row & 1) * 15).rem_euclid(30) == 0;
         return if seam || speck(x / 2, y / 2) % 13 == 0 { 0xff3b2a20 } else { warmap::COLORS[m as usize] };
+    }
+    if let Some(color) = wilds(land, x, y, m) {
+        return color;
     }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
@@ -837,6 +869,83 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     mix(color, th.deep, dark as f32 * 0.17)
 }
 
+/// O que só a selva tem: blocos de pedra, casca, folhas, ruína por dentro e a cachoeira.
+fn wilds(land: &Land, x: i32, y: i32, m: u8) -> Option<u32> {
+    let color = warmap::COLORS[m as usize];
+    let edge = !land.at(x, y + 1) || !land.at(x + 1, y);
+    let lit = !land.at(x, y - 1) || !land.at(x - 1, y);
+    let dust = speck(x / 2, y / 2);
+    // blocos desencontrados, com a junta escura
+    let block = |w: i32, h: i32| {
+        let row = y.div_euclid(h);
+        let bx = x + (row & 1) * w / 2;
+        (y.rem_euclid(h) == 0 || bx.rem_euclid(w) == 0, speck(bx.div_euclid(w), row))
+    };
+    Some(match m {
+        warmap::TEMPLE => {
+            let (seam, k) = block(18, 9);
+            let tone = [0xffa99a74, 0xffa09068, 0xffb3a580, 0xff978a66][k as usize % 4];
+            if edge {
+                mix(tone, 0xff000000, 0.35)
+            } else if lit {
+                mix(tone, 0xffffffff, 0.25)
+            } else if seam {
+                0xff7d7150
+            } else if k % 11 == 0 && dust % 3 == 0 {
+                0xff6f8f4a
+            } else if dust % 17 == 0 {
+                mix(tone, 0xff5a5138, 0.4)
+            } else {
+                tone
+            }
+        }
+        warmap::RUIN => {
+            let (seam, k) = block(18, 9);
+            let roof = [2, 5, 9].iter().filter(|d| land.at(x, y - **d)).count() as f32;
+            let tone = if seam { 0xff38342a } else { [color, 0xff454033, 0xff514c3b][k as usize % 3] };
+            mix(tone, 0xff15120e, 0.16 * roof)
+        }
+        warmap::BARK => {
+            // riscos em pé, que serpenteiam devagar
+            let sway = (speck(0, y / 13) % 3) as i32;
+            let k = speck((x + sway) / 3, y / 26);
+            let tone = [0xff7a5233, 0xff6d482c, 0xff88603d, 0xff7a5233, 0xff5d3c24][k as usize % 5];
+            if edge { 0xff4a2f1c } else if lit { mix(tone, 0xffffd9a0, 0.25) } else { tone }
+        }
+        warmap::HOLLOW => {
+            let k = speck((x + y / 17) / 3, y / 22);
+            let side = if land.at(x - 2, y) || land.at(x + 2, y) || land.at(x, y - 3) { 0.4 } else { 0.0 };
+            mix([color, 0xff35241a, 0xff463125][k as usize % 3], 0xff120b08, side)
+        }
+        warmap::CANOPY | warmap::FOLIAGE => {
+            // montinhos de folhas, claros em cima
+            let y0 = y + (speck(x.div_euclid(7), 5) % 5) as i32;
+            let row = y0.div_euclid(9);
+            let col = x + (speck(row, 12) % 14) as i32;
+            let (k, dx, dy) = (speck(col.div_euclid(14), row), col.rem_euclid(14) - 7, y0.rem_euclid(9));
+            let tuft = dy * 2 + dx.abs() < 7 + (k % 7) as i32;
+            if m == warmap::FOLIAGE {
+                return Some(if tuft && dust % 3 > 0 { color } else { 0xff245f3a });
+            }
+            let deep = [8, 22, 44].iter().filter(|d| land.mat(x, y - **d) == warmap::CANOPY).count() as f32;
+            if !land.at(x, y - 1) || !land.at(x, y - 2) && dust % 3 > 0 {
+                0xff9fe06a
+            } else if edge {
+                0xff1f5a37
+            } else {
+                mix(if tuft { 0xff5cbb4e } else { 0xff3c9648 }, 0xff1f5f3c, deep * 0.2)
+            }
+        }
+        warmap::GOLD => {
+            // moedas
+            let k = speck(x / 3, y / 2);
+            if lit { 0xfffff0a8 } else if edge { 0xffb07c18 } else { [0xfff2c53d, 0xffe0a92c, 0xfffbdc6c, 0xfff2c53d, 0xffc98f20][k as usize % 5] }
+        }
+        warmap::FALLS => [0xff6fc3e8, 0xff8fd6f2, 0xff57aedb, 0xffc9f0ff][speck(x, y / 9) as usize % 4],
+        _ => return None,
+    })
+}
+
 /// O terreno inteiro encolhido para caber em `c` (onde é ar, fica como está).
 fn shrink(c: &mut Canvas, land: &Land, map: Map) {
     let th = theme(map);
@@ -888,6 +997,7 @@ fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
         Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
         // confete
         Map::Park => (12, 0xd0f27fb2, 0.0, 11.0),
+        Map::Jungle => (10, 0xd06fce58, 0.0, 8.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);
@@ -953,6 +1063,22 @@ fn pads(c: &mut Canvas, war: &War, s: i32) {
                 }
                 dot(c, x + 5.0, y - 3.5, 2.4, 0xfff5c542, s);
                 dot(c, x, y - 3.5, 2.0, 0xff94a3b8, s);
+            }
+            (_, Map::Jungle) => {
+                // cogumelo que joga para o alto: respira, e afunda com alguém em cima
+                let low = if under.is_some_and(|u| (u.1, u.2) == (p.1, p.2)) { 2.0 } else { ((t * 2.2 + x).sin() * 0.5 + 0.5).round() };
+                for dy in 0..5 {
+                    dot_row(c, x, y - 1.0 - dy as f32, if dy == 0 { 3.0 } else { 2.0 }, if dy == 4 { 0xffc9b48a } else { 0xfff3e6c4 }, s);
+                }
+                for (dy, half) in [(0, 8.0), (1, 9.0), (2, 9.0), (3, 8.0), (4, 7.0), (5, 5.0), (6, 3.0)] {
+                    let up = y - 5.0 + low - dy as f32;
+                    dot_row(c, x, up, half + 1.0, 0xff3a0d14, s);
+                    dot_row(c, x, up, half, [0xff9b1c2b, 0xffc42a35, 0xffd93a3f, 0xffe5484a, 0xffe5484a, 0xfff0686a, 0xfff0686a][dy as usize], s);
+                }
+                dot_row(c, x, y - 12.0 + low, 3.0, 0xff3a0d14, s);
+                for (dx, dy, size) in [(-5.0, 7.5, 2.0), (0.5, 9.0, 3.0), (5.5, 7.5, 2.0)] {
+                    dot(c, x + dx, y - dy + low, size, 0xfffff4dc, s);
+                }
             }
             (_, map) => {
                 // a boca do respiro e o vapor subindo
@@ -1150,6 +1276,24 @@ fn rope(c: &mut Canvas, war: &War, s: i32) {
     dot(c, hook.0, hook.1, 2.0, 0xffcbd5e1, s);
 }
 
+/// Riscos de espuma descendo pelas cachoeiras.
+fn falls(c: &mut Canvas, war: &War, cam: &Cam, s: i32) {
+    if war.map != Map::Jungle {
+        return;
+    }
+    const GAP: i32 = 46;
+    let (land, sea) = (&war.world.land, war.world.sea as i32);
+    let down = (war.now % 1_000_000) as i32 / 7;
+    for x in cam.x as i32..cam.x as i32 + cam.vw {
+        let from = (speck(x, 3) as i32 % GAP + down * (6 + x % 3) / 6) % GAP;
+        for y in (from..sea).step_by(GAP as usize).filter(|&y| land.mat(x, y) == warmap::FALLS) {
+            let long = 4 + x % 5;
+            let end = (y..y + long).take_while(|&y| y < sea && land.mat(x, y) == warmap::FALLS).count() as i32;
+            c.fill(x * s, y * s, (x + 1) * s, (y + end) * s, 0xc0f2fdff);
+        }
+    }
+}
+
 /// A janela que travou fica esbranquiçada, piscando devagar.
 fn frozen(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
     let Some(i) = war.stuck_pane() else { return };
@@ -1245,8 +1389,10 @@ fn rocket(c: &mut Canvas, x: f32, y: f32, up: f32, s: i32) {
 
 /// Mina (com a luzinha), barril, estalactite ou foguete.
 fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
-    if p.thing == Thing::Rocket {
-        return rocket(c, p.x, p.y, 1.0, s);
+    match p.thing {
+        Thing::Rocket => return rocket(c, p.x, p.y, 1.0, s),
+        Thing::Idol => return idol::idol(c, (p.x, p.y), war.now, s),
+        _ => {}
     }
     let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
         let (x, y) = (p.x.round() + x, p.y.round() + y);
@@ -1276,7 +1422,7 @@ fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
                 r(-half, y, half.max(1.0), 2.0, 0xffbfeaf2);
             }
         }
-        Thing::Rocket => {}
+        Thing::Rocket | Thing::Idol => {}
     }
 }
 
@@ -1334,8 +1480,8 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
     match weapon {
         // nenhuma destas sai voando
         Weapon::Umbrella | Weapon::Undo | Weapon::Swap => {}
-        // (`stage` desenha: são vários vagões)
-        Weapon::Train => {}
+        // (`stage` desenha: não cabem num ponto só)
+        Weapon::Train | Weapon::Snake | Weapon::Boulder => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1526,6 +1672,7 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
                 };
                 outlined(c, text, &line, 5 * s, px(e.x, s), px(y - 8.0, s), YELLOW);
             }
+            Fx::Idol => outlined(c, text, "Ídolo de ouro: dano em dobro!", 6 * s, px(e.x, s), px(e.y - 10.0 - 12.0 * k, s), YELLOW),
             Fx::Warp => {
                 let a = ((1.0 - k) * 220.0) as u32;
                 for i in 0..10 {
@@ -1792,7 +1939,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
-        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => {}
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake | Weapon::Boulder => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);
@@ -2173,6 +2320,10 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
     } else if !info.focused {
         outlined(c, text, "Pausado", big, cx, y, YELLOW);
         outlined(c, text, "clique para continuar", small, cx, y + big * 3 / 2, WHITE);
+    } else if war.boulder().is_some_and(|b| b.age < 2600) {
+        // alguém acabou de pegar o ídolo
+        outlined(c, text, "O templo acordou!", big, cx, y, if war.now / 180 % 2 == 0 { RED } else { ORANGE });
+        outlined(c, text, "corra da pedra!", small, cx, y + big * 3 / 2, WHITE);
     } else if matches!(war.phase, Phase::Turn { .. }) && war.now < war.turn_at + BANNER_MS {
         let f = war.acting();
         let line = if f.team == info.me { format!("Sua vez, {}!", f.name) } else { format!("Vez de {}!", f.name) };

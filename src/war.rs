@@ -17,6 +17,7 @@ mod bot;
 pub mod daily;
 mod gadgets;
 mod guns;
+mod idol;
 mod moves;
 mod news;
 pub mod reel;
@@ -24,6 +25,7 @@ mod rope;
 mod route;
 mod rules;
 mod shell;
+mod snake;
 mod stunt;
 #[cfg(test)]
 mod tests;
@@ -32,6 +34,7 @@ mod tools;
 mod train;
 mod trigger;
 mod turns;
+mod visit;
 mod wild;
 
 pub use arms::{Weapon, ENDLESS, WEAPONS};
@@ -45,6 +48,8 @@ pub use news::{News, Talk};
 pub use rope::{Bend, Rope, BENDS};
 pub use rules::{Rules, Twist, RULES};
 pub use shell::Shell;
+pub use idol::{ROUND, TREMBLE};
+pub use snake::{Gulp, LONG};
 pub use things::{Crate, Loot, Prop, Thing, HEAL};
 pub use tools::{BUILD_REACH, UNDO_R, UNDO_REACH};
 pub use trigger::JET_FUEL;
@@ -60,7 +65,7 @@ use std::sync::Arc;
 pub const STEP_MS: u64 = 16;
 pub(crate) const DT: f32 = STEP_MS as f32 / 1000.0;
 /// Clawds por time, no máximo.
-pub const MAX_TEAM: usize = 4;
+pub const MAX_TEAM: usize = 5;
 /// Quanto a faixa do começo do turno fica na tela.
 pub const BANNER_MS: u64 = 1600;
 
@@ -130,6 +135,8 @@ pub enum Fx {
     Block(i32),
     /// Vida que voltou (o vampiro).
     Heal(i32),
+    /// Pegou o ídolo de ouro.
+    Idol,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -233,7 +240,7 @@ pub struct War {
     rng: Rng,
 }
 
-pub const NAMES: [[&str; MAX_TEAM]; 2] = [["Paçoca", "Pipoca", "Tapioca", "Farofa"], ["Boleto", "Segunda", "Reunião", "Planilha"]];
+pub const NAMES: [[&str; MAX_TEAM]; 2] = [["Paçoca", "Pipoca", "Tapioca", "Farofa", "Cuscuz"], ["Boleto", "Segunda", "Reunião", "Planilha", "Imposto"]];
 /// Letras no nome de um Clawd.
 pub const MAX_NAME: usize = 10;
 
@@ -369,6 +376,7 @@ impl War {
                 double: false,
                 shield: 0,
                 poison: 0,
+                gulp: None,
             });
         }
     }
