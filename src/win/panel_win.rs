@@ -140,8 +140,14 @@ impl PanelWin {
     pub fn draw(&mut self, st: &State, force: bool) {
         self.beat();
         let ms = self.ticked.elapsed().as_millis() as u64;
-        // a partida da aba Guerra espera quando o painel não está na frente (ou tem guerra valendo)
-        if self.ui.tab != Tab::War || (!st.warring && unsafe { GetForegroundWindow() } == self.hwnd) {
+        // a partida das abas Guerra e Duelo espera quando o painel não está na frente (ou tem uma valendo)
+        let front = || unsafe { GetForegroundWindow() } == self.hwnd;
+        let held = match self.ui.tab {
+            Tab::War => st.warring || !front(),
+            Tab::Duel => st.dueling || !front(),
+            _ => false,
+        };
+        if !held {
             self.ui.t += ms;
         }
         self.ticked = Instant::now();
