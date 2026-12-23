@@ -116,7 +116,7 @@ fn theme(map: Map) -> &'static Theme {
 pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular (2× mortal para trás) · Backspace pulo reto · Espaço (segurar) atira · botão direito ou M: armas · P passa a vez · H recolhe · Esc sai";
 
 /// Tecla de cada arma, na ordem de `WEAPONS`.
-pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C"];
+pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E"];
 
 /// Quanto a notícia e a fala ficam na tela.
 const FEED_MS: u64 = 3800;
@@ -126,7 +126,7 @@ const LAND_MS: u64 = 350;
 const SPIN_MS: u64 = 720;
 
 /// Menu de armas: colunas, tamanho de cada quadradinho, margem e o rodapé com o nome.
-const MENU_COLS: i32 = 5;
+const MENU_COLS: i32 = 6;
 const MENU_CELL: (i32, i32) = (26, 21);
 const MENU_PAD: i32 = 4;
 const MENU_FOOT: i32 = 17;
@@ -478,8 +478,15 @@ impl Field {
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
+        for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite)) {
+            // quanto falta para o pavio acabar
+            let left = shell.fuse.saturating_sub(shell.age).div_ceil(1000);
+            let up = if shell.weapon == Weapon::Dynamite { 18.0 } else { 14.0 };
+            outlined(c, text, &left.to_string(), (5 * s).max(11), px(shell.x, s), px(shell.y - up, s), if left <= 1 { RED } else { WHITE });
+        }
         effects(c, war, s, text);
         sea(c, war, s);
+        tide(c, war, s);
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             tag(c, war, i, f, info.sides[f.team].color, s, text);
         }
@@ -739,6 +746,18 @@ fn sea(c: &mut Canvas, war: &War, s: i32) {
     }
 }
 
+/// Tracejado de até onde a água vai estar quando quem joga agora jogar de novo.
+fn tide(c: &mut Canvas, war: &War, s: i32) {
+    let Some(y) = war.tide_mark() else { return };
+    let y = px(y, s);
+    let walk = (war.now / 90) as i32 % 12;
+    for i in (c.ox / s - walk) / 12 - 1..=(c.ox + c.w as i32) / s / 12 + 1 {
+        let x = (i * 12 + walk) * s;
+        c.fill(x, y - 1, x + 7 * s, y + s + 1, 0x90120b06);
+        c.fill(x, y, x + 7 * s, y + s, ORANGE);
+    }
+}
+
 fn pose(war: &War, i: usize, f: &Fighter) -> (Action, u64) {
     if let Phase::Over { winner, at } = war.phase {
         if winner == Some(f.team) {
@@ -991,7 +1010,7 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             p.body = 0xff9aa0ab;
             sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
         }
-        Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope => {}
+        Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun => {}
     }
 }
 
@@ -1071,6 +1090,21 @@ fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
                     }
                 }
             }
+            Fx::Trace => {
+                // o risco do tiro, da arma até onde acertou
+                let t = age / 170.0;
+                if t < 1.0 {
+                    let a = ((1.0 - t) * 230.0) as u32;
+                    let (x, y) = war.acting().muzzle();
+                    let n = ((e.x - x).hypot(e.y - y) / 1.5).ceil().max(1.0);
+                    for i in 0..=n as i32 {
+                        let k = i as f32 / n;
+                        dot(c, x + (e.x - x) * k, y + (e.y - y) * k, 1.0, a << 24 | (YELLOW & 0xffffff), s);
+                    }
+                    ball(c, e.x, e.y, 4.0 * (1.0 - t), a << 24 | 0xffffff, s);
+                    dot(c, x, y, 5.0 * (1.0 - t), a << 24 | (ORANGE & 0xffffff), s);
+                }
+            }
             Fx::Puff => {
                 if age < 300.0 {
                     let t = age / 300.0;
@@ -1132,6 +1166,21 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
     let (cx, cy) = f.center();
     let (dx, dy) = f.aim_dir();
     let far = if matches!(war.weapon, Weapon::Shove | Weapon::Drill) { 15.0 } else { 34.0 };
+    // a mira do último tiro dele
+    let mark = f.mark.filter(|_| war.weapon.charges() && f.team == info.me);
+    if let Some(m) = mark.filter(|m| m.dir == f.dir && (m.aim - f.aim).abs() > 1.0) {
+        let a = m.aim.to_radians();
+        let (x, y) = (cx + a.cos() * m.dir * far, cy - a.sin() * far);
+        dot(c, x, y, 4.0, 0x90120b06, s);
+        dot(c, x, y, 2.0, 0xc0ffffff, s);
+    }
+    if war.weapon == Weapon::Shotgun {
+        // tiro reto: a linha vai longe
+        for i in 0..14 {
+            let d = far + 8.0 + i as f32 * 8.0;
+            dot(c, cx + dx * d, cy + dy * d, 1.0, (0xc0 - i * 12) << 24 | 0xffffff, s);
+        }
+    }
     let mut d = 12.0;
     while d < far {
         dot(c, cx + dx * d, cy + dy * d, 1.8, OUTLINE, s);
@@ -1151,6 +1200,13 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
             let color = if k < 0.4 { YELLOW } else if k < 0.75 { ORANGE } else { RED };
             let d = 8.0 + k * (far - 10.0);
             dot(c, cx + dx * d, cy + dy * d, 2.0 + 3.0 * k, color, s);
+        }
+        if let Some(m) = mark {
+            // um risco na força do último tiro
+            let d = 8.0 + m.power * (far - 10.0);
+            for side in [-4.0, -3.0, -2.0, 2.0, 3.0, 4.0] {
+                dot(c, cx + dx * d - dy * side, cy + dy * d + dx * side, 1.4, WHITE, s);
+            }
         }
     }
 }
@@ -1254,6 +1310,14 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(-1, -1, 2, 2, WHITE);
             r(-2, 4, 4, 1, 0xff9ca3af);
         }
+        Weapon::Shotgun => {
+            r(-1, -2, 6, 1, 0xff9ca3af);
+            r(-1, -1, 6, 1, 0xff6b7280);
+            r(-3, -2, 2, 3, 0xff8a5a3c);
+            r(-5, -1, 2, 3, 0xff8a5a3c);
+            r(1, 0, 3, 1, 0xffc68a4e);
+            r(-1, 1, 1, 1, 0xffcbd5e1);
+        }
         Weapon::Rope => {
             r(-4, 0, 6, 1, 0xffd6a868);
             r(-4, 4, 6, 1, 0xffd6a868);
@@ -1265,6 +1329,14 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(4, -4, 1, 2, 0xffcbd5e1);
         }
     }
+}
+
+/// Cadeado: ainda não dá para usar.
+fn lock(c: &mut Canvas, cx: i32, cy: i32, u: i32) {
+    c.fill(cx - 2 * u, cy - 3 * u, cx + 2 * u, cy, HINT);
+    c.fill(cx - u, cy - 2 * u, cx + u, cy, DARK);
+    c.fill(cx - 3 * u, cy, cx + 3 * u, cy + 4 * u, YELLOW);
+    c.fill(cx - u / 2, cy + u, cx + (u / 2).max(1), cy + 3 * u, DARK);
 }
 
 /// Segundos que faltam na vez.
@@ -1335,6 +1407,9 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
         icon(c, *k, x + slot / 2, y + slot / 2 + s / 2, (s * 4 / 5).max(1));
         if gone {
             c.fill(x, y, x + slot, y + slot, 0xc00e0b18);
+            if war.locked(*k) && war.ammo[team][i] > 0 {
+                lock(c, x + slot / 2, y + slot / 2, (s * 2 / 3).max(1));
+            }
             continue;
         }
         let n = text.mask(KEYS[i], tiny, slot);
@@ -1343,6 +1418,9 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
         if left != ENDLESS {
             let n = text.mask(&format!("x{left}"), tiny, slot);
             c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, YELLOW);
+        } else if *k == Weapon::Grenade {
+            let n = text.mask(&format!("{}s", war.fuse), tiny, slot);
+            c.blit_mask(x + slot - n.w as i32 - 1, y + slot - n.h as i32 + s / 2, &n, if *k == war.weapon { YELLOW } else { HINT });
         }
     }
     let y = h - 7 * s;
@@ -1353,7 +1431,12 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     let label = text.mask("Vento", tiny.max(10), 40 * s);
     let wind_x = wx - reach - label.w as i32 - 2 * s;
     let small = (4 * s).max(11);
-    let name = text.mask(war.weapon.name(), small, 200 * s);
+    let label_of = match war.weapon {
+        Weapon::Grenade => format!("Granada · {} s", war.fuse),
+        Weapon::Shotgun if war.half_done() => "Espingarda · falta 1".to_string(),
+        w => w.name().to_string(),
+    };
+    let name = text.mask(&label_of, small, 200 * s);
     if from + (name.w as i32) < wind_x {
         c.blit_mask(from, y - name.h as i32 / 2, &name, HINT);
     }
@@ -1399,6 +1482,9 @@ fn menu(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextR
         if gone {
             c.fill(x, y, x + cw, y + ch, 0xc00e0b18);
         }
+        if war.locked(k) && war.ammo[team][i] > 0 {
+            lock(c, x + cw / 2, y + ch / 2, s);
+        }
         let n = text.mask(KEYS[i], tiny, cw);
         c.blit_mask(x + s, y, &n, HINT);
         let left = war.ammo[team][i];
@@ -1412,7 +1498,7 @@ fn menu(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextR
     let small = (4 * s).max(11);
     let name = text.mask(k.name(), small, w - 2 * MENU_PAD * s);
     c.blit_mask(tx, ty, &name, WHITE);
-    let about = text.mask(k.about(), (7 * s / 2).max(10), w - 2 * MENU_PAD * s);
+    let about = text.mask(if war.locked(k) { "só a partir da segunda rodada" } else { k.about() }, (7 * s / 2).max(10), w - 2 * MENU_PAD * s);
     c.blit_mask(tx, ty + 8 * s, &about, HINT);
 }
 
@@ -1463,6 +1549,8 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
         outlined(c, text, &line, big, cx, y, info.sides[f.team].color);
         if war.tide() {
             outlined(c, text, war.map.tide_line(), small, cx, y + big * 3 / 2, SKY);
+        } else if war.tide_mark().is_some() {
+            outlined(c, text, "suba! a linha mostra até onde vai alagar", small, cx, y + big * 3 / 2, ORANGE);
         }
     } else if escape(war).is_some() && war.acting().team == info.me {
         outlined(c, text, "corra!", small, cx, y, SKY);

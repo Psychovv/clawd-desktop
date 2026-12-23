@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, News, Noise, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
+use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Noise, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -54,8 +54,8 @@ fn list<'a>(v: &'a Value, key: &str) -> Option<&'a Vec<Value>> {
 
 pub fn order_json(o: &Order) -> Value {
     let i = &o.input;
-    let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip, i.hop].iter().enumerate().fold(0u8, |k, (n, on)| k | (*on as u8) << n);
-    json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "t": i.target.map(|(x, y)| [x as i32, y as i32]) })
+    let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip, i.hop, i.fine].iter().enumerate().fold(0u16, |k, (n, on)| k | (*on as u16) << n);
+    json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "fu": i.fuse, "t": i.target.map(|(x, y)| [x as i32, y as i32]) })
 }
 
 pub fn order_from(v: &Value) -> Option<Order> {
@@ -64,7 +64,7 @@ pub fn order_from(v: &Value) -> Option<Order> {
     let weapon = v.get("w")?.as_u64()?.checked_sub(1).and_then(|w| WEAPONS.get(w as usize).copied());
     let target = v.get("t").and_then(Value::as_array).and_then(|t| Some((Nums(t).f(0, -100.0, 5000.0)?, Nums(t).f(1, -1000.0, 5000.0)?)));
     Some(Order {
-        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), hop: on(7), weapon, target },
+        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), hop: on(7), fine: on(8), fuse: v.get("fu").and_then(Value::as_u64).unwrap_or(0).min(9) as u8, weapon, target },
         holes: v.get("h")?.as_u64()?.min(1 << 20) as usize,
     })
 }
@@ -95,7 +95,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         })
         .collect();
     let shells: Vec<Value> =
-        war.shells.iter().take(6).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8])).collect();
+        war.shells.iter().take(6).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8, s.fuse / 100])).collect();
     let props: Vec<Value> = war
         .props
         .iter()
@@ -116,6 +116,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Warp => (5, 0),
                 Fx::Plane => (6, 0),
                 Fx::Dust => (7, 0),
+                Fx::Trace => (8, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -127,6 +128,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         Phase::Over { winner, at } => json!([3, ago(at), winner.map_or(2, |w| w)]),
     };
     let from = known.min(war.holes.len());
+    let mark = war.mark().map(|m| [(m.dir > 0.0) as i32, m.aim.round() as i32, (m.power * 100.0) as i32]);
     let holes: Vec<Value> = war.holes[from..].iter().take(HOLES).map(|&(x, y, r)| json!([t(x), t(y), t(r)])).collect();
     let news = war.news.filter(|n| ago(n.at) < 10_000).map(|n| [n.talk.code() as u64, n.who as u64, n.foe as u64, n.n as u64, ago(n.at)]);
     let rope = war.rope.map(|r| [t(r.x), t(r.y)]);
@@ -135,7 +137,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
         "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
         "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
-        "pr": props, "j": war.jet.map_or(-1, |j| (j * 100.0) as i32), "hf": from, "h": holes,
+        "pr": props, "j": war.jet.map_or(-1, |j| (j * 100.0) as i32), "hf": from, "h": holes, "fu": war.fuse, "mk": mark, "sg": t(war.sea_goal), "bl": war.barrels,
     })
 }
 
@@ -168,6 +170,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         let flags = f.u(4, 255)?;
         let grounded = flags & 2 != 0;
         fighters.push(Fighter {
+            mark: None,
             x: f.tenth(0, x0, x1)?,
             y: f.tenth(1, y0, y1)?,
             hp: f.u(2, war.rules.hp() as u64)? as i32,
@@ -198,6 +201,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dive: s.u(7, 1)? == 1,
             grounded: false,
             hits: 0,
+            fuse: s.u(8, 100)? * 100,
         });
     }
     let mut crates = Vec::new();
@@ -222,6 +226,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             5 => Fx::Warp,
             6 => Fx::Plane,
             7 => Fx::Dust,
+            8 => Fx::Trace,
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
         effects.push(Effect { fx, x: e.f(1, x0, x1)?, y: e.f(2, y0, y1)?, at: ago(e.u(3, 5000)?) });
@@ -242,6 +247,13 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let rope = list(v, "ro").and_then(|k| Some(Rope { x: Nums(k).tenth(0, x0, x1)?, y: Nums(k).tenth(1, y0, y1)?, len: 0.0 }));
     let drill = v.get("dr").and_then(Value::as_bool).unwrap_or(false).then_some(1.0);
     let throws = v.get("tr").and_then(Value::as_u64).unwrap_or(0).min(9) as u8;
+    let fuse = v.get("fu")?.as_u64()?.min(9) as u8;
+    let barrels = v.get("bl")?.as_u64()?.min(9) as u8;
+    let sea_goal = (num("sg")? as f32 / 10.0).clamp(-1000.0, h);
+    let mark = match v.get("mk")?.as_array() {
+        Some(m) => Some(Mark { dir: if Nums(m).u(0, 1)? == 1 { 1.0 } else { -1.0 }, aim: Nums(m).f(1, -90.0, 90.0)?, power: Nums(m).f(2, 0.0, 100.0)? / 100.0 }),
+        None => None,
+    };
     let first = v.get("hf")?.as_u64()? as usize;
     let mut holes = Vec::new();
     for hole in list(v, "h")?.iter().take(HOLES) {
@@ -292,6 +304,8 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.world.sea = sea;
     war.active = active;
     war.retreat = retreat;
+    (war.fuse, war.barrels, war.sea_goal) = (fuse, barrels, sea_goal);
+    war.fighters[war.active].mark = mark;
     war.turn = turn;
     war.turn_at = turn_at;
     war.weapon = weapon;
@@ -386,12 +400,18 @@ mod tests {
         host.retreat = host.now + 1234;
         let seen = send(&host);
         assert_eq!(seen.retreat, seen.now + 1234);
+        // o pavio, o tiro que falta, a maré e a marca do último tiro
+        (host.fuse, host.barrels, host.sea_goal) = (5, 1, 200.5);
+        let mark = Some(Mark { dir: -1.0, aim: 42.0, power: 0.75 });
+        host.fighters[host.active].mark = mark;
+        let seen = send(&host);
+        assert_eq!((seen.fuse, seen.barrels, seen.sea_goal, seen.mark()), (5, 1, 200.5, mark));
     }
 
     #[test]
     fn orders_round_trip() {
         let o = Order {
-            input: Input { left: true, fire: true, skip: true, hop: true, weapon: Some(Weapon::Strike), target: Some((300.0, -5.0)), ..Input::default() },
+            input: Input { left: true, fire: true, skip: true, hop: true, fine: true, fuse: 4, weapon: Some(Weapon::Strike), target: Some((300.0, -5.0)), ..Input::default() },
             holes: 9,
         };
         assert_eq!(order_from(&order_json(&o)), Some(o));
