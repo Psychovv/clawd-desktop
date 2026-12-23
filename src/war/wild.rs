@@ -89,9 +89,6 @@ impl War {
 
     /// Aviso do que o mapa vai fazer no fim desta vez.
     pub fn warning(&self) -> Option<&'static str> {
-        if self.boulder().is_some() {
-            return Some("o templo acordou… a pedra vem aí!");
-        }
         if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
             return Some("o vulcão vai explodir no fim desta vez!");
         }

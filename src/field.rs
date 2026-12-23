@@ -2184,6 +2184,10 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
     } else if !info.focused {
         outlined(c, text, "Pausado", big, cx, y, YELLOW);
         outlined(c, text, "clique para continuar", small, cx, y + big * 3 / 2, WHITE);
+    } else if war.boulder().is_some_and(|b| b.age < 2600) {
+        // alguém acabou de pegar o ídolo
+        outlined(c, text, "O templo acordou!", big, cx, y, if war.now / 180 % 2 == 0 { RED } else { ORANGE });
+        outlined(c, text, "corra da pedra!", small, cx, y + big * 3 / 2, WHITE);
     } else if matches!(war.phase, Phase::Turn { .. }) && war.now < war.turn_at + BANNER_MS {
         let f = war.acting();
         let line = if f.team == info.me { format!("Sua vez, {}!", f.name) } else { format!("Vez de {}!", f.name) };
