@@ -1,6 +1,6 @@
 //! A terra do mapa e o corpo de cada Clawd nela: andar, cair, bater no chão e se afogar.
 
-use super::{moves, Fx, Mark, Twist, War, DT, GRAVITY, HALF, SAFE_FALL, STEP_UP, TALL};
+use super::{moves, Gulp, Fx, Mark, Twist, War, DT, GRAVITY, HALF, SAFE_FALL, STEP_UP, TALL};
 use crate::geom::clamp;
 use crate::warmap::Land;
 
@@ -70,6 +70,8 @@ pub struct Fighter {
     pub double: bool,
     /// Quanto o escudo ainda aguenta.
     pub shield: i32,
+    /// A cobra engoliu ou cuspiu este.
+    pub gulp: Option<Gulp>,
 }
 
 impl Fighter {
@@ -112,6 +114,9 @@ impl War {
             return;
         }
         let f = &mut self.fighters[i];
+        if f.carried(self.world.gravity) {
+            return;
+        }
         if f.grounded {
             if self.world.support(f.x, f.y) {
                 if f.y >= self.world.sea + 2.0 {

@@ -8,15 +8,15 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Boost, Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
+use crate::war::{Boost, Crate, Effect, Fighter, Fx, Gulp, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
 const EFFECTS: usize = 14;
 const SHELLS: usize = 8;
-/// Minas, barris, estalactites e o foguete, na ordem dos números.
-const PROPS: usize = 14;
-const THINGS: [Thing; 4] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket];
+/// Minas, barris, estalactites, o foguete e o ídolo, na ordem dos números.
+const PROPS: usize = 15;
+const THINGS: [Thing; 5] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket, Thing::Idol];
 /// Relógio do jogo maior que isso é bobagem.
 const MAX_TIME: u64 = 1 << 40;
 
@@ -100,7 +100,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .fighters
         .iter()
         .map(|f| {
-            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6;
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6 | (f.swallowed() as u8) << 7;
             json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now), f.shield])
         })
         .collect();
@@ -130,6 +130,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Heal(n) => (9, n),
                 Fx::Block(n) => (10, n),
                 Fx::Gush => (11, 0),
+                Fx::Idol => (12, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -201,6 +202,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
             hurt_until: now + f.u(5, 700)?,
             double: flags & 64 != 0,
+            gulp: (flags & 128 != 0).then_some(Gulp::Belly),
             shield: f.u(6, SHIELD as u64)? as i32,
             ..old.clone()
         });
@@ -219,7 +221,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dive: s.u(7, 1)? == 1,
             grounded: false,
             hits: 0,
-            fuse: s.u(8, 100)? * 100,
+            fuse: s.u(8, 200)? * 100,
         });
     }
     let mut crates = Vec::new();
@@ -236,7 +238,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
         let e = Nums(e.as_array()?);
-        let fx = match e.u(0, 11)? {
+        let fx = match e.u(0, 12)? {
             0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
@@ -247,6 +249,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             8 => Fx::Trace,
             9 => Fx::Heal(e.u(4, 999)? as i32),
             11 => Fx::Gush,
+            12 => Fx::Idol,
             10 => Fx::Block(e.u(4, 999)? as i32),
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
@@ -334,8 +337,8 @@ mod tests {
     }
 
     fn on(map: Map) -> War {
-        // o pacote maior: quatro por time e fartura de armas
-        War::with_rules(map, 11, crate::war::Rules::from_picks([3, 1, 1, 1, 2]))
+        // o pacote maior: cinco por time e fartura de armas
+        War::with_rules(map, 11, crate::war::Rules::from_picks([4, 1, 1, 1, 2]))
     }
 
     /// Partida inteira em cada mapa, com a rede perdendo metade dos pacotes: o outro PC termina igual.
@@ -401,7 +404,7 @@ mod tests {
         });
         assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
         assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
-        const LOOSE: [Weapon; 5] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
+        const LOOSE: [Weapon; 7] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train, Weapon::Snake, Weapon::Boulder];
         let seen = both(Map::Volcano, |w| w.shells = LOOSE.map(|k| Shell::new(k, 300.0, 0)).to_vec());
         assert!(seen.shells.iter().map(|s| s.weapon).eq(LOOSE));
     }

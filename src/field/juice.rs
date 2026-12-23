@@ -101,7 +101,7 @@ impl Juice {
             self.trails(war);
         }
         self.shake.1 += ms;
-        if war.train().is_some() && self.power() < 0.8 {
+        if (war.visitor().is_some() || war.boulder().is_some()) && self.power() < 0.8 {
             self.shake = (0.9, 0.0);
         }
         self.fall(war, ms / 1000.0);
@@ -144,12 +144,19 @@ impl Juice {
 
     /// Rastro de quem voa soltando fumaça ou faísca.
     fn trails(&mut self, war: &War) {
+        let th = theme(war.map);
         for s in &war.shells {
             let (kind, life, size, color) = match s.weapon {
                 Weapon::Bazooka | Weapon::Bomb => (Kind::Smoke, 520.0, 1.6, 0xffc9c8d2),
                 Weapon::Rocket if s.vy < 0.0 => (Kind::Smoke, 1100.0, 4.0, 0xff9a97a6),
                 Weapon::Ember => (Kind::Spark, 340.0, 1.2, ORANGE),
                 Weapon::Train => (Kind::Smoke, 900.0, 3.0, 0xff7fe0a8),
+                // esperando, esfarela o teto; rolando, levanta pó
+                Weapon::Boulder if s.grounded => (Kind::Smoke, 700.0, 2.2, 0xffa79c7c),
+                Weapon::Boulder => (Kind::Dirt, 900.0, 1.4, 0xffb0a684),
+                // cavando, espirra terra; na água, gotas
+                Weapon::Snake if war.world.land.at(s.x as i32, s.y as i32) => (Kind::Dirt, 900.0, 2.0, th.dirt[1]),
+                Weapon::Snake if s.y > war.world.sea - 30.0 => (Kind::Drop, 900.0, 1.6, th.foam),
                 Weapon::Grenade | Weapon::Dynamite | Weapon::Cat if self.rng.chance(0.4) => (Kind::Spark, 220.0, 0.9, YELLOW),
                 _ => continue,
             };
@@ -271,11 +278,13 @@ impl Juice {
                     continue;
                 }
                 Weapon::Bazooka => (12.0, 0.4),
+                Weapon::Snake => (34.0, 0.35),
                 _ => continue,
             };
             all.push(Light { x: s.x, y: s.y, r, power, color: 0xffff9a3c });
         }
         all.truncate(12);
+        all.extend(super::idol::glow(war));
         all
     }
 

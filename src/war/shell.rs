@@ -10,7 +10,7 @@ const DYNAMITE_MS: u64 = 4000;
 /// Mergulho do passarinho.
 const DIVE: f32 = 330.0;
 /// Quantas batidas a estátua dá antes de sumir.
-const STATUE_HITS: u8 = 9;
+const STATUE_HITS: u16 = 9;
 
 #[derive(Clone, Debug)]
 pub struct Shell {
@@ -25,8 +25,8 @@ pub struct Shell {
     /// Passarinho mergulhando.
     pub dive: bool,
     pub grounded: bool,
-    /// Quantas vezes já bateu (estátua).
-    pub hits: u8,
+    /// Quantas vezes já bateu (estátua); no trem, quem ele já pegou, um bit para cada Clawd.
+    pub hits: u16,
     /// Com que idade explode, se for de pavio (ms).
     pub fuse: u64,
 }
@@ -57,8 +57,20 @@ impl War {
     pub(super) fn move_shells(&mut self, input: Input) {
         let mut i = 0;
         while i < self.shells.len() {
-            if self.shells[i].weapon == Weapon::Train {
-                if self.chug(i) {
+            // quem está só de passagem não voa
+            let passing = match self.shells[i].weapon {
+                Weapon::Train => Some(self.chug(i)),
+                Weapon::Snake => Some(self.slither(i)),
+                Weapon::Boulder => {
+                    if self.tumble(i) {
+                        i += 1;
+                    }
+                    continue;
+                }
+                _ => None,
+            };
+            if let Some(on) = passing {
+                if on {
                     i += 1;
                 } else {
                     self.shells.remove(i);

@@ -74,7 +74,7 @@ impl War {
         self.effect(Fx::Boom { r }, x, y);
         for i in 0..self.fighters.len() {
             let f = &mut self.fighters[i];
-            let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive) else { continue };
+            let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive && !f.swallowed()) else { continue };
             f.vx += dx * 230.0 * force;
             f.vy += dy * 200.0 * force - 90.0 * force;
             f.grounded = false;
