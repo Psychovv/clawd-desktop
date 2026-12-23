@@ -14,9 +14,9 @@ use crate::war::{Boost, Crate, Effect, Fighter, Fx, Gulp, Input, Loot, Mark, New
 const HOLES: usize = 12;
 const EFFECTS: usize = 14;
 const SHELLS: usize = 8;
-/// Minas, barris, estalactites e o foguete, na ordem dos números.
-const PROPS: usize = 14;
-const THINGS: [Thing; 4] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket];
+/// Minas, barris, estalactites, o foguete e o ídolo, na ordem dos números.
+const PROPS: usize = 15;
+const THINGS: [Thing; 5] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket, Thing::Idol];
 /// Relógio do jogo maior que isso é bobagem.
 const MAX_TIME: u64 = 1 << 40;
 
@@ -130,6 +130,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Heal(n) => (9, n),
                 Fx::Block(n) => (10, n),
                 Fx::Gush => (11, 0),
+                Fx::Idol => (12, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -237,7 +238,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
         let e = Nums(e.as_array()?);
-        let fx = match e.u(0, 11)? {
+        let fx = match e.u(0, 12)? {
             0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
@@ -248,6 +249,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             8 => Fx::Trace,
             9 => Fx::Heal(e.u(4, 999)? as i32),
             11 => Fx::Gush,
+            12 => Fx::Idol,
             10 => Fx::Block(e.u(4, 999)? as i32),
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
@@ -402,7 +404,7 @@ mod tests {
         });
         assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
         assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
-        const LOOSE: [Weapon; 6] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train, Weapon::Snake];
+        const LOOSE: [Weapon; 7] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train, Weapon::Snake, Weapon::Boulder];
         let seen = both(Map::Volcano, |w| w.shells = LOOSE.map(|k| Shell::new(k, 300.0, 0)).to_vec());
         assert!(seen.shells.iter().map(|s| s.weapon).eq(LOOSE));
     }

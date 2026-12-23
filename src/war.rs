@@ -16,6 +16,7 @@ mod boost;
 mod bot;
 pub mod daily;
 mod guns;
+mod idol;
 mod moves;
 mod news;
 pub mod reel;
@@ -127,6 +128,8 @@ pub enum Fx {
     Block(i32),
     /// Vida que voltou (o vampiro).
     Heal(i32),
+    /// Pegou o ídolo de ouro.
+    Idol,
 }
 
 #[derive(Clone, Copy, Debug)]

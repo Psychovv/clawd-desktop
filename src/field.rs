@@ -1363,7 +1363,7 @@ fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
                 r(-half, y, half.max(1.0), 2.0, 0xffbfeaf2);
             }
         }
-        Thing::Rocket => {}
+        Thing::Rocket | Thing::Idol => {}
     }
 }
 
@@ -1422,7 +1422,7 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
         // nenhuma das duas sai voando
         Weapon::Umbrella | Weapon::Undo => {}
         // (`stage` desenha: não cabem num ponto só)
-        Weapon::Train | Weapon::Snake => {}
+        Weapon::Train | Weapon::Snake | Weapon::Boulder => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1539,7 +1539,7 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
         match e.fx {
             Fx::Boom { r } => juice::boom(c, (e.x, e.y), r, age, calm, s),
             // as gotas são do `juice`
-            Fx::Splash => {}
+            Fx::Splash | Fx::Idol => {}
             Fx::Damage(n) => {
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
@@ -1811,7 +1811,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
-        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake => {}
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake | Weapon::Boulder => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);

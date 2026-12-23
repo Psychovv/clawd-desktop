@@ -76,11 +76,12 @@ impl War {
             let (thing, y) = match spot {
                 Spot::Spike => (Thing::Spike, y as f32 + SPIKE_LONG),
                 Spot::Rocket => (Thing::Rocket, y as f32),
+                Spot::Idol => (Thing::Idol, y as f32),
                 Spot::Boat => {
                     self.wild.boat = y;
                     continue;
                 }
-                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal | Spot::Idol | Spot::Hatch | Spot::Nest => continue,
+                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal | Spot::Hatch | Spot::Nest => continue,
             };
             self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None });
         }
@@ -88,6 +89,9 @@ impl War {
 
     /// Aviso do que o mapa vai fazer no fim desta vez.
     pub fn warning(&self) -> Option<&'static str> {
+        if self.boulder().is_some() {
+            return Some("o templo acordou… a pedra vem aí!");
+        }
         if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
             return Some("o vulcão vai explodir no fim desta vez!");
         }
@@ -314,8 +318,10 @@ impl War {
         let roomy = |x: i32, y: i32| [-7.0, 7.0].iter().all(|d| ledge(x as f32 + d, y)) && (y as f32) < self.world.sea - 26.0;
         // em cima de ponte, espeto ou gelo fino o primeiro tiro já derruba (mesa e janela são assim mesmo)
         let firm = |x: i32, y: i32| matches!(self.map, Map::Office | Map::Desktop) || (0..14).all(|k| self.world.land.at(x, y + k));
+        let idol = self.world.land.spot(Spot::Idol);
+        let away = |x: i32, y: i32| idol.is_none_or(|(ix, iy)| (x - ix).pow(2) + (y - iy).pow(2) > 62 * 62);
         let good: Vec<(f32, f32)> =
-            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && roomy(s.0, s.1) && firm(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
+            paths.spots.iter().zip(&paths.free).filter(|(s, free)| **free && away(s.0, s.1) && roomy(s.0, s.1) && firm(s.0, s.1)).map(|(s, _)| (s.0 as f32, s.1 as f32)).collect();
         let places: Vec<Vec<(f32, f32)>> = lanes
             .iter()
             .map(|&(a, b)| {

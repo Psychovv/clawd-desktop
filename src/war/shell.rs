@@ -61,6 +61,12 @@ impl War {
             let passing = match self.shells[i].weapon {
                 Weapon::Train => Some(self.chug(i)),
                 Weapon::Snake => Some(self.slither(i)),
+                Weapon::Boulder => {
+                    if self.tumble(i) {
+                        i += 1;
+                    }
+                    continue;
+                }
                 _ => None,
             };
             if let Some(on) = passing {

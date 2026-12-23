@@ -408,7 +408,7 @@ impl Ear {
                 Fx::Trace => out.push(Cue::Fire(Weapon::Shotgun)),
                 Fx::Block(_) => out.push(Cue::Stone),
                 Fx::Gush => out.push(Cue::Plane),
-                Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
+                Fx::Idol | Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
             }
         }
         self.seen = effects;
