@@ -59,6 +59,18 @@ impl Pen<'_> {
         }
     }
 
+    /// Varal de lâmpadas, com barriga de `drop`.
+    fn lights(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), drop: i32) {
+        let n = x1 - x0;
+        for i in 0..=n {
+            let y = y0 + (y1 - y0) * i / n + 4 * drop * i * (n - i) / (n * n);
+            self.back(x0 + i, y, 1, 1, VINE);
+            if i % 8 == 4 {
+                self.back(x0 + i, y + 1, 2, 3, LAMP);
+            }
+        }
+    }
+
     fn window(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) {
         self.rect(x, y, w, h, m);
         self.rect(x + w / 2, y, 1, h, STEEL);
@@ -152,6 +164,22 @@ pub fn build(land: &mut Land, d: &mut Dice) {
         if x % 18 == 0 {
             p.back(x, y - 15 + sag / 4, 1, 15 - sag / 4, VINE);
         }
+    }
+    // balões e varais de luz
+    let sky = [(652, tops[0] + 20, TEAL), (1052, tops[0] - 24, PINK), (1916, tops[2] - 40, YELLOW)];
+    sky.iter().for_each(|&(x, y, m)| balloon(&mut p, x + d.int(-8, 8), (y + d.int(-10, 10)).max(96), m));
+    for (from, to, drop) in [((246, entry - 60), (300, entry - 92), 16), ((2076, end - 176), (2160, end - 78), 26), ((1984, end - 78), (2044, end - 176), 26)] {
+        p.lights(from, to, drop);
+    }
+    p.back(1984, end - 78, 2, 78, STEEL);
+    for (i, &(x, y)) in [(622, entry), (1112, two), (1960, end), (2312, end)].iter().enumerate() {
+        if i == 1 || d.rng.chance(0.7) {
+            stand(&mut p, x + if i == 0 { -30 } else { 0 }, y, [RED, TEAL, PINK][i % 3]);
+        }
+    }
+    // camas elásticas a céu aberto
+    for (x, y) in [(604, entry), (1530, three), (1984, end), (1016, one)] {
+        p.spot(Spot::Spring, x, y - 30);
     }
 }
 
@@ -501,6 +529,24 @@ fn galleon(p: &mut Pen, x: i32, y: i32) {
     }
 }
 
+/// Balão de verdade, amarrado no céu: dá para ficar no cesto e em cima dele.
+fn balloon(p: &mut Pen, x: i32, y: i32, m: u8) {
+    for dy in -26..=30i32 {
+        let half = if dy <= 0 { (((26 * 26 - dy * dy) as f32).sqrt() * 1.05) as i32 } else { 27 - dy * 2 / 3 - dy * dy / 90 };
+        for dx in -half..=half {
+            // os gomos
+            let k = (dx * 5 + half * 5) / (2 * half + 1);
+            p.rect(x + dx, y - 34 + dy, 1, 1, if k % 2 == 0 { m } else { PAPER });
+        }
+    }
+    p.thin((x - 7, y - 4), (x - 9, y + 18), 1, VINE);
+    p.thin((x + 7, y - 4), (x + 9, y + 18), 1, VINE);
+    p.back(x - 1, y - 2, 3, 4, LAMP);
+    p.rect(x - 11, y + 18, 23, 4, WOOD);
+    p.rect(x - 11, y + 14, 2, 4, WOOD);
+    p.rect(x + 10, y + 14, 2, 4, WOOD);
+}
+
 /// O castelo inflável: no meio dele, uma cama elástica.
 fn castle(p: &mut Pen, x: i32, y: i32) {
     for s in [-1, 1] {
@@ -540,4 +586,17 @@ fn carousel(p: &mut Pen, x: i32, y: i32) {
     for k in 0..12 {
         p.back(x - 66 + k * 12, y - 49, 2, 3, LAMP);
     }
+}
+
+/// Barraquinha de pipoca, tiro ao alvo ou maçã do amor.
+fn stand(p: &mut Pen, x: i32, y: i32, m: u8) {
+    p.back(x - 15, y - 34, 31, 34, PLANKS);
+    p.rect(x - 15, y - 12, 31, 12, m);
+    p.back(x - 15, y - 34, 2, 22, STEEL);
+    p.back(x + 14, y - 34, 2, 22, STEEL);
+    for k in 0..6 {
+        p.rect(x - 18 + k * 6, y - 41, 6, 7, if k % 2 == 0 { m } else { PAPER });
+    }
+    p.back(x - 9, y - 16, 5, 4, LAMP);
+    p.back(x + 2, y - 16, 4, 4, SAIL);
 }
