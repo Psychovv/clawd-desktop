@@ -152,6 +152,17 @@ fn theme(map: Map) -> &'static Theme {
             rope: 0xffd9c27a,
             cloud: 0xff4d3478,
         },
+        Map::Jungle => &Theme {
+            sky: [0xff3f8f8a, 0xffd8efb0],
+            far: [0xff6fb09a, 0xff4a8f78],
+            dirt: [0xff6e5638, 0xff624b30, 0xff7c6343],
+            deep: 0xff3f3020,
+            top: [0xff64b84a, 0xff3f8f38],
+            sea: 0xe0256b5f,
+            foam: 0xe6a8f0d0,
+            rope: 0xff4c7a35,
+            cloud: 0xffe8f8e0,
+        },
         Map::Desktop => &Theme {
             sky: [0xff123a4a, 0xff7fd0b4],
             far: [0xff2f8f86, 0xff25766f],
@@ -884,6 +895,7 @@ fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
         Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
         // confete
         Map::Park => (12, 0xd0f27fb2, 0.0, 11.0),
+        Map::Jungle => (10, 0xd06fce58, 0.0, 8.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);

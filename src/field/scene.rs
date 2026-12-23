@@ -324,7 +324,7 @@ fn orb(map: Map) -> Option<(Canvas, f32, i32)> {
         Map::Cheese => (14, 0xffffd9c2, 0xffd08aa0, 0.2, 20),
         Map::Park => (13, 0xffe9e4f5, 0xff5a4a86, 0.14, 14),
         Map::Moon => (19, 0xff3f86d6, 0xff15152c, 0.2, 14),
-        Map::Cave | Map::Office | Map::Volcano | Map::Desktop => return None,
+        Map::Cave | Map::Office | Map::Volcano | Map::Desktop | Map::Jungle => return None,
     };
     let big = if map == Map::Moon { r + 3 } else { r * 2 };
     let mut c = Canvas::new(2 * big as usize + 1, 2 * big as usize + 1);
@@ -407,6 +407,9 @@ fn layer(map: Map, n: usize) -> Canvas {
             (Map::Park, 0) => 52.0 + 92.0 * luck(x.div_euclid(29), 14).powf(1.6),
             (Map::Park, 1) => 50.0 + 26.0 * waves(xf * 1.4, 2.0) + 6.0 * waves(xf * 5.0, 3.0),
             (Map::Park, _) => 24.0 + 10.0 * waves(xf * 0.8, 5.0) + if x.rem_euclid(9) < 5 { 9.0 } else { 5.0 },
+            // serras de mata, uma atrás da outra
+            (Map::Jungle, 0) => 230.0 + 240.0 * peaks(x, 330, 0.8, 9),
+            (Map::Jungle, _) => 280.0 - 70.0 * nf + 60.0 * waves(xf * 0.6, nf) + 16.0 * waves(xf * 2.0, 3.0) + 5.0 * waves(xf * 7.0, nf),
             (Map::Volcano, 0) => {
                 // o vulcão grande lá longe
                 let d = (xf - FAR_VENT as f32).abs();
@@ -435,6 +438,7 @@ fn layer(map: Map, n: usize) -> Canvas {
                     let dash = speck(x / 9, y / 3) % 13 == 0 && y % 3 == 0;
                     color = if dash { mix(base, 0xffffffff, 0.4) } else { mix(base, th.sea | 0xff000000, 0.25) };
                 }
+                (Map::Jungle, _) if d < 7 + (speck(x / 3, 3) % 7) as i32 && speck(x / 2, y / 2) % 4 > 0 => color = mix(color, th.top[0], 0.22),
                 (Map::Isles, _) if d < 6 + (speck(x / 3, 3) % 5) as i32 => color = mix(color, th.top[1], 0.3),
                 (Map::Snow, 0 | 1) => {
                     // neve no pico, com a barra em zigue-zague
@@ -533,7 +537,7 @@ fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i3
                 }
             }
         }
-        (Map::Isles, 1 | 2) => {
+        (Map::Isles | Map::Jungle, 1 | 2) => {
             for i in 0..w / 74 {
                 let x = i * 74 + (luck(i, 70 + n as i32) * 60.0) as i32;
                 let (y, tall) = (top(x), 13 + 5 * n as i32);

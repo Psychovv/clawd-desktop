@@ -1530,8 +1530,8 @@ mod tests {
         let acts = |st: &State| render(st, &Ui { tab: Tab::War, hover: None, t: 0 }, 1.0).1.into_iter().map(|h| h.act).collect::<Vec<_>>();
         let st = busy_state();
         let got = acts(&st);
-        assert_eq!([(8, None), (9, None), (10, None), (99, None), (9, Some(9)), (10, Some(9))].map(|(n, had)| war_map_saved(n, had)), [8, WAR_DAILY, WAR_DESK, 0, 9, WAR_DAILY]);
-        for a in [Act::WarMap(1), Act::WarMap(9), Act::WarMap(WAR_DESK), Act::War(0), Act::War(2), Act::WarSize(2), Act::WarAsk(0), Act::WarAsk(3)] {
+        assert_eq!([(8, None), (9, None), (10, None), (99, None), (9, Some(9)), (10, Some(9)), (11, Some(9))].map(|(n, had)| war_map_saved(n, had)), [8, WAR_DAILY, WAR_DESK, 0, 9, WAR_DAILY, WAR_DESK]);
+        for a in [Act::WarMap(1), Act::WarMap(10), Act::WarMap(WAR_DESK), Act::War(0), Act::War(2), Act::WarSize(2), Act::WarAsk(0), Act::WarAsk(3)] {
             assert!(got.contains(&a), "{a:?}");
         }
         assert!(!got.contains(&Act::WarMap(0)), "o escolhido não clica de novo");

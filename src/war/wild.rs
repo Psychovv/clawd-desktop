@@ -64,6 +64,7 @@ impl Map {
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
             Map::Park => "o palhaço está contando… no zero, o trem passa!",
+            Map::Jungle => "a cobra vem pelas grutas… e quem tiver coragem que pegue o ídolo!",
         }
     }
 }
@@ -79,7 +80,7 @@ impl War {
                     self.wild.boat = y;
                     continue;
                 }
-                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal => continue,
+                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal | Spot::Idol | Spot::Hatch | Spot::Nest => continue,
             };
             self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None });
         }

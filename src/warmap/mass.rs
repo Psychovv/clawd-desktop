@@ -34,6 +34,11 @@ impl<'a> Brush<'a> {
         Brush { flip: !self.flip, ..self }
     }
 
+    /// Quanto a beirada foge ali, de -1 a 1.
+    pub(super) fn grain(&self, x: i32, y: i32) -> f32 {
+        self.rough[(y * self.w + self.x(x)) as usize]
+    }
+
     pub(super) fn x(&self, x: i32) -> i32 {
         if self.flip { self.w - 1 - x } else { x }
     }
