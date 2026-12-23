@@ -1,7 +1,8 @@
-//! Quem cresce no fundo do mapa contando as vezes até a visita passar: o palhaço do Parque.
+//! Quem cresce no fundo do mapa contando as vezes até a visita passar: o palhaço do Parque
+//! e a cobra da Selva.
 //! É só desenho: nasce do que os dois PCs já sabem (o turno e a visita) e não passa pela rede.
 
-use super::{ghost, Cam};
+use super::{ghost, snake, Cam};
 use crate::canvas::Canvas;
 use crate::war::War;
 use crate::warmap::Map;
@@ -18,6 +19,8 @@ fn glyph(c: char) -> [u8; 7] {
         '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
         '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
         'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
         'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         _ => [0; 7],
     }
@@ -46,7 +49,7 @@ pub(super) struct Pose {
     pub r: i32,
     /// Quantas vezes faltam (0: a visita está passando, ou já passou).
     pub left: u32,
-    /// Chegou a hora: o palhaço ri.
+    /// Chegou a hora: o palhaço ri, e a cobra dá o bote.
     pub wild: bool,
     pub beat: u64,
     /// Para onde olha, de -2 a 2.
@@ -63,10 +66,16 @@ struct Cast {
     face: f32,
     /// O quadro em volta da cara, em caras: esquerda, direita, cima e baixo.
     room: [f32; 4],
+    /// Por quanto tempo fica depois que a visita sai (ms).
+    stay: u64,
+    /// Está de pé atrás de um morro.
+    rises: bool,
     paint: fn(&Pose, f32) -> Canvas,
 }
 
-const CLOWN: Cast = Cast { grows: [0.92, 0.68, 0.5, 0.35, 0.24], wild: 1.08, face: 0.285, room: ghost::ROOM, paint: ghost::clown };
+const CLOWN: Cast = Cast { grows: [0.92, 0.68, 0.5, 0.35, 0.24], wild: 1.08, face: 0.285, room: ghost::ROOM, stay: u64::MAX, rises: false, paint: ghost::clown };
+/// (ela dá o bote e mergulha atrás do morro: é a mesma que passa)
+const SNAKE: Cast = Cast { grows: [0.87, 0.70, 0.55, 0.42, 0.31], wild: 1.0, face: 0.2, room: snake::ROOM, stay: 1300, rises: true, paint: snake::hood };
 
 pub(super) struct Omen {
     cast: &'static Cast,
@@ -82,6 +91,7 @@ impl Omen {
     pub fn new(map: Map) -> Option<Omen> {
         let cast = match map {
             Map::Park => &CLOWN,
+            Map::Jungle => &SNAKE,
             _ => return None,
         };
         Some(Omen { cast, size: 0.0, fled: 0, pose: Pose::default(), pic: None, bob: 0.0 })
@@ -89,11 +99,11 @@ impl Omen {
 
     pub fn tick(&mut self, war: &War, cam: &Cam, dt: f32) {
         let Some(left) = war.visit_in() else { return };
-        let wild = war.visitor().is_some();
-        if wild {
+        let wild = war.visitor().is_some_and(|v| v.age < self.cast.stay);
+        if war.visitor().is_some() {
             self.fled = war.turn;
         }
-        let gone = self.gone(war);
+        let gone = self.fled == war.turn && !wild;
         let goal = if wild {
             self.cast.wild
         } else if gone {
@@ -138,6 +148,8 @@ impl Omen {
         // chega e vai embora por trás do cenário
         let sink = (1.0 - self.size / self.cast.grows[4]).max(0.0);
         let y = cam.vh as f32 * (0.42 - 0.07 * self.size.min(1.0) + 0.35 * sink) + low.max(0.0) * 0.06 + self.bob * r;
+        // quem se ergue do morro não pode aparecer cortado embaixo (o morro desce quando a câmera sobe)
+        let y = if self.cast.rises { y.max((cam.vh - 72) as f32 + low * 0.315 - self.cast.room[3] * r + 260.0 * sink) } else { y };
         Some((pic, (x - self.cast.room[0] * r) as i32, (y - self.cast.room[2] * r) as i32))
     }
 }

@@ -189,12 +189,16 @@ impl Scene {
             }
         };
         sheep(line, true);
-        if let Some((pic, x, top)) = self.omen.as_ref().and_then(|k| k.shown(cam)) {
-            over(line, pic, x, y - top);
-        }
+        // o palhaço fica atrás da cidade; a cobra, entre um morro e outro
+        let depth = if self.map == Map::Jungle { 2 } else { 0 };
         for (n, (layer, slow)) in self.layers.iter().zip(SLOW).enumerate() {
             if n == 1 {
                 sheep(line, false);
+            }
+            if n == depth {
+                if let Some((pic, x, top)) = self.omen.as_ref().and_then(|k| k.shown(cam)) {
+                    over(line, pic, x, y - top);
+                }
             }
             // embaixo de tudo, o fundo da camada bate com o da janela
             let rest = (self.size.1 - cam.vh) as f32 - cam.y;
@@ -409,7 +413,9 @@ fn layer(map: Map, n: usize) -> Canvas {
             (Map::Park, _) => 24.0 + 10.0 * waves(xf * 0.8, 5.0) + if x.rem_euclid(9) < 5 { 9.0 } else { 5.0 },
             // serras de mata, uma atrás da outra
             (Map::Jungle, 0) => 230.0 + 240.0 * peaks(x, 330, 0.8, 9),
-            (Map::Jungle, _) => 280.0 - 70.0 * nf + 60.0 * waves(xf * 0.6, nf) + 16.0 * waves(xf * 2.0, 3.0) + 5.0 * waves(xf * 7.0, nf),
+            (Map::Jungle, 1) => 200.0 + 60.0 * waves(xf * 0.6, nf) + 16.0 * waves(xf * 2.0, 3.0) + 5.0 * waves(xf * 7.0, nf),
+            // (a da frente é baixa: a cobra se ergue atrás dela)
+            (Map::Jungle, _) => 92.0 + 16.0 * waves(xf * 0.6, nf) + 8.0 * waves(xf * 2.0, 3.0) + 5.0 * waves(xf * 7.0, nf),
             (Map::Volcano, 0) => {
                 // o vulcão grande lá longe
                 let d = (xf - FAR_VENT as f32).abs();

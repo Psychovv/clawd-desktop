@@ -1,7 +1,10 @@
-//! A cobra gigante da Selva: corre pelas grutas, de ilha em ilha.
+//! A cobra gigante da Selva: a que corre pelas grutas e a que se ergue lá no fundo, abrindo o capelo a
+//! cada vez que passa.
 
 use super::ghost::oval;
+use super::omen::{write, Pose};
 use super::scene::bayer;
+use super::mix;
 use crate::canvas::Canvas;
 use crate::war::{Fighter, Shell, War, LONG};
 
@@ -11,6 +14,10 @@ const BONE: [u32; 5] = [0xff4a2f22, 0xff7d5836, 0xffb68a50, 0xffe2c07c, 0xfffff0
 const GOLD: [u32; 5] = [0xff5a3208, 0xffa8640e, 0xffe8a020, 0xffffd34d, 0xfffff3b0];
 const EYE: [u32; 4] = [0xffc22a14, 0xffff6a1a, 0xffffb92e, 0xfffff08a];
 const INK: u32 = 0xff050d12;
+/// A cor do ar entre a do fundo e a gente.
+const HAZE: u32 = 0xff5f9f8a;
+/// O quadro em volta da cara da do fundo, em caras: esquerda, direita, cima e baixo.
+pub(super) const ROOM: [f32; 4] = [2.4, 2.4, 1.25, 4.9];
 /// Grossura do corpo e tamanho da cabeça da que passa, em pixels.
 const GIRTH: f32 = 13.0;
 const HEAD: f32 = 20.0;
@@ -27,6 +34,14 @@ fn tone(pal: &[u32], k: f32, grain: f32) -> u32 {
 fn scales(a: f32, b: f32, s: f32) -> f32 {
     let (p, q) = (((a + b) / s).rem_euclid(1.0), ((a - b) / s).rem_euclid(1.0));
     1.35 - (p - 0.5).abs().max((q - 0.5).abs()) * 2.0 - (p + q) * 0.35
+}
+
+/// Curva suave que passa pelos pontos.
+fn smooth(v: f32, dots: &[Dot]) -> f32 {
+    let i = dots.partition_point(|d| d.0 < v).clamp(1, dots.len() - 1);
+    let ((a, x), (b, y)) = (dots[i - 1], dots[i]);
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    x + (y - x) * t * t * (3.0 - 2.0 * t)
 }
 
 /// (x, y) está dentro do polígono?
@@ -54,6 +69,191 @@ fn outline(px: &mut [u32], w: usize, spare: impl Fn(usize, u32) -> bool) {
             *p = INK;
         }
     }
+}
+
+/// A do fundo: de pé, com o número na barriga.
+pub(super) fn hood(pose: &Pose, size: f32) -> Canvas {
+    let r = pose.r as f32;
+    let (w, h) = (((ROOM[0] + ROOM[1]) * r) as usize, ((ROOM[2] + ROOM[3]) * r) as usize);
+    let mut c = Canvas::new(w, h);
+    let haze = (0.62 * (0.87 - size)).clamp(0.0, 0.4);
+    let beat = pose.beat as usize;
+    let look = Look {
+        open: if pose.wild { [0.55, 1.0, 1.0, 0.85][beat % 4] } else { 0.0 },
+        spread: ((size - 0.31) / 0.56 * 0.88 + 0.12).clamp(0.1, 1.05),
+        tongue: if pose.wild && beat % 4 < 2 || pose.left % 2 == 1 { 0.9 } else { 0.0 },
+        eyes: pose.look as f32,
+        blink: pose.blink,
+        thin: 1.0 / r,
+    };
+    let mut glow = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / r - ROOM[0], (y as f32 + 0.5) / r - ROOM[2]);
+            if let Some((color, lit)) = front(u, v, &look, bayer(x as i32, y as i32)) {
+                (c.px[y * w + x], glow[y * w + x]) = (color, lit);
+            }
+        }
+    }
+    outline(&mut c.px, w, |_, _| false);
+    for (p, lit) in c.px.iter_mut().zip(&glow).filter(|(p, _)| **p != 0) {
+        *p = mix(*p, HAZE, if *lit { haze * 0.2 } else { haze });
+    }
+    let at = |u: f32, v: f32| (((u + ROOM[0]) * r) as i32, ((v + ROOM[2]) * r) as i32);
+    if pose.left > 0 {
+        let (x, y) = at(0.0, 1.62);
+        write(&mut c, &pose.left.to_string(), x, y, ((r * 0.16) as i32).max(2), 0xffffffff);
+    }
+    if pose.wild {
+        let (x, y) = at(0.0, 1.7);
+        write(&mut c, "SSSS!", x + (beat % 3) as i32 - 1, y, ((r * 0.075) as i32).max(2), 0xffd2f58a);
+    }
+    c
+}
+
+/// A pose da que está de frente.
+struct Look {
+    /// A boca, de 0 a 1.
+    open: f32,
+    /// O capelo, de 0 a 1.
+    spread: f32,
+    tongue: f32,
+    eyes: f32,
+    blink: bool,
+    /// Quanto é um pixel, em caras.
+    thin: f32,
+}
+
+/// Ela de frente no ponto (u, v), com a cabeça de -1 a 1. A cor e se ela brilha no escuro.
+fn front(u: f32, v: f32, p: &Look, g: f32) -> Option<(u32, bool)> {
+    let (au, left, op) = (u.abs(), if u < 0.0 { 0.12 } else { 0.0 }, p.open);
+    let drop = 0.42 * op;
+    let mut out = None;
+    // o capelo aberto, preso na nuca
+    let neck = 0.60 + 0.09 * (v - 1.4).clamp(0.0, 4.0);
+    let fan = smooth(v, &[(-0.60, 0.0), (-0.2, 0.42), (0.25, 0.98), (0.7, 1.42), (1.2, 1.60), (1.7, 1.28), (2.3, 0.55), (3.0, 0.0)]) * p.spread;
+    let wide = neck + fan;
+    let k = au / wide;
+    if v > -0.55 && k < 1.0 {
+        let rim = (1.0 - 0.26 / wide).max(0.55);
+        let scale = scales(u, v, 0.17);
+        let turn = ((k - rim) / (1.0 - rim)).clamp(0.0, 1.0);
+        let mut color = tone(&GREEN, 0.42 + left + 0.20 * scale - 0.28 * turn * turn, g);
+        if k < rim && fan > 0.1 {
+            let q = au / (wide * rim);
+            // as nervuras saem da nuca
+            let rib = ((au.atan2(v + 1.6) * 15.0).rem_euclid(1.0) - 0.5).abs() * 2.0;
+            color = tone(&RED, 0.10 + 0.62 * q.powf(1.8) + 0.14 * (rib - 0.5) + left * 0.6 - 0.18 * (0.5 - v).clamp(0.0, 1.0), g);
+            if q > 0.93 {
+                color = tone(&GOLD, 0.55 + left + 0.2 * scale, g);
+            }
+            if p.spread > 0.4 {
+                // a marca do capelo: um olho falso de cada lado
+                let (du, dv) = ((au - 1.17 * p.spread) / (0.33 * p.spread), (v - 1.12) / 0.46);
+                let e = du * du + dv * dv;
+                if du.abs() < 0.2 * (1.0 - dv.abs() / 0.8) && dv.abs() < 0.62 {
+                    color = tone(&RED, 0.8 - 0.2 * dv.abs(), g);
+                } else if e < 0.52 {
+                    color = INK;
+                } else if e < 1.0 {
+                    color = tone(&GOLD, 0.75 - 0.45 * e + left, g);
+                }
+            }
+        }
+        // as placas da barriga
+        let belly = (neck * 0.80).min(0.52 + 0.08 * (v - 1.4).clamp(0.0, 4.0));
+        if au < belly && v > 0.2 {
+            let kb = au / belly;
+            let band = ((v + 0.16 * kb * kb) * 4.4).rem_euclid(1.0);
+            let dark = if band < 0.2 { 0.42 } else { 0.0 } + 0.12 * band + 0.38 * (0.95 - v).clamp(0.0, 0.6);
+            color = if kb > 0.9 { INK } else { tone(&BONE, 0.93 - 0.62 * kb * kb - dark + left, g) };
+        }
+        out = Some((if k > 1.0 - 0.058 / wide { INK } else { color }, false));
+    }
+    if v > 2.2 || au > 1.3 {
+        return out;
+    }
+    // a mandíbula
+    let wj = 1.0 + 0.22 * op;
+    let chin = [(-0.66 * wj, 0.05), (-0.60 * wj, 0.45 + drop * 0.6), (-0.36 * wj, 0.76 + drop), (0.0, 0.86 + drop), (0.36 * wj, 0.76 + drop), (0.60 * wj, 0.45 + drop * 0.6), (0.66 * wj, 0.05)];
+    if within(&chin, u, v) {
+        let side = au > 0.46 * wj - 0.12 * (v - 0.4 - drop).clamp(0.0, 1.0);
+        out = Some((if side { tone(&GREEN, 0.42 + left + 0.15 * scales(u, v, 0.17), g) } else { tone(&BONE, 0.72 - 0.5 * au - 0.25 * (v - 0.5 - drop).clamp(0.0, 1.0) + left, g) }, false));
+    }
+    if op > 0.05 {
+        let low = drop * 0.95;
+        let mouth = [(-0.70, 0.16), (-0.62, 0.44 + drop * 0.6), (-0.36, 0.64 + low), (0.0, 0.72 + low), (0.36, 0.64 + low), (0.62, 0.44 + drop * 0.6), (0.70, 0.16)];
+        if within(&mouth, u, v) {
+            let tongue = oval(u, v, 0.0, 0.62 + drop, 0.30, 0.26);
+            let tooth = (au - 0.2).abs() < 0.045 && v > 0.46 + low && v < 0.66 + drop;
+            out = Some((if tooth { BONE[4] } else if tongue && au < 0.025 { RED[2] } else if tongue { tone(&RED, 0.72 - 0.8 * au + left, g) } else { tone(&RED, 0.10 + 0.35 * ((v - 0.2) / (0.5 + drop)).clamp(0.0, 1.0), g) }, false));
+        }
+    }
+    // a cabeça
+    let half = smooth(v, &[(-0.98, 0.0), (-0.86, 0.40), (-0.45, 0.70), (-0.05, 0.86), (0.2, 0.80), (0.44, 0.52), (0.62, 0.30)]);
+    let lip = 0.60 - 0.30 * op;
+    let head = v > -0.98 && v < lip && au < half;
+    if head {
+        let kh = au / half.max(0.01);
+        let round = (1.0 - kh * kh).max(0.0).sqrt();
+        let mut lit = 0.24 + 0.42 * round * (1.0 - 0.30 * (v + 0.2).clamp(0.0, 1.0)) + left * 1.3 - 0.10 * v;
+        if v < 0.1 {
+            lit += 0.16 * (scales(u, v, 0.19) - 0.45);
+        }
+        if v > -0.8 && v < 0.25 {
+            // o sulco entre as placas
+            lit -= 0.20 * (-((au - 0.30 - 0.10 * (v + 0.4)) / 0.055).powi(2)).exp();
+        }
+        // a lança da testa
+        let spear = v < -0.12 && v > -0.93 && au < 0.17 + 0.10 * ((v + 0.55) * 2.4).cos() && au < 0.05 + 0.09 * (v + 0.93);
+        out = Some((if spear { tone(&GOLD, 0.70 - 0.3 * (v + 0.5) + left, g) } else if kh > 0.94 { INK } else { tone(&GREEN, lit, g) }, false));
+    }
+    if op <= 0.05 {
+        let line = 0.44 - 0.16 * (au / 0.62).min(1.0).powi(2);
+        let t = (v - line) / 0.24;
+        if t > 0.0 && t < 1.0 && (au - 0.27).abs() < 0.055 * (1.0 - t) + 0.008 {
+            out = Some((BONE[4], false));
+        } else if head && (v - line).abs() < 0.032 && au < 0.66 {
+            out = Some((INK, false));
+        }
+    } else {
+        // as presas
+        let t = (v - lip + 0.03) / 0.70;
+        let off = au - (0.40 - 0.12 * t.clamp(0.0, 1.0).powf(1.5));
+        if t > 0.0 && t < 1.0 && off.abs() < 0.085 * (1.0 - t).powf(0.8) + 0.012 {
+            out = Some((tone(&BONE, 0.98 - 0.35 * t - 0.9 * (off * 4.0).clamp(-0.2, 0.35), g), false));
+        }
+        if head && v > lip - 0.05 {
+            out = Some((INK, false));
+        }
+    }
+    if head && oval(au, v, 0.13 + 0.10 * (v - 0.2), 0.24, 0.035, 0.085) {
+        out = Some((INK, false));
+    }
+    if p.tongue > 0.0 {
+        let t = (v - 0.46 - drop) / (0.95 * p.tongue);
+        let mid = 0.06 * (t * 6.0).sin();
+        let fork = t >= 0.6 && [-1.0, 1.0].iter().any(|s| (u - mid - s * (t - 0.6) * 0.6).abs() < 0.034);
+        if t > 0.0 && t < 1.0 && (t < 0.62 && (u - mid).abs() < 0.042 || fork) {
+            out = Some((RED[4], false));
+        }
+    }
+    // os olhos fundos, embaixo de uma sobrancelha de osso
+    if within(&[(0.14, 0.10), (0.24, -0.12), (0.80, -0.38), (0.80, -0.10), (0.62, 0.12), (0.36, 0.18)], au, v) {
+        out = Some((INK, false));
+    }
+    if !p.blink && within(&[(0.24, 0.05), (0.33, -0.06), (0.72, -0.25), (0.70, -0.08), (0.58, 0.06), (0.38, 0.11)], au, v) {
+        let e = ((au - 0.50) / 0.27).powi(2) + ((v + 0.05) / 0.20).powi(2);
+        let slit = (au - 0.50 - u.signum() * p.eyes * 0.06).abs() < 0.030;
+        out = Some(if slit { (INK, false) } else { (tone(&EYE, 1.0 - 0.8 * e, g), true) });
+    }
+    let brow = |x: f32, y: f32| within(&[(0.10, -0.02), (0.16, -0.20), (0.62, -0.46), (0.92, -0.60), (1.04, -0.72), (0.98, -0.42), (0.80, -0.31), (0.24, -0.06)], x, y);
+    if brow(au, v) {
+        let d = p.thin;
+        let edge = v > -0.12 - 0.44 * (au - 0.2) && [(d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)].iter().any(|(x, y)| !brow(au + x, v + y));
+        out = Some((if edge { INK } else { tone(&GREEN, 0.62 + left * 2.0 - 0.9 * (v + 0.32 + 0.35 * (au - 0.4)).clamp(-0.2, 0.3), g) }, false));
+    }
+    out
 }
 
 /// Uma vértebra: onde está, para onde é o chão dela, a grossura e onde fica no corpo.
