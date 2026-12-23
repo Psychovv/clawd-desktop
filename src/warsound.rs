@@ -42,6 +42,11 @@ pub enum Cue {
     Whistle,
     Rails,
     Laugh,
+    /// A cobra gigante: o silvo, um pedacinho dela raspando no chão, e quando ela engole e cospe alguém.
+    Hiss,
+    Slither,
+    Gulp,
+    Spit,
     /// Pedra: a parede subindo, a estalactite quebrando.
     Stone,
     /// A janela que fecha, e a terra que volta.
@@ -304,6 +309,28 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
                 t.voice(at + 18.0, ms, (f * 0.62, f * 0.43), 3, 0.42);
             }
         }
+        Cue::Hiss => {
+            // um "sss" que cresce, com a língua tremendo, e o guizo por baixo
+            t.put(0.0, 1250.0, 0.55, 0.5, |k, rng| (rng.next() * 2.0 - 1.0) * (k * 5.0).min(1.0) * (0.8 + 0.2 * (k * 210.0).sin()));
+            t.hiss(0.0, 1200.0, (5200.0, 3000.0), 0.3, 0.7);
+            for i in 0..22 {
+                t.hiss(i as f32 * 52.0, 30.0, (3600.0 * odd, 2400.0), 0.22, 1.2);
+            }
+            t.tone(0.0, 900.0, (74.0, 52.0), Saw, 0.16, 0.8);
+        }
+        Cue::Slither => {
+            t.hiss(0.0, 170.0, (700.0 * odd, 1500.0), 0.3, 0.8);
+            t.tone(0.0, 150.0, (58.0 * odd, 48.0), Sine, 0.45, 1.0);
+        }
+        Cue::Gulp => {
+            t.tone(0.0, 110.0, (420.0 * odd, 120.0), Sine, 0.6, 0.6);
+            t.tone(125.0, 190.0, (110.0, 330.0 * odd), Sine, 0.6, 1.0);
+            t.hiss(0.0, 60.0, (1600.0, 500.0), 0.3, 1.2);
+        }
+        Cue::Spit => {
+            t.hiss(0.0, 210.0, (900.0, 4200.0), 0.5, 1.0);
+            t.tone(0.0, 190.0, (150.0 * odd, 620.0), Sine, 0.45, 1.0);
+        }
         Cue::Stone => {
             t.hiss(0.0, 170.0, (1500.0 * odd, 300.0), 0.6, 1.6);
             t.tone(0.0, 110.0, (120.0, 55.0), Sine, 0.5, 1.5);
@@ -345,6 +372,8 @@ pub struct Ear {
     over: bool,
     hurt: Vec<u64>,
     ground: Vec<bool>,
+    /// Quem está dentro da cobra.
+    inside: Vec<bool>,
     shells: Vec<Shell>,
     holes: usize,
     charge: u8,
@@ -398,6 +427,11 @@ impl Ear {
                 }
             }
         }
+        let inside = war.fighters.iter().map(|f| f.swallowed());
+        for (was, is) in self.inside.iter().copied().zip(inside.clone()).filter(|(was, is)| was != is) {
+            out.push(if is && !was { Cue::Gulp } else { Cue::Spit });
+        }
+        self.inside = inside.collect();
         self.hurt = war.fighters.iter().map(|f| f.hurt_until).collect();
         self.ground = war.fighters.iter().map(|f| f.grounded).collect();
 
@@ -412,12 +446,15 @@ impl Ear {
             out.push(Cue::Whistle);
             self.laugh = now + 500;
         }
-        if war.visitor().is_some() && now >= self.laugh {
+        if new(Weapon::Snake) {
+            out.push(Cue::Hiss);
+        }
+        if war.visitor().is_some_and(|v| v.weapon == Weapon::Train) && now >= self.laugh {
             self.laugh = now + 2100;
             out.push(Cue::Laugh);
         }
         out.extend([Weapon::Rocket, Weapon::Paper].into_iter().filter(|w| new(*w)).map(Cue::Fire));
-        if flying && !self.flying && !wild && !new(Weapon::Paper) && !new(Weapon::Train) && !matches!(war.weapon, Weapon::Shotgun | Weapon::Teleport) {
+        if flying && !self.flying && !wild && !new(Weapon::Paper) && !new(Weapon::Train) && !new(Weapon::Snake) && !matches!(war.weapon, Weapon::Shotgun | Weapon::Teleport) {
             out.push(Cue::Fire(war.weapon));
         }
         self.flying = flying;
@@ -460,7 +497,7 @@ impl Ear {
         }
         self.wind = war.wind;
         if now >= self.loops {
-            let hum = if war.visitor().is_some() { Some(Cue::Rails) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
+            let hum = if let Some(v) = war.visitor() { Some(if v.weapon == Weapon::Snake { Cue::Slither } else { Cue::Rails }) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
             if let Some(hum) = hum {
                 self.loops = now + 150;
                 out.push(hum);
@@ -509,7 +546,7 @@ mod tests {
     fn all() -> Vec<Cue> {
         let mut list = vec![
             Cue::Splash, Cue::Hurt(0), Cue::Talk(1, 6), Cue::Bounce, Cue::Beep, Cue::Tick, Cue::Turn(true), Cue::Turn(false), Cue::Got, Cue::Warp, Cue::Plane, Cue::Hop, Cue::Land,
-            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Whistle, Cue::Rails, Cue::Laugh, Cue::Stone, Cue::Win, Cue::Lose,
+            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Whistle, Cue::Rails, Cue::Laugh, Cue::Hiss, Cue::Slither, Cue::Gulp, Cue::Spit, Cue::Stone, Cue::Win, Cue::Lose,
         ];
         list.extend([4.0, 10.0, 15.0, 22.0, 30.0, 40.0].map(Cue::Boom));
         list.extend((0..10).map(Cue::Charge));
@@ -596,6 +633,25 @@ mod tests {
         let count = |c: Cue| heard.iter().filter(|h| **h == c).count();
         assert_eq!(count(Cue::Whistle), 1);
         assert!((2..=4).contains(&count(Cue::Laugh)) && count(Cue::Rails) > 15, "{} {}", count(Cue::Laugh), count(Cue::Rails));
+    }
+
+    #[test]
+    fn the_giant_snake_is_heard() {
+        let mut war = War::new(Map::Jungle, 2);
+        let mut ear = Ear::default();
+        let mut heard = Vec::new();
+        while war.turn < 6 {
+            war.step(Input { skip: matches!(war.phase, Phase::Turn { .. }), ..Default::default() });
+            // alguém esperando na primeira gruta
+            if war.visitor().is_some_and(|v| v.age < 20) {
+                let (x, y) = war.world.land.rail.dots[400];
+                (war.fighters[0].x, war.fighters[0].y) = (x as f32, y as f32 + 8.0);
+            }
+            heard.extend(ear.listen(&war, 0));
+        }
+        let count = |c: Cue| heard.iter().filter(|h| **h == c).count();
+        assert_eq!((count(Cue::Hiss), count(Cue::Rails), count(Cue::Laugh)), (1, 0, 0));
+        assert!(count(Cue::Gulp) >= 1 && count(Cue::Gulp) == count(Cue::Spit) && count(Cue::Slither) > 25, "{} {}", count(Cue::Gulp), count(Cue::Slither));
     }
 
     #[test]
