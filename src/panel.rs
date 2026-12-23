@@ -68,23 +68,39 @@ pub enum Tab {
     System,
 }
 
-pub const TABS: [Tab; 11] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Collection, Tab::Medals, Tab::Reminders, Tab::Online, Tab::Team, Tab::Duel, Tab::War, Tab::System];
+#[cfg(test)]
+pub const TABS: [Tab; 11] = [Tab::Look, Tab::Behavior, Tab::Fun, Tab::Collection, Tab::Medals, Tab::Duel, Tab::War, Tab::Online, Tab::Team, Tab::Reminders, Tab::System];
+
+/// O que aparece na lateral. Quem junta mais de uma aba troca entre elas pelos botões do topo.
+pub const GROUPS: [(&str, &[Tab]); 6] = [
+    ("Clawd", &[Tab::Look, Tab::Behavior]),
+    ("Diversão", &[Tab::Fun, Tab::Collection, Tab::Medals]),
+    ("Jogar", &[Tab::Duel, Tab::War]),
+    ("Online", &[Tab::Online, Tab::Team]),
+    ("Lembretes", &[Tab::Reminders]),
+    ("Sistema", &[Tab::System]),
+];
 
 impl Tab {
     pub fn name(self) -> &'static str {
         match self {
             Tab::Look => "Aparência",
             Tab::Behavior => "Comportamento",
-            Tab::Fun => "Diversão",
+            Tab::Fun => "Brincar",
             Tab::Collection => "Coleção",
             Tab::Reminders => "Lembretes",
-            Tab::Online => "Online",
+            Tab::Online => "Conexão",
             Tab::Duel => "Duelo",
             Tab::War => "Guerra",
             Tab::Team => "Equipe",
             Tab::Medals => "Conquistas",
             Tab::System => "Sistema",
         }
+    }
+
+    /// O item da lateral em que a aba mora: o nome e as abas que ele junta.
+    fn group(self) -> (&'static str, &'static [Tab]) {
+        GROUPS.into_iter().find(|(_, tabs)| tabs.contains(&self)).expect("toda aba tem o seu grupo")
     }
 
     fn about(self) -> &'static str {
@@ -752,7 +768,7 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, 
     } else if tab == Tab::Duel {
         dojo::poster(&mut cx, st);
     } else {
-        cx.write(tab.name(), CX, 30.0, 22.0, TEXT, true, None);
+        cx.write(tab.group().0, CX, 30.0, 22.0, TEXT, true, None);
         cx.write(tab.about(), CX, 62.0, 13.0, MUTED, false, Some(cx.cw));
     }
     let (bx, by, bs) = (cx.w - 48.0, 18.0, 30.0);
@@ -762,6 +778,13 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, 
     }
     cx.cross(bx + bs / 2.0, by + bs / 2.0, 5.5, if close_hover { TEXT } else { MUTED });
     cx.hit(bx, by, bs, bs, Act::Close);
+    // as irmãs da aba aberta, ao lado do X
+    let tabs = tab.group().1;
+    if tabs.len() > 1 {
+        let options: Vec<(&str, Act, bool)> = tabs.iter().map(|t| (t.name(), Act::Tab(*t), *t == tab)).collect();
+        let w = options.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
+        cx.segments(cx.w - 58.0 - w, 18.0, &options);
+    }
 
     match tab {
         Tab::Look => look(&mut cx, st),
@@ -810,21 +833,21 @@ fn sidebar<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.write("Clawd", 76.0, 22.0, 17.0, TEXT, true, None);
     cx.write(&format!("versão {}", st.version), 76.0, 44.0, 12.0, MUTED, false, None);
 
-    let mut y = 92.0;
-    for tab in TABS {
-        let act = Act::Tab(tab);
-        let on = cx.ui.tab == tab;
+    let mut y = 96.0;
+    for (name, tabs) in GROUPS {
+        let act = Act::Tab(tabs[0]);
+        let on = tabs.contains(&cx.ui.tab);
         if on {
-            cx.rect(12.0, y, SIDEBAR - 24.0, 33.0, 9.0, SELECTED);
-            cx.rect(12.0, y + 8.0, 3.0, 17.0, 1.5, ACCENT);
+            cx.rect(12.0, y, SIDEBAR - 24.0, 40.0, 10.0, SELECTED);
+            cx.rect(12.0, y + 11.0, 3.0, 18.0, 1.5, ACCENT);
         } else if cx.hovered(act) {
-            cx.rect(12.0, y, SIDEBAR - 24.0, 33.0, 9.0, HOVER);
+            cx.rect(12.0, y, SIDEBAR - 24.0, 40.0, 10.0, HOVER);
         }
-        cx.write_mid(tab.name(), 28.0, y + 16.5, 14.0, if on { TEXT } else { MUTED }, on);
+        cx.write_mid(name, 28.0, y + 20.0, 15.0, if on { TEXT } else { MUTED }, on);
         if !on {
-            cx.hit(12.0, y, SIDEBAR - 24.0, 33.0, act);
+            cx.hit(12.0, y, SIDEBAR - 24.0, 40.0, act);
         }
-        y += 37.0;
+        y += 46.0;
     }
 
     // como ele está agora, embaixo
@@ -1415,9 +1438,11 @@ mod tests {
                         assert!(inside(view, h.x0, h.y0) && inside(view, h.x1 - 1, h.y1 - 1), "{tab:?} {h:?} fora do cartão");
                         assert_eq!(hit_at(&hits, mx, my), Some(h.act), "{tab:?}: {h:?} coberto por outro");
                     }
-                    // as abas da lateral sempre dão para clicar (menos a aberta)
+                    // os itens da lateral e as irmãs da aba aberta dão para clicar (menos onde já está)
                     for other in TABS {
-                        assert_eq!(hits.iter().any(|h| h.act == Act::Tab(other)), other != tab);
+                        let (mine, theirs) = (tab.group().1, other.group().1);
+                        let reachable = if mine == theirs { other != tab } else { other == theirs[0] };
+                        assert_eq!(hits.iter().any(|h| h.act == Act::Tab(other)), reachable, "{tab:?} → {other:?}");
                     }
                     assert!(hits.iter().any(|h| h.act == Act::Close));
                 }

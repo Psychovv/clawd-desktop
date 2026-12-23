@@ -25,7 +25,7 @@ janelas) e o outro vai atrás.
 </tr>
 </table>
 
-**Gatinho**: no painel (aba **Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
+**Gatinho**: no painel (aba **Clawd → Aparência**), troque o Clawd por um gatinho. Ele faz tudo o que o Clawd faz
 (as 67 animações, as brincadeiras, a batalha e o duelo), com orelhas, bigodes e um rabo que abana,
 fica em pé quando ele está feliz, eriça de susto e se enrola quando ele dorme. Pega a **Cor**
 escolhida (laranja é gato laranja, claro) e toma leite em vez de café.
@@ -68,16 +68,16 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 
 | Aba | O que tem |
 | --- | --- |
-| **Aparência** | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
-| **Comportamento** | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
-| **Diversão** | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
-| **Coleção** | as coisinhas que ele achou pela tela |
-| **Conquistas** | as 21 medalhas, ganhas e por ganhar |
+| **Clawd** → Aparência | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
+| **Clawd** → Comportamento | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
+| **Diversão** → Brincar | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
+| **Diversão** → Coleção | as coisinhas que ele achou pela tela |
+| **Diversão** → Conquistas | as 21 medalhas, ganhas e por ganhar |
+| **Jogar** → Duelo | um cartaz com uma luta rolando, o treino contra o robô, o placar, os colegas, o ranking, o torneio e as teclas |
+| **Jogar** → Guerra | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
+| **Online** → Conexão | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
+| **Online** → Equipe | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) e o modo foco (pomodoro) |
-| **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
-| **Equipe** | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
-| **Duelo** | um cartaz com uma luta rolando, o treino contra o robô, o placar, os colegas, o ranking, o torneio e as teclas |
-| **Guerra** | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
 
 ![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
@@ -189,7 +189,7 @@ mixer de volume) e das janelas só o **título** da janela da frente.
 De vez em quando (a cada meia hora, mais ou menos, com você no PC) cai uma **coisinha** pela tela,
 às vezes em cima de uma janela: moeda, folha, pedrinha, concha, botão, pena, estrela, chave e, bem
 raros, o **trevo de 4 folhas** e o **diamante**. Ele vai lá, pega e guarda. O gatinho, se está em cima
-da janela, primeiro derruba a coisa lá embaixo. A coleção aparece no painel, aba **Coleção**.
+da janela, primeiro derruba a coisa lá embaixo. A coleção aparece no painel, aba **Diversão → Coleção**.
 
 ### Castelinho 🏰 e passarinho 🐦
 
@@ -223,11 +223,11 @@ tampa um pedaço), nunca em reunião nem com app em tela cheia, nem com botão d
 Vinte e uma medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
 vezes, 10 recados, 10 visitas, 20 biscoitos, primeiro duelo, 50 vitórias, 15 embaixadinhas, 5 cestas
 seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros, guerras vencidas…
-Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Conquistas**.
+Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Diversão → Conquistas**.
 
 ### Sons 🔊
 
-**Desligados por padrão** (painel, aba **Comportamento**). Ligados, tocam barulhinhos curtos: cada
+**Desligados por padrão** (painel, aba **Clawd → Comportamento**). Ligados, tocam barulhinhos curtos: cada
 toque da embaixadinha (mais agudo a cada toque), cesta, golpe no duelo e recorde batido. Os sons são
 gerados pelo próprio Clawd, sem arquivos.
 
@@ -258,7 +258,7 @@ Com mais de um monitor, de vez em quando ele dá um pulão para o monitor do lad
 **Pular entre monitores**.
 
 Ele anda e pula mesmo com as animações do Windows desligadas. Se preferir ele quietinho num lugar,
-ligue **Ficar parado** no painel (aba **Comportamento**).
+ligue **Ficar parado** no painel (aba **Clawd → Comportamento**).
 
 Quando você abre um terminal ou editor (Windows Terminal, app Claude, VS Code, Cursor…), ele pula para
 cima dele, de preferência no que tem "Claude" no título, mesmo antes de conectar os agentes. Janelas maximizadas não têm espaço em
@@ -356,7 +356,7 @@ acumulam).
 ### Guerra de Clawds 💣 (por turnos)
 
 Inspirada em Worms: dois times de um a quatro Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
-tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guerra**, escolha o mapa e clique em
+tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Jogar → Guerra**, escolha o mapa e clique em
 **Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
 O cartaz da aba é uma partida de verdade, robô contra robô, com o seu Clawd e os nomes do seu time, no mapa e com as
 regras que você escolheu. Ela para quando você abre outra janela ou começa a jogar.
@@ -367,7 +367,7 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a 
 
 - Arraste pela barra de cima. Puxe qualquer **borda ou canto** para mudar o tamanho na hora: aparece mais mapa.
 - **Clique duplo na barra** enche o monitor (de novo, volta). **Ctrl + roda do mouse** aproxima e afasta o mapa.
-- Ela lembra o tamanho, o zoom e o lugar. P, M e G, na aba **Guerra**, continuam como atalhos.
+- Ela lembra o tamanho, o zoom e o lugar. P, M e G, na aba **Jogar → Guerra**, continuam como atalhos.
 - **H** (ou o **–**) recolhe numa tirinha que diz de quem é a vez. Clique nela para abrir de novo.
 - Clicou em outra janela? Ela fica mais apagada e, contra o robô, o jogo **pausa** até você voltar.
 - O mapa é bem maior que a janela: a câmera segue a ação, e o minimapa mostra o resto. Arraste o mapa (ou clique no
@@ -464,7 +464,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
 
-**Regras da partida**: na aba **Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
+**Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
 tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
 quando é você que chama o colega: o convite já diz as regras.
 
@@ -519,7 +519,7 @@ explodem quando alguém chega perto) e **barris** (explodem com qualquer explos�
   guerra acaba sem contar.
 - Os dois precisam estar com a mesma versão do Clawd.
 
-**Ranking e skins**: a aba **Guerra** mostra as vitórias e derrotas de todo mundo que está online, e as vitórias liberam
+**Ranking e skins**: a aba **Jogar → Guerra** mostra as vitórias e derrotas de todo mundo que está online, e as vitórias liberam
 [seis skins](#skins-).
 
 ![Aba Guerra: os mapas, o robô, os colegas e o ranking](docs/painel-guerra.png)
@@ -531,7 +531,7 @@ tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois
 
 ![Duelo](docs/duelo.gif)
 
-- **Treinar luta** (menu rápido ou aba **Duelo** do painel, funciona até sem rede): você contra um Clawd do
+- **Treinar luta** (menu rápido ou aba **Jogar → Duelo** do painel, funciona até sem rede): você contra um Clawd do
   computador, em **luta única**, **melhor de 3** ou **melhor de 5**. Bom para pegar o jeito.
 - **Chamar para um duelo** (menu rápido → Colegas → pessoa, ou o botão **Duelo** nas abas Online e Duelo; escolha
   luta única, melhor de 3 ou melhor de 5): o colega
@@ -579,7 +579,7 @@ Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo
 
 #### Skins 🏆
 
-Vencer duelos e guerras (e fazer embaixadinhas) libera skins para o seu Clawd. Escolha no painel, aba **Aparência**: as bloqueadas aparecem
+Vencer duelos e guerras (e fazer embaixadinhas) libera skins para o seu Clawd. Escolha no painel, aba **Clawd → Aparência**: as bloqueadas aparecem
 com cadeado e quanto falta ("7 de 10 vitórias"). Os colegas veem a sua skin, na tela deles e no duelo.
 
 | Skin | Como liberar |
@@ -656,18 +656,18 @@ de transferência, para mandar para quem for ajudar.
 
 ### Equipe e torneio 🏆
 
-Com o modo online ligado, a aba **Equipe** mostra o placar de todo mundo na rede: vitórias no duelo,
+Com o modo online ligado, a aba **Online → Equipe** mostra o placar de todo mundo na rede: vitórias no duelo,
 recorde de embaixadinhas e de cestas seguidas (🏆 para quem já ganhou torneio). Quando um colega bate
 o seu recorde de embaixadinhas, o seu Clawd conta ("Ana bateu seu recorde de embaixadinhas: 18!").
 
-**Torneio** (aba **Duelo**, 4 ou 8 lutadores): mata-mata com os colegas online, completado com robôs
+**Torneio** (aba **Jogar → Duelo**, 4 ou 8 lutadores): mata-mata com os colegas online, completado com robôs
 quando falta gente. As suas lutas são em melhor de 3: contra um colega, ele recebe o convite (se não
 aceitar em 30 s, é **W.O.**); contra um robô, é um treino. As lutas entre os outros são sorteadas
 (quem tem mais vitórias tem mais chance). Ganhou o torneio: título no placar e a skin **Campeão**.
 
 ### Assistir a um duelo 🍿
 
-Se dois colegas estão duelando, aparece **Assistir** ao lado do nome na aba **Equipe**. O ringue
+Se dois colegas estão duelando, aparece **Assistir** ao lado do nome na aba **Online → Equipe**. O ringue
 abre na sua tela com a luta ao vivo (vinda do PC de quem convidou) e o seu Clawd pega a pipoca.
 **Esc** no ringue ou **Parar de assistir** fecha. Quem está lutando vê "fulano está assistindo! 🍿".
 

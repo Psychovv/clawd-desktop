@@ -25,7 +25,7 @@ def build(dir, out):
     data = (dir / "panel.bin").read_bytes()
     out.mkdir(parents=True, exist_ok=True)
     slug = {"Aparência": "aparencia", "Comportamento": "comportamento", "Lembretes": "lembretes",
-            "Online": "online", "Duelo": "duelo", "Guerra": "guerra", "Sistema": "sistema", "Equipe": "equipe",
+            "Conexão": "online", "Duelo": "duelo", "Guerra": "guerra", "Sistema": "sistema", "Equipe": "equipe",
             "Conquistas": "conquistas", "Teste": "teste-conexao",
             "Regras": "guerra-regras", "Mapa do dia": "guerra-dia"}
     for i, name in enumerate(meta["tabs"]):

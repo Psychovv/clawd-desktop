@@ -222,7 +222,7 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
     let pages = [("Jogar", Act::WarPage(0), st.war_page == 0), ("Regras e nomes", Act::WarPage(1), st.war_page != 0)];
     let w = pages.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
-    cx.segments(cx.w - 58.0 - w, 18.0, &pages);
+    cx.segments(cx.w - 18.0 - w, 54.0, &pages);
     if st.war_page != 0 {
         return;
     }
