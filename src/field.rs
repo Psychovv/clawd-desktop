@@ -34,6 +34,8 @@ struct Theme {
     top: [u32; 2],
     sea: u32,
     foam: u32,
+    /// Cipó, corda ou cabo dos degraus.
+    rope: u32,
 }
 
 fn theme(map: Map) -> &'static Theme {
@@ -46,6 +48,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xff6fce58, 0xff4aa53a],
             sea: 0xd02b6cb0,
             foam: 0xe6bfe3ff,
+            rope: 0xff4c8a35,
         },
         Map::Cave => &Theme {
             sky: [0xff1c1830, 0xff2a2342],
@@ -55,6 +58,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xff8f7f9b, 0xff7b6b87],
             sea: 0xd01f7a6d,
             foam: 0xe67fe3cf,
+            rope: 0xff6b4f38,
         },
         Map::Snow => &Theme {
             sky: [0xff7d9cc4, 0xffdbe8f3],
@@ -64,6 +68,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xffffffff, 0xffd9e8f5],
             sea: 0xd0245a86,
             foam: 0xf0e8f6ff,
+            rope: 0xff8a9bb0,
         },
         Map::Desert => &Theme {
             sky: [0xffef9f5a, 0xfffbe3b0],
@@ -73,6 +78,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xfff3cf86, 0xffe3b566],
             sea: 0xf0b98a4a,
             foam: 0xf0e8c98c,
+            rope: 0xff8a5a30,
         },
         Map::Moon => &Theme {
             sky: [0xff07070f, 0xff1a1a33],
@@ -82,6 +88,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xffc6c8d6, 0xffaaacbc],
             sea: 0xf0120f2a,
             foam: 0xc06d5bd0,
+            rope: 0xff50526a,
         },
         Map::Cheese => &Theme {
             sky: [0xff9c5d8f, 0xfff0b7a6],
@@ -91,6 +98,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xfffde28d, 0xfff7d063],
             sea: 0xf0b83227,
             foam: 0xf0e8604c,
+            rope: 0xffa06a4a,
         },
         Map::Office => &Theme {
             sky: [0xff56657f, 0xff8b9ab3],
@@ -100,6 +108,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xff7f8cb0, 0xff66739a],
             sea: 0xf04a2c1a,
             foam: 0xf0c69a6b,
+            rope: 0xff2f3646,
         },
         Map::Volcano => &Theme {
             sky: [0xff2a0f1c, 0xff8c2f22],
@@ -109,6 +118,7 @@ fn theme(map: Map) -> &'static Theme {
             top: [0xff77595a, 0xff614a4c],
             sea: 0xf0e2571d,
             foam: 0xffffd34d,
+            rope: 0xff6a4a3a,
         },
     }
 }
@@ -574,6 +584,17 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     if m == 0 {
         return 0;
     }
+    if m == warmap::BACK {
+        // o fundo da toca: a mesma terra, na sombra
+        let shade = if speck(x / 2, y / 2) % 9 == 0 { 0.62 } else { 0.5 };
+        return mix(0xff0b0810, th.deep, if land.at(x, y - 1) || land.at(x - 1, y) { shade * 0.7 } else { shade });
+    }
+    if m == warmap::VINE {
+        return th.rope;
+    }
+    if m > warmap::BACK {
+        return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
+    }
     if m != warmap::GROUND {
         // objetos: a cor do material, com a borda de baixo mais escura
         let color = warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
@@ -605,6 +626,7 @@ fn shrink(c: &mut Canvas, land: &Land, map: Map) {
             let above = land.at(lx, ly - land.h / c.h as i32);
             c.px[y * c.w + x] = match m {
                 0 => 0,
+                warmap::BACK => mix(0xff0b0810, th.deep, 0.5),
                 warmap::GROUND => if above { th.dirt[0] } else { th.top[0] },
                 m => warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)],
             };
@@ -620,7 +642,7 @@ pub fn thumb(map: Map, w: usize, h: usize) -> Canvas {
     for y in 0..h as i32 {
         c.fill(0, y, w as i32, y + 1, mix(th.sky[0], th.sky[1], y as f32 / h as f32));
     }
-    shrink(&mut over, &warmap::generate(map, 3), map);
+    shrink(&mut over, &warmap::sketch(map, 3), map);
     c.draw_over(&over, 0, 0);
     c.fill(0, h as i32 - (h as i32 / 14).max(2), w as i32, h as i32, th.sea);
     c
@@ -878,8 +900,31 @@ fn speech(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
     c.blit_mask(x + 3 * s, y + (h - m.h as i32) / 2, &m, DARK);
 }
 
-/// Mina (com a luzinha) ou barril.
+/// Foguete de pé em (x, y); `up` negativo: de cabeça para baixo.
+fn rocket(c: &mut Canvas, x: f32, y: f32, up: f32, s: i32) {
+    let mid = y - 25.0;
+    let mut r = |dx: f32, y0: f32, w: f32, h: f32, color: u32| {
+        let top = if up > 0.0 { mid + y0 } else { mid - y0 - h };
+        c.fill(px((x + dx).round(), s), px(top.round(), s), px((x + dx + w).round(), s), px((top + h).round(), s), color);
+    };
+    r(-11.0, 9.0, 6.0, 16.0, RED);
+    r(5.0, 9.0, 6.0, 16.0, RED);
+    r(-3.0, 19.0, 6.0, 5.0, 0xff4b5563);
+    r(-6.0, -13.0, 12.0, 33.0, 0xfff1f0ea);
+    r(3.0, -13.0, 3.0, 33.0, 0xffc3c2bc);
+    for k in 0..6 {
+        let k = k as f32;
+        r(-1.0 - k, -25.0 + k * 2.0, 2.0 + 2.0 * k, 2.0, RED);
+    }
+    r(-3.0, -7.0, 6.0, 6.0, 0xff2b2f3a);
+    r(-2.0, -6.0, 4.0, 4.0, SKY);
+}
+
+/// Mina (com a luzinha), barril, estalactite ou foguete.
 fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
+    if p.thing == Thing::Rocket {
+        return rocket(c, p.x, p.y, 1.0, s);
+    }
     let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
         let (x, y) = (p.x.round() + x, p.y.round() + y);
         c.fill(px(x, s), px(y, s), px(x + w, s), px(y + h, s), color);
@@ -898,6 +943,15 @@ fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
             let on = p.fuse.map_or((war.now / 700).is_multiple_of(2), |f| (f / 90).is_multiple_of(2));
             r(-1.0, -5.0, 2.0, 2.0, if on { RED } else { 0xff7f1d1d });
         }
+        Thing::Spike => {
+            for k in 0..7 {
+                let half = (7 - k) as f32 / 2.0;
+                let y = -15.0 + 2.0 * k as f32;
+                r(-half, y, 2.0 * half, 2.0, 0xff7ec3d8);
+                r(-half, y, half.max(1.0), 2.0, 0xffbfeaf2);
+            }
+        }
+        Thing::Rocket => {}
     }
 }
 
@@ -1011,6 +1065,38 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
             sprite::draw(&mut p, Action::Idle, 0, (0.0, 0.0));
         }
         Weapon::Shove | Weapon::Strike | Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun => {}
+        Weapon::Ember => {
+            let v = vx.hypot(vy).max(1.0);
+            for i in 1..5 {
+                let k = i as f32;
+                dot(c, x - vx / v * k * 2.2, y - vy / v * k * 2.2, 3.0 - k * 0.5, (0xd0 - i * 0x28) << 24 | (ORANGE & 0xffffff), s);
+            }
+            ball(c, x, y, 2.0, 0xff7c2d12, s);
+            dot(c, x, y, 2.4, if (age / 80).is_multiple_of(2) { YELLOW } else { ORANGE }, s);
+        }
+        Weapon::Snow => {
+            ball(c, x, y - 3.0, 4.0, 0xffb7cbe0, s);
+            ball(c, x - 0.5, y - 3.5, 3.0, WHITE, s);
+            let a = age as f32 / 90.0;
+            dot(c, x + a.cos() * 2.0, y - 3.0 + a.sin() * 2.0, 1.6, 0xff9fb8d4, s);
+        }
+        Weapon::Rocket => {
+            let v = vx.hypot(vy).max(1.0);
+            rocket(c, x, y + 10.0, if vy < 0.0 { 1.0 } else { -1.0 }, s);
+            if vy < 0.0 {
+                for i in 0..6 {
+                    let k = i as f32;
+                    dot(c, x - vx / v * k * 2.0, y + 8.0 + k * 3.0, 6.0 - k * 0.8, (0xe0 - i * 0x20) << 24 | ((if (age / 60 + i as u64).is_multiple_of(2) { YELLOW } else { ORANGE }) & 0xffffff), s);
+                }
+            }
+        }
+        Weapon::Paper => {
+            let tilt = (age as f32 / 130.0).sin();
+            for i in -6..=6 {
+                let k = i as f32;
+                dot(c, x + k * 2.0, y + 1.5 + tilt * k * 0.7, 2.4, if i == 6 { HINT } else { WHITE }, s);
+            }
+        }
     }
 }
 
@@ -1260,6 +1346,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);
@@ -1549,6 +1636,10 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
         outlined(c, text, &line, big, cx, y, info.sides[f.team].color);
         if war.tide() {
             outlined(c, text, war.map.tide_line(), small, cx, y + big * 3 / 2, SKY);
+        } else if let Some(line) = war.warning() {
+            outlined(c, text, line, small, cx, y + big * 3 / 2, ORANGE);
+        } else if war.turn <= 2 {
+            outlined(c, text, war.map.tip(), small, cx, y + big * 3 / 2, WHITE);
         } else if war.tide_mark().is_some() {
             outlined(c, text, "suba! a linha mostra até onde vai alagar", small, cx, y + big * 3 / 2, ORANGE);
         }

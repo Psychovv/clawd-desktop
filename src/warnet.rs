@@ -13,8 +13,10 @@ use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Noise, Pha
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
 const EFFECTS: usize = 14;
-/// Minas e barris.
-const PROPS: usize = 10;
+const SHELLS: usize = 8;
+/// Minas, barris, estalactites e o foguete, na ordem dos números.
+const PROPS: usize = 14;
+const THINGS: [Thing; 4] = [Thing::Barrel, Thing::Mine, Thing::Spike, Thing::Rocket];
 /// Relógio do jogo maior que isso é bobagem.
 const MAX_TIME: u64 = 1 << 40;
 
@@ -95,12 +97,12 @@ pub fn state_json(war: &War, known: usize) -> Value {
         })
         .collect();
     let shells: Vec<Value> =
-        war.shells.iter().take(6).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8, s.fuse / 100])).collect();
+        war.shells.iter().take(SHELLS).map(|s| json!([s.weapon.code(), t(s.x), t(s.y), s.vx as i32, s.vy as i32, s.age, s.owner, s.dive as u8, s.fuse / 100])).collect();
     let props: Vec<Value> = war
         .props
         .iter()
         .take(PROPS)
-        .map(|p| json!([(p.thing == Thing::Mine) as u8, p.x as i32, p.y as i32, p.fuse.map_or(0, |f| f + 1)]))
+        .map(|p| json!([THINGS.iter().position(|k| *k == p.thing), p.x as i32, p.y as i32, p.fuse.map_or(0, |f| f + 1)]))
         .collect();
     let crates: Vec<Value> = war.crates.iter().map(|c| json!([t(c.x), t(c.y), loot_code(c.loot), c.grounded as u8])).collect();
     let skip = war.effects.len().saturating_sub(EFFECTS);
@@ -188,7 +190,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
         });
     }
     let mut shells = Vec::new();
-    for s in list(v, "sh")?.iter().take(6) {
+    for s in list(v, "sh")?.iter().take(SHELLS) {
         let s = Nums(s.as_array()?);
         shells.push(Shell {
             weapon: Weapon::from_code(s.u(0, 255)?),
@@ -212,7 +214,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut props = Vec::new();
     for p in list(v, "pr")?.iter().take(PROPS) {
         let p = Nums(p.as_array()?);
-        let thing = if p.u(0, 1)? == 1 { Thing::Mine } else { Thing::Barrel };
+        let thing = THINGS[p.u(0, THINGS.len() as u64 - 1)? as usize];
         props.push(Prop { thing, x: p.f(1, x0, x1)?, y: p.f(2, y0, y1)?, vy: 0.0, fuse: p.u(3, 5000)?.checked_sub(1) });
     }
     let mut effects = Vec::new();
@@ -258,7 +260,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut holes = Vec::new();
     for hole in list(v, "h")?.iter().take(HOLES) {
         let k = Nums(hole.as_array()?);
-        holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, -1.0, 40.0)?));
+        holes.push((k.tenth(0, x0, x1)?, k.tenth(1, y0, y1)?, k.tenth(2, -3.0, 40.0)?));
     }
     let active = (v.get("a")?.as_u64()? as usize).min(n - 1);
     let turn = v.get("tn")?.as_u64()?.min(u32::MAX as u64) as u32;
@@ -321,15 +323,23 @@ mod tests {
     use crate::warmap::Map;
 
     fn start() -> War {
-        // o pacote maior: quatro por time e fartura de armas
-        War::with_rules(Map::Volcano, 11, crate::war::Rules::from_picks([3, 1, 1, 1, 2]))
+        on(Map::Volcano)
     }
 
-    /// Partida inteira com a rede perdendo metade dos pacotes: o outro PC termina igual.
+    fn on(map: Map) -> War {
+        // o pacote maior: quatro por time e fartura de armas
+        War::with_rules(map, 11, crate::war::Rules::from_picks([3, 1, 1, 1, 2]))
+    }
+
+    /// Partida inteira em cada mapa, com a rede perdendo metade dos pacotes: o outro PC termina igual.
     #[test]
     fn the_other_screen_ends_up_the_same_even_losing_packets() {
-        let mut host = start();
-        let mut guest = start();
+        std::thread::scope(|s| crate::warmap::MAPS.iter().for_each(|&map| drop(s.spawn(move || same_on_both(map)))));
+    }
+
+    fn same_on_both(map: Map) {
+        let mut host = on(map);
+        let mut guest = on(map);
         assert!(host.world.land == guest.world.land);
         let mut bot = Bot::new(Level::Normal, 3);
         let mut rng = crate::rng::Rng::new(5);
@@ -337,6 +347,7 @@ mod tests {
         for step in 0..400_000 {
             let input = bot.input(&host);
             host.step(input);
+            assert!(host.props.len() <= PROPS, "{map:?}");
             if step % 2 == 0 {
                 biggest = biggest.max(state_json(&host, known).to_string().len());
                 let last = matches!(host.phase, Phase::Over { .. }) && host.finished().is_some();
@@ -361,7 +372,33 @@ mod tests {
         }
         assert!(noises > 10);
         // cabe num pacote sem a rede precisar partir
-        assert!(biggest < 1400, "{biggest} bytes");
+        assert!(biggest < 1400, "{map:?}: {biggest} bytes");
+    }
+
+    /// O que os mapas aprontam chega do outro lado: folha, barco, estalactite, foguete e brasas.
+    #[test]
+    fn the_surprises_travel() {
+        let both = |map: Map, change: fn(&mut War)| {
+            let (mut host, mut guest) = (on(map), on(map));
+            change(&mut host);
+            let text = state_json(&host, 0).to_string();
+            apply(&mut guest, &serde_json::from_str(&text).unwrap()).unwrap();
+            assert!(host.world.land == guest.world.land && host.holes == guest.holes, "{map:?}");
+            let things = |w: &War| w.props.iter().map(|p| p.thing).collect::<Vec<_>>();
+            assert_eq!(things(&host), things(&guest), "{map:?}");
+            assert!(host.shells.iter().map(|s| s.weapon).eq(guest.shells.iter().map(|s| s.weapon)));
+            guest
+        };
+        both(Map::Office, |w| w.dig(300.3, 100.7, -2.0));
+        both(Map::Isles, |w| {
+            let (x, y) = w.world.land.spot(crate::warmap::Spot::Boat).unwrap();
+            (0..6).for_each(|k| w.dig(x as f32, (y - k) as f32, -3.0));
+        });
+        assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
+        assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
+        let loose = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
+        let seen = both(Map::Volcano, |w| w.shells = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper].map(|k| Shell::new(k, 300.0, 0)).to_vec());
+        assert!(seen.shells.iter().map(|s| s.weapon).eq(loose));
     }
 
     /// Parede, corda, furadeira e a notícia chegam do outro lado.

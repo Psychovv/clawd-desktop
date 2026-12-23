@@ -13,8 +13,8 @@ const TURN_MS: u64 = 80;
 const UPHILL: f32 = 0.5;
 /// Pulo reto e mortal para trás.
 const HOP_VY: f32 = 160.0;
-const FLIP_VX: f32 = 24.0;
-const FLIP_VY: f32 = 190.0;
+pub(crate) const FLIP_VX: f32 = 24.0;
+pub(crate) const FLIP_VY: f32 = 190.0;
 /// Até quando o segundo Enter vira mortal (ms).
 const FLIP_MS: u64 = 250;
 /// Acabou de sair da beirada: ainda dá para pular. Apertou um pouco antes de cair: pula ao tocar o chão.
@@ -24,7 +24,7 @@ const EARLY_MS: u64 = 120;
 pub(super) const RETREAT_MS: u64 = 3000;
 const LINGER_MS: u64 = 500;
 /// Encostado na parede o pulo guarda o embalo até cair mais rápido que isto: é assim que se sobe um degrau.
-pub(super) const CLING: f32 = 60.0;
+pub(crate) const CLING: f32 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hop {
