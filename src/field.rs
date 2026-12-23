@@ -600,6 +600,9 @@ impl Field {
     pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
         self.stage(c, war, info, cam, text);
         self.minimap(c, war, info, cam);
+        if !self.scene.gone(war) {
+            train_clock(c, war, cam, text);
+        }
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
         if let Some(line) = info.replay {
@@ -706,6 +709,17 @@ impl Field {
             c.fill(a, b, d, e, 0xb0ffffff);
         }
     }
+}
+
+/// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
+fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let Some(left) = war.train_in().filter(|_| war.train().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
+    let (x, y, w, h) = cam.mini();
+    let (line, color) = match left {
+        1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
+        n => (format!("trem fantasma em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
+    };
+    outlined(c, text, &line, (4 * cam.s).max(11), x + w / 2, y + h + 5 * cam.s, color);
 }
 
 /// Cor do pixel (x, y) do terreno (0: ar).
