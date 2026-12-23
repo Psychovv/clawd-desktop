@@ -61,7 +61,7 @@ use std::sync::Arc;
 pub const STEP_MS: u64 = 16;
 pub(crate) const DT: f32 = STEP_MS as f32 / 1000.0;
 /// Clawds por time, no máximo.
-pub const MAX_TEAM: usize = 4;
+pub const MAX_TEAM: usize = 5;
 /// Quanto a faixa do começo do turno fica na tela.
 pub const BANNER_MS: u64 = 1600;
 
@@ -228,7 +228,7 @@ pub struct War {
     rng: Rng,
 }
 
-pub const NAMES: [[&str; MAX_TEAM]; 2] = [["Paçoca", "Pipoca", "Tapioca", "Farofa"], ["Boleto", "Segunda", "Reunião", "Planilha"]];
+pub const NAMES: [[&str; MAX_TEAM]; 2] = [["Paçoca", "Pipoca", "Tapioca", "Farofa", "Cuscuz"], ["Boleto", "Segunda", "Reunião", "Planilha", "Imposto"]];
 /// Letras no nome de um Clawd.
 pub const MAX_NAME: usize = 10;
 

@@ -10,7 +10,7 @@ const DYNAMITE_MS: u64 = 4000;
 /// Mergulho do passarinho.
 const DIVE: f32 = 330.0;
 /// Quantas batidas a estátua dá antes de sumir.
-const STATUE_HITS: u8 = 9;
+const STATUE_HITS: u16 = 9;
 
 #[derive(Clone, Debug)]
 pub struct Shell {
@@ -25,8 +25,8 @@ pub struct Shell {
     /// Passarinho mergulhando.
     pub dive: bool,
     pub grounded: bool,
-    /// Quantas vezes já bateu (estátua).
-    pub hits: u8,
+    /// Quantas vezes já bateu (estátua); no trem, quem ele já pegou, um bit para cada Clawd.
+    pub hits: u16,
     /// Com que idade explode, se for de pavio (ms).
     pub fuse: u64,
 }

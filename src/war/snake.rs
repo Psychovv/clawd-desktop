@@ -60,7 +60,7 @@ impl War {
 
     /// Quantos pixels para trás da cabeça vai o engolido número `n`.
     pub fn belly(&self, n: usize) -> i32 {
-        BELLY + n as i32 * NEXT
+        (BELLY + n as i32 * NEXT).min(LONG - 30)
     }
 
     /// Onde ela cospe: em que ponto do caminho, e para qual margem.
@@ -96,7 +96,7 @@ impl War {
             let top = from.1.min(y) - ARC;
             let (up, down) = ((2.0 * (from.1 - top) / g).sqrt(), (2.0 * (y - top) / g).sqrt());
             // (cada um cai num canto)
-            let x = x + (k % 4) as f32 * 7.0 - 10.0;
+            let x = x + (k % 5) as f32 * 6.0 - 12.0;
             (f.x, f.y) = from;
             (f.vx, f.vy) = ((x - from.0) / (up + down), -up * g);
             f.gulp = Some(Gulp::Spat(y));
