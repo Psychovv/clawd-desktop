@@ -108,6 +108,7 @@ mod tests {
         assert_eq!(War::new(Map::Moon, 4).train_in(), None);
         for turn in 1..=11 {
             assert_eq!(war.train_in(), Some([1, 5, 4, 3, 2][turn as usize % 5]));
+            assert_eq!(war.warning().is_some(), turn % 5 == 0);
             assert_eq!(skip_to(&mut war, turn + 1), usize::from(turn % 5 == 0), "{turn}");
         }
     }

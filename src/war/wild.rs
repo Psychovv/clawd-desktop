@@ -90,6 +90,9 @@ impl War {
         if self.map == Map::Volcano && self.turn.is_multiple_of(ERUPTION) {
             return Some("o vulcão vai explodir no fim desta vez!");
         }
+        if self.train_in() == Some(1) {
+            return Some("o trem fantasma passa no fim desta vez: saia do trilho!");
+        }
         self.stuck_pane().map(|_| "uma janela travou: fecha no fim desta vez!")
     }
 
