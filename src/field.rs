@@ -1762,7 +1762,14 @@ fn menu(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextR
     let small = (4 * s).max(11);
     let name = text.mask(k.name(), small, w - 2 * MENU_PAD * s);
     c.blit_mask(tx, ty, &name, WHITE);
-    let about = text.mask(if war.locked(k) { "só a partir da segunda rodada" } else { k.about() }, (7 * s / 2).max(10), w - 2 * MENU_PAD * s);
+    let about = if war.ammo[team][k.code() as usize] == 0 && k.crate_only() {
+        "só vem nas caixas de paraquedas"
+    } else if war.locked(k) {
+        "só a partir da segunda rodada"
+    } else {
+        k.about()
+    };
+    let about = text.mask(about, (7 * s / 2).max(10), w - 2 * MENU_PAD * s);
     c.blit_mask(tx, ty + 8 * s, &about, HINT);
 }
 

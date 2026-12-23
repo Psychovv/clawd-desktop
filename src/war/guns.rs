@@ -93,9 +93,9 @@ impl War {
         self.barrels > 0
     }
 
-    /// Na primeira rodada ninguém usa o que quase não erra.
+    /// Na primeira rodada é só mira: nada do que faz estrago fácil ou leva para o colo do inimigo.
     pub fn locked(&self, w: Weapon) -> bool {
-        self.turn <= 2 && matches!(w, Weapon::Cat | Weapon::Strike)
+        self.turn <= 2 && matches!(w, Weapon::Cat | Weapon::Strike | Weapon::Statue | Weapon::Triple | Weapon::Dynamite | Weapon::Teleport)
     }
 
     /// Pendurado na corda ou voando: granada e dinamite ainda dá para soltar.

@@ -437,12 +437,12 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **1. Bazuca** | explode no que encostar; o vento empurra |
 | **2. Granada** | quica e explode quando o pavio acaba (1 a 5 segundos, você escolhe); o vento não mexe. Dá para soltar pendurado na corda ou voando |
 | **3. Empurrão** | tira pouca vida, mas joga longe quem está colado (na água, de preferência) |
-| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Só a partir da segunda rodada. Começa com 1 |
+| **4. Gatinho-bomba** | sai correndo, pula os obstáculos e explode no inimigo, ou quando você apertar Espaço. Só vem em caixa |
 | **5. Passarinho** | voa longe sem ligar para o vento; aperte Espaço no ar e ele **mergulha** reto. Começa com 2 |
-| **6. Bomba tripla** | explode e solta três pedaços que explodem também. Começa com 1 |
-| **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Também cai da corda e da mochila. Começa com 1 |
-| **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali; o vento empurra um pouco. Só a partir da segunda rodada. Começa com 1 |
-| **9. Teleporte** | clique num lugar livre e ele aparece lá. Gasta a vez. Começa com 2 |
+| **6. Bomba tripla** | explode e solta três pedaços que explodem também. Só a partir da segunda rodada. Começa com 1 |
+| **7. Dinamite** | cai no seu pé e explode em 4 segundos: solte e **corra**. Também cai da corda e da mochila. Só a partir da segunda rodada. Começa com 1 |
+| **8. Ataque aéreo** | clique no mapa e um aviãozinho de papel solta cinco bombas ali; o vento empurra um pouco. Só vem em caixa |
+| **9. Teleporte** | clique num lugar livre e ele aparece lá. Gasta a vez. Só a partir da segunda rodada. Começa com 2 |
 | **0. Mochila a jato** | segure W para subir e A/D para os lados, até acabar o combustível; depois ainda dá para atirar. Começa com 2 |
 | **-. Estátua** | clique no mapa: um Clawd de concreto cai do céu e atravessa tudo. Só vem em caixa |
 | **=. Parede** | clique perto dele: sobe uma parede de pedra, para se esconder ou fazer ponte. A vez continua. Começa com 2 |
@@ -451,7 +451,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 | **C. Corda** | prende onde a mira aponta (o ponto verde mostra onde; vermelho não alcança): A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
 | **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 2 |
 | **G. Guarda-chuva** | até o fim da vez ele desce devagar, sem se machucar, e o vento carrega (A/D manobram; junto com o Ventilador vai longe). Abre no chão ou no meio da queda, e dá para soltar granada e dinamite lá de cima. A vez continua. Começa com 2 |
-| **Z. Reverter** | clique perto dele: num círculo, a terra **volta a ser como era** no começo. Tapa buraco, refaz ponte e enterra o vizinho (que sai pulando). A mira mostra o que volta. A vez continua. Começa com 1 |
+| **Z. Reverter** | clique perto dele: num círculo, a terra **volta a ser como era** no começo. Tapa buraco, refaz ponte e enterra o vizinho (que sai pulando). A mira mostra o que volta. A vez continua. Só vem em caixa |
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
 
@@ -484,8 +484,8 @@ mundo, sempre contra o robô normal e com as regras normais. Vale 1 ponto por da
 dobro da vida que sobrou no time e um bônus por acabar rápido. Pode tentar quantas vezes quiser: fica o melhor do dia. O
 **Placar de hoje** mostra você e os colegas que apareceram online hoje.
 
-**Caixas de paraquedas** 📦 caem de vez em quando: a branca dá 30 de vida, a de madeira dá mais uma arma
-limitada. É só encostar. Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
+**Caixas de paraquedas** 📦 caem quase toda vez: a branca dá 30 de vida, a de madeira dá uma arma. **Gatinho-bomba,
+Ataque aéreo, Reverter e Estátua só vêm nelas**, então vale correr atrás (o robô corre). É só encostar. Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
 explodem quando alguém chega perto) e **barris** (explodem com qualquer explosão).
 
 - Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair do mapa elimina; cair de muito alto

@@ -72,7 +72,7 @@ const DYNAMITE_MS: u64 = 4000;
 /// Mergulho do passarinho.
 const DIVE: f32 = 330.0;
 /// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
-const CRATE_CHANCE: f32 = 0.45;
+const CRATE_CHANCE: f32 = 0.65;
 const MAX_CRATES: usize = 3;
 const PARACHUTE: f32 = 48.0;
 pub const HEAL: i32 = 30;
@@ -163,8 +163,10 @@ pub const WEAPONS: [Weapon; 18] = [
 const EXTRAS: [Weapon; 6] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
-/// Com quanto de cada arma um time começa.
-const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1, 1, 2, 2, 0, 2, 2, 1, 3, 2, 2, 1];
+/// Com quanto de cada arma um time começa. Zero: só vem em caixa.
+const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 0, 2, 1, 1, 0, 2, 2, 0, 2, 2, 1, 3, 2, 2, 0];
+/// O peso de cada uma no sorteio das caixas: o que só vem nelas sai mais (menos a estátua, que é rara).
+const LOOT: [u8; WEAPONS.len()] = [0, 0, 0, 5, 2, 2, 2, 5, 2, 2, 1, 1, 1, 1, 1, 1, 1, 3];
 
 impl Weapon {
     pub fn name(self) -> &'static str {
@@ -261,6 +263,11 @@ impl Weapon {
     /// Explode no que encostar.
     fn on_contact(self) -> bool {
         matches!(self, Weapon::Bazooka | Weapon::Bird | Weapon::Triple | Weapon::Shard | Weapon::Bomb | Weapon::Statue | Weapon::Ember | Weapon::Rocket)
+    }
+
+    /// Ninguém começa com ela nas regras normais.
+    pub fn crate_only(self) -> bool {
+        AMMO[self.slot()] == 0
     }
 
     fn slot(self) -> usize {
@@ -790,12 +797,16 @@ impl War {
     /// Uma caixa desce onde tem chão.
     fn drop_crate(&mut self) {
         let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
-        let loot = if self.rng.chance(0.4) || scarce.is_empty() {
+        let loot = if self.rng.chance(0.35) || scarce.is_empty() {
             Loot::Health
         } else {
-            let mut pick = || scarce[((self.rng.next() * scarce.len() as f32) as usize).min(scarce.len() - 1)];
-            // a estátua é rara: só se sair duas vezes seguidas
-            Loot::Weapon(if pick() == Weapon::Statue { pick() } else { pick() })
+            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
+            let mut left = self.rng.next() * total;
+            let pick = scarce.iter().find(|w| {
+                left -= f32::from(LOOT[w.slot()]);
+                left < 0.0
+            });
+            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
         };
         for _ in 0..20 {
             let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
@@ -1711,7 +1722,8 @@ impl Bot {
             self.climb(war);
             // pensa um pouco, para dar para ver de quem é a vez
             self.ready_at = war.now + 900 + (self.rng.next() * 700.0) as u64;
-            if near_crate(war).is_some() {
+            self.fetch(war);
+            if self.route.is_none() && near_crate(war).is_some() {
                 self.walk_until = self.ready_at + 3000;
                 self.stuck = (war.acting().x, war.now);
             }
@@ -1838,6 +1850,21 @@ impl Bot {
         if self.climbs < 3 {
             self.climbs += 1;
             self.route = route::Route::new(war, 15_000, |_, y| y < line - 2.0);
+        }
+    }
+
+    /// Tem caixa no chão que dá para buscar e ainda atirar? Vai lá.
+    fn fetch(&mut self, war: &War) {
+        let max = match self.level {
+            Level::Easy => return,
+            Level::Normal => 5_000,
+            Level::Hard => 8_000,
+        };
+        let line = war.tide_mark().unwrap_or(war.world.sea);
+        let loot: Vec<(f32, f32)> = war.crates.iter().filter(|c| c.grounded && c.y < line).map(|c| (c.x, c.y)).collect();
+        if self.route.is_none() && !loot.is_empty() {
+            let max = max.min(war.rules.turn_ms() as u32 / 3);
+            self.route = route::Route::new(war, max, |x, y| loot.iter().any(|c| (c.0 - x).abs() <= 7.0 && (c.1 - y).abs() <= 8.0));
         }
     }
 
@@ -2196,6 +2223,10 @@ mod tests {
         war.wind = 0.0;
         // depois da primeira rodada: todas as armas valem
         war.turn = 3;
+        for w in [Weapon::Cat, Weapon::Strike, Weapon::Undo] {
+            // como se já tivesse pegado uma caixa de cada
+            war.ammo.iter_mut().for_each(|a| a[w.slot()] = 1);
+        }
         war
     }
 
@@ -3245,17 +3276,35 @@ mod tests {
         assert!(!war.world.land.at(101, 192));
     }
 
-    /// Gatinho e ataque aéreo só na segunda rodada.
+    /// O que faz estrago fácil só na segunda rodada.
     #[test]
     fn the_sure_shots_wait_for_the_second_round() {
         let mut war = flat();
         for turn in 1..=3 {
             war.turn = turn;
-            for w in [Weapon::Cat, Weapon::Strike] {
+            for w in [Weapon::Cat, Weapon::Strike, Weapon::Triple, Weapon::Dynamite, Weapon::Teleport] {
                 assert_eq!(war.has(0, w), turn > 2, "{turn} {w:?}");
             }
-            assert!(war.has(0, Weapon::Bazooka) && war.has(0, Weapon::Triple));
+            assert!(war.has(0, Weapon::Bazooka) && war.has(0, Weapon::Shotgun));
         }
+    }
+
+    #[test]
+    fn some_weapons_only_come_in_crates_and_they_come_more_often() {
+        let mut war = War::new(Map::Isles, 5);
+        let only = [Weapon::Cat, Weapon::Strike, Weapon::Statue, Weapon::Undo];
+        assert!(WEAPONS.iter().all(|w| w.crate_only() == only.contains(w) && (war.ammo[0][w.slot()] == 0) == only.contains(w)));
+        let mut seen = [0; WEAPONS.len()];
+        for _ in 0..4000 {
+            war.crates.clear();
+            war.drop_crate();
+            if let Some(Loot::Weapon(w)) = war.crates.first().map(|c| c.loot) {
+                seen[w.slot()] += 1;
+            }
+        }
+        let n = |w: Weapon| seen[w.slot()];
+        assert!(WEAPONS.iter().all(|w| (n(*w) > 0) == (AMMO[w.slot()] != ENDLESS)), "{seen:?}");
+        assert!(n(Weapon::Cat) > 3 * n(Weapon::Rope) && n(Weapon::Strike) > 3 * n(Weapon::Rope) && n(Weapon::Statue) * 3 < n(Weapon::Cat), "{seen:?}");
     }
 
     /// Pendurado na corda dá para largar a dinamite, e a corda continua presa.
