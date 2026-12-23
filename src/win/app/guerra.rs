@@ -1238,7 +1238,7 @@ impl App {
 pub(super) fn ask_names() {
     let Some(names) = with_app(|a| a.cfg.war_names.join(", ")) else { return };
     let names = names.trim_matches([',', ' ']).to_string();
-    if let Some(text) = prompt::ask("Clawd — seu time", "Nomes dos Clawds, separados por vírgula (até 4):", &names) {
+    if let Some(text) = prompt::ask("Clawd — seu time", &format!("Nomes dos Clawds, separados por vírgula (até {}):", war::MAX_TEAM), &names) {
         with_app(|a| {
             let mut list = text.split(',').map(|n| net::clean(n.trim(), war::MAX_NAME));
             a.cfg.war_names = std::array::from_fn(|_| list.next().unwrap_or_default());

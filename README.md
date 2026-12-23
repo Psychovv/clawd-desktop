@@ -355,7 +355,7 @@ acumulam).
 
 ### Guerra de Clawds 💣 (por turnos)
 
-Inspirada em Worms: dois times de um a quatro Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
+Inspirada em Worms: dois times de um a cinco Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
 tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Jogar → Guerra**, escolha o mapa e clique em
 **Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
 O cartaz da aba é uma partida de verdade, robô contra robô, com o seu Clawd e os nomes do seu time, no mapa e com as
@@ -464,7 +464,7 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
 
-**Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
+**Regras da partida**: na aba **Jogar → Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 5), a vida, o
 tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
 quando é você que chama o colega: o convite já diz as regras.
 
