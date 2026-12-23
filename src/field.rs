@@ -3,6 +3,7 @@
 //! cada clique cai: a regra do jogo fica em `war`.
 
 pub mod ending;
+mod ghost;
 mod juice;
 mod scene;
 pub mod show;
@@ -139,6 +140,17 @@ fn theme(map: Map) -> &'static Theme {
             foam: 0xffffd34d,
             rope: 0xff6a4a3a,
             cloud: 0xff4a2430,
+        },
+        Map::Park => &Theme {
+            sky: [0xff150f38, 0xff7a3b86],
+            far: [0xff33205a, 0xff2a1a4a],
+            dirt: [0xff5a4668, 0xff503d5e, 0xff665274],
+            deep: 0xff352843,
+            top: [0xff62b08a, 0xff3f8a6a],
+            sea: 0xe0203f8f,
+            foam: 0xe6a9c8ff,
+            rope: 0xffd9c27a,
+            cloud: 0xff4d3478,
         },
         Map::Desktop => &Theme {
             sky: [0xff123a4a, 0xff7fd0b4],
@@ -588,6 +600,9 @@ impl Field {
     pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
         self.stage(c, war, info, cam, text);
         self.minimap(c, war, info, cam);
+        if !self.scene.gone(war) {
+            train_clock(c, war, cam, text);
+        }
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
         if let Some(line) = info.replay {
@@ -614,7 +629,7 @@ impl Field {
             c.resize(w as usize, h as usize);
         }
         let s = cam.s;
-        self.scene.tick(war);
+        self.scene.tick(war, cam);
         self.juice.tick(war, info.calm);
         // a tremida só mexe no desenho
         let mut cam = *cam;
@@ -642,6 +657,10 @@ impl Field {
         umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
+        }
+        match war.train() {
+            Some(train) => ghost::train(c, war, train, s),
+            None => ghost::alarm(c, war, s),
         }
         for shell in war.shells.iter().filter(|k| matches!(k.weapon, Weapon::Grenade | Weapon::Dynamite)) {
             // quanto falta para o pavio acabar
@@ -692,6 +711,17 @@ impl Field {
     }
 }
 
+/// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
+fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+    let Some(left) = war.train_in().filter(|_| war.train().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
+    let (x, y, w, h) = cam.mini();
+    let (line, color) = match left {
+        1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
+        n => (format!("trem fantasma em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
+    };
+    outlined(c, text, &line, (4 * cam.s).max(11), x + w / 2, y + h + 5 * cam.s, color);
+}
+
 /// Cor do pixel (x, y) do terreno (0: ar).
 fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     let m = land.mat(x, y);
@@ -707,6 +737,15 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     }
     if m == warmap::VINE {
         return th.rope;
+    }
+    if m == warmap::TENT {
+        // lona listrada, na sombra
+        return if x.rem_euclid(44) < 22 { warmap::COLORS[m as usize] } else { 0xffa8927f };
+    }
+    if m == warmap::PLANKS {
+        let row = y.div_euclid(6);
+        let seam = y.rem_euclid(6) == 0 || (x + (row & 1) * 15).rem_euclid(30) == 0;
+        return if seam || speck(x / 2, y / 2) % 13 == 0 { 0xff3b2a20 } else { warmap::COLORS[m as usize] };
     }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
@@ -811,6 +850,8 @@ fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
         // folhas e papeizinhos: também mostram o vento
         Map::Isles => (9, 0xd06fce58, 0.0, 9.0),
         Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
+        // confete
+        Map::Park => (12, 0xd0f27fb2, 0.0, 11.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);
@@ -1250,6 +1291,8 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
     match weapon {
         // nenhuma das duas sai voando
         Weapon::Umbrella | Weapon::Undo => {}
+        // (`stage` desenha: são vários vagões)
+        Weapon::Train => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1638,7 +1681,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
-        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => {}
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);

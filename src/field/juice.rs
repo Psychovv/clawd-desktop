@@ -91,6 +91,9 @@ impl Juice {
         self.seen = new;
         self.trails(war);
         self.shake.1 += ms;
+        if war.train().is_some() && self.power() < 0.8 {
+            self.shake = (0.9, 0.0);
+        }
         self.fall(war, ms / 1000.0);
         self.bury(war, ms / 1000.0);
     }
@@ -136,6 +139,7 @@ impl Juice {
                 Weapon::Bazooka | Weapon::Bomb => (Kind::Smoke, 520.0, 1.6, 0xffc9c8d2),
                 Weapon::Rocket if s.vy < 0.0 => (Kind::Smoke, 1100.0, 4.0, 0xff9a97a6),
                 Weapon::Ember => (Kind::Spark, 340.0, 1.2, ORANGE),
+                Weapon::Train => (Kind::Smoke, 900.0, 3.0, 0xff7fe0a8),
                 Weapon::Grenade | Weapon::Dynamite | Weapon::Cat if self.rng.chance(0.4) => (Kind::Spark, 220.0, 0.9, YELLOW),
                 _ => continue,
             };
@@ -144,6 +148,7 @@ impl Juice {
                 Weapon::Dynamite => 9.0,
                 Weapon::Cat => 12.0,
                 Weapon::Rocket => -14.0,
+                Weapon::Train => 20.0,
                 _ => 0.0,
             };
             let bit = Bit { kind, x: s.x - s.vx * 0.012, y: s.y - up - s.vy * 0.012, vx: self.around(8.0), vy: self.around(8.0), age: 0.0, life, size, color };
@@ -241,6 +246,10 @@ impl Juice {
             let (r, power) = match s.weapon {
                 Weapon::Ember => (16.0, 0.5),
                 Weapon::Rocket => (46.0, 0.7),
+                Weapon::Train => {
+                    all.push(Light { x: s.x, y: s.y - 9.0, r: 52.0, power: 0.55, color: 0xff7dffb0 });
+                    continue;
+                }
                 Weapon::Bazooka => (12.0, 0.4),
                 _ => continue,
             };

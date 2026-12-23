@@ -57,7 +57,7 @@ pub fn layout(scale: f32) -> Layout {
 }
 
 /// Fase do raio do super (0: não tem; depois muda a cada piscada).
-fn beam_phase(view: &View, i: usize) -> Option<u64> {
+pub fn beam_phase(view: &View, i: usize) -> Option<u64> {
     let f = &view.fighters[i];
     let q = f.t as f32 / behavior::SUPER_MS as f32;
     (f.action == Action::Super && (0.3..0.9).contains(&q)).then_some(f.t / 70)
@@ -153,7 +153,7 @@ fn outlined(canvas: &mut Canvas, text: &mut impl TextRaster, s: &str, px: i32, c
 }
 
 /// Estrela de pancada: um "+" com pontas, do tamanho `r` (pixels de tela).
-fn burst(canvas: &mut Canvas, cx: i32, cy: i32, r: i32, color: u32, core: u32) {
+pub fn burst(canvas: &mut Canvas, cx: i32, cy: i32, r: i32, color: u32, core: u32) {
     let t = (r / 3).max(1);
     canvas.fill(cx - r, cy - t / 2, cx + r + 1, cy + t / 2 + 1, color);
     canvas.fill(cx - t / 2, cy - r, cx + t / 2 + 1, cy + r + 1, color);

@@ -18,7 +18,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime, GetTickCount64};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{DragDetect, GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -3896,14 +3896,12 @@ impl App {
     /// Guarda o tamanho do painel, para a próxima vez (`pulled`: foi puxando as bordas ou arrastando).
     fn note_panel_size(&mut self, pulled: bool) {
         let Some(p) = self.panel.as_mut() else { return };
-        let size = Some(p.size());
-        if size != self.cfg.panel_size {
-            if pulled {
-                p.stretched();
-            }
-            self.cfg.panel_size = size;
-            self.cfg.save();
+        let Some(size) = p.resized() else { return };
+        if pulled {
+            p.stretched();
         }
+        self.cfg.panel_size = Some(size);
+        self.cfg.save();
     }
 
     fn close_panel(&mut self) {
@@ -4489,6 +4487,11 @@ fn panel_act(act: Act) {
     with_app(|a| a.redraw_panel(true));
 }
 
+/// Leva a janela para `rc`. Só fora do `with_app`: mexer nela chama a gente de novo.
+unsafe fn place(hwnd: HWND, rc: RECT) {
+    SetWindowPos(hwnd, null_mut(), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /// Mensagens da janela do painel (o resto vai para o Windows). `None`: não é do painel.
 unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let panel = PANEL_HWND.load(Ordering::Relaxed) as HWND;
@@ -4523,8 +4526,20 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
         WM_NCLBUTTONDBLCLK if wp as u32 == HTCAPTION => {
             // (fora do `with_app`: mexer na janela chama a gente de novo)
             if let Some(rc) = with_app(|a| a.panel.as_mut().map(|p| p.fill())).flatten() {
-                SetWindowPos(hwnd, null_mut(), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                place(hwnd, rc);
                 with_app(|a| a.note_panel_size(false));
+            }
+            Some(0)
+        }
+        // arrastando a janela cheia: ela encolhe e vem junto, como no Windows
+        WM_NCLBUTTONDOWN if wp as u32 == HTCAPTION && with_app(|a| a.panel.as_ref().is_some_and(|p| p.filled())) == Some(true) => {
+            let at = POINT { x: loword(lp), y: hiword(lp) };
+            // (só um clique não mexe em nada: pode ser o começo do clique duplo)
+            if DragDetect(hwnd, at) != 0 {
+                if let Some(rc) = with_app(|a| a.panel.as_mut().map(|p| p.unfill(at.x, at.y))).flatten() {
+                    place(hwnd, rc);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp);
             }
             Some(0)
         }
@@ -4583,12 +4598,15 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
         WM_DPICHANGED => {
             let rc = &*(lp as *const RECT);
             let dpi = ((wp >> 16) & 0xffff) as u32;
-            with_app(|a| {
-                let st = a.panel_state();
-                if let Some(p) = a.panel.as_mut() {
-                    p.rescale(dpi, rc, &st);
-                }
-            });
+            if let Some(rc) = with_app(|a| a.panel.as_mut().and_then(|p| p.rescale(dpi, rc))).flatten() {
+                place(hwnd, rc);
+                with_app(|a| {
+                    if let Some(p) = a.panel.as_mut() {
+                        p.rescaled();
+                    }
+                    a.redraw_panel(true);
+                });
+            }
             Some(0)
         }
         WM_RBUTTONUP | WM_SETFOCUS | WM_KILLFOCUS => Some(0),
