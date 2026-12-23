@@ -215,9 +215,8 @@ impl App {
             self.home.sim.say(why, now);
             return false;
         }
-        let foe = sprite::PALETTE.iter().copied().find(|&c| c != self.war_side().color).unwrap_or(sprite::PALETTE[0]);
-        let foe_kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
-        let sides = [self.war_side(), field::Side { name: "Robô".into(), color: foe, kind: foe_kind, skin: sprite::Skin::None }];
+        let mine = self.war_side();
+        let sides = [mine.clone(), mine.robot()];
         game.rename(0, &self.cfg.war_names);
         let open = self.open_war(game, war::Bot::new(level, seed), None, 0, sides, now);
         if let Some(w) = self.war.as_mut() {
@@ -228,8 +227,7 @@ impl App {
 
     /// O seu lado na guerra.
     pub(super) fn war_side(&self) -> field::Side {
-        let color = if self.cfg.skin == sprite::Skin::Gold { 0xffe8b923 } else { self.cfg.body() };
-        field::Side { name: self.cfg.name.clone(), color, kind: self.cfg.kind, skin: self.cfg.skin }
+        field::Side::new(self.cfg.name.clone(), self.cfg.body(), self.cfg.kind, self.cfg.skin)
     }
 
     /// O monitor onde o Clawd está, sem a barra de tarefas.

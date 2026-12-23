@@ -18,9 +18,8 @@ use super::{system, wide};
 use crate::canvas::Canvas;
 use crate::panel::{self, Act, Hit, State, Tab, Ui};
 
-/// Relógio da animação dos bichinhos na aba Aparência.
+/// Relógio das animações (de quanto em quanto tempo, cada aba diz: `Ui::pace`).
 pub const TIMER: usize = 7;
-const TIMER_MS: u32 = 66;
 
 pub struct PanelWin {
     pub hwnd: HWND,
@@ -35,7 +34,9 @@ pub struct PanelWin {
     hits: Vec<Hit>,
     scale: f32,
     last: String,
-    opened: Instant,
+    /// Último quadro, e o ritmo do relógio agora.
+    ticked: Instant,
+    pace: u64,
     tracking: bool,
     /// Clique começou em cima disto (só vale se soltar em cima do mesmo).
     pressed: Option<Act>,
@@ -77,8 +78,7 @@ impl PanelWin {
         if hwnd.is_null() {
             return None;
         }
-        unsafe { SetTimer(hwnd, TIMER, TIMER_MS, None) };
-        let win = PanelWin {
+        let mut win = PanelWin {
             hwnd,
             canvas: Canvas::new(1, 1),
             backdrop: Canvas::new(1, 1),
@@ -86,17 +86,19 @@ impl PanelWin {
             dib: null_mut(),
             bits: null_mut(),
             dib_size: (0, 0),
-            text: GdiText::with_cache(160),
+            text: GdiText::with_cache(240),
             ui: Ui { tab, hover: None, t: 0 },
             hits: Vec::new(),
             scale,
             last: String::new(),
-            opened: Instant::now(),
+            ticked: Instant::now(),
+            pace: 0,
             tracking: false,
             pressed: None,
             autostart: system::autostart_enabled(),
         };
         win.set_icon(icon);
+        win.beat();
         Some(win)
     }
 
@@ -108,9 +110,23 @@ impl PanelWin {
         }
     }
 
+    /// Acerta o relógio com o ritmo da aba aberta.
+    fn beat(&mut self) {
+        if self.pace != self.ui.pace() {
+            self.pace = self.ui.pace();
+            unsafe { SetTimer(self.hwnd, TIMER, self.pace as u32, None) };
+        }
+    }
+
     /// Desenha de novo se algo mudou (ou sempre, com `force`) e mostra na tela.
     pub fn draw(&mut self, st: &State, force: bool) {
-        self.ui.t = self.opened.elapsed().as_millis() as u64;
+        self.beat();
+        let ms = self.ticked.elapsed().as_millis() as u64;
+        // a partida da aba Guerra espera quando o painel não está na frente (ou tem guerra valendo)
+        if self.ui.tab != Tab::War || (!st.warring && unsafe { GetForegroundWindow() } == self.hwnd) {
+            self.ui.t += ms;
+        }
+        self.ticked = Instant::now();
         let key = format!("{st:?}|{:?}|{:?}|{}|{}", self.ui.tab, self.ui.hover, self.ui.frame(), self.scale);
         if !force && key == self.last {
             return;

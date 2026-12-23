@@ -20,13 +20,13 @@ const BIG: usize = 1_500_000;
 const GLOW: i32 = 46;
 
 /// Limiar do pontilhado (matriz de Bayer), de 0 a 1.
-fn bayer(x: i32, y: i32) -> f32 {
+pub(super) fn bayer(x: i32, y: i32) -> f32 {
     const M: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     (M[((y & 3) * 4 + (x & 3)) as usize] as f32 + 0.5) / 16.0
 }
 
 /// Mistura `k` de 256 de `b` em `a` (cores cheias).
-fn blend(a: u32, b: u32, k: u32) -> u32 {
+pub(super) fn blend(a: u32, b: u32, k: u32) -> u32 {
     let pair = |a: u32, b: u32| ((a & 0xff00ff) * (256 - k) + (b & 0xff00ff) * k) >> 8 & 0xff00ff;
     0xff000000 | pair(a, b) | pair(a >> 8, b >> 8) << 8
 }
