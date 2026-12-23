@@ -1,7 +1,8 @@
 //! As regras de uma partida: quantos Clawds, quanta vida, tempo da vez, quando a maré sobe e as
 //! armas. Cada regra é uma posição em `RULES`, e é assim que ela vai para o config e para a rede.
 
-use super::{Weapon, AMMO, ENDLESS, WEAPONS};
+use super::arms::AMMO;
+use super::{Weapon, ENDLESS, WEAPONS};
 use crate::warmap::Map;
 
 pub const COUNT: usize = 6;

@@ -1,6 +1,7 @@
 //! A espingarda (tiro reto, dois por vez), a marca do último tiro e a maré que avisa antes.
 
-use super::{Bot, Fx, Input, Plan, War, Weapon, DT, HALF, TALL};
+use super::bot::Plan;
+use super::{Bot, Fx, Input, War, Weapon, DT, HALF, TALL};
 use crate::geom::clamp;
 
 /// Quantos tiros a espingarda dá na mesma vez, quanto cada um tira e até onde vai.

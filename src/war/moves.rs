@@ -1,6 +1,7 @@
 //! Andar e pular de quem joga: o passo que pega embalo e freia, os três pulos (para a frente, reto e o
 //! mortal para trás) e a fuga depois do tiro.
 
+use super::body::step_along;
 use super::{Fighter, Fx, Input, War, Weapon, DT, HALF, JUMP_VX, JUMP_VY, STEP_MS};
 
 const WALK: f32 = 30.0;
@@ -219,7 +220,7 @@ impl War {
         if far - paid <= 0.0 {
             return;
         }
-        let Some((x, y)) = super::step_along(&self.world, f.x, f.y, f.dir * (far - paid)) else { return };
+        let Some((x, y)) = step_along(&self.world, f.x, f.y, f.dir * (far - paid)) else { return };
         if careful && !self.world.support(x, y) {
             g.speed = 0.0;
             return;

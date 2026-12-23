@@ -768,8 +768,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/warsound.rs` | Os sons da guerra e o ouvido que descobre o que tocar |
 | `src/win/mixer.rs` | Toca vários sons ao mesmo tempo |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
-| `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
-| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
+| `src/war.rs` | Guerra de Clawds: o estado da partida, como ela começa e o passo que chama o resto |
+| `src/war/` | Cada assunto da guerra no seu arquivo: a tabela das armas (`arms`), a terra e o corpo dos Clawds (`body`), os tiros (`shell`), as explosões e o dano (`blast`), caixas, minas e barris (`things`), mirar e atirar (`trigger`), a passagem da vez (`turns`), o computador (`bot`), os testes (`tests`), a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
 | `src/warmap/volcano.rs`, `snow.rs`, `moon.rs`, `cheese.rs` | Os mapas grandes, um por arquivo |
