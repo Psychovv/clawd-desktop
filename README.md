@@ -58,7 +58,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 
 - **Clique no ícone** do Clawd perto do relógio: abre o **painel**, uma janela escura e minimalista com
   todas as configurações. Arraste pela parte de cima; **Esc** ou o **X** fecha.
-  Puxe as **bordas ou os cantos** para mudar o tamanho: maior, tudo cresce; só mais larga ou mais
+  Puxe as **bordas ou os cantos** (ou a alça no canto de baixo) para mudar o tamanho: maior, tudo cresce; só mais larga ou mais
   alta, cabe mais coisa. **Clique duplo** em cima enche o monitor, e arrastar a janela cheia volta ao
   tamanho de antes. Ela nunca passa da tela, e o tamanho fica guardado.
 - **Botão direito** no ícone ou no Clawd: o **menu rápido**, só com o que se usa toda hora: abrir o

@@ -21,6 +21,8 @@ pub const H: f32 = 584.0;
 /// Espaço da sombra em volta do cartão.
 const MARGIN: f32 = 16.0;
 const SIDEBAR: f32 = 212.0;
+/// Lado do quadrado da alça de redimensionar, no canto.
+const GRIP: f32 = 22.0;
 /// Coluna do conteúdo (a largura, `Ctx::cw`, acompanha a janela).
 const CX: f32 = SIDEBAR + 32.0;
 /// Onde começa o conteúdo de cada aba (abaixo do título).
@@ -469,8 +471,15 @@ impl View {
     /// Em cima de uma borda? Para que lado ela puxa: (-1, 0) é a esquerda, (1, 1) o canto de baixo, à direita.
     pub fn edge(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         let ((lx, ly), (w, h)) = (self.at(x, y), self.card());
-        let (out, inn, corner) = (6.0, 6.0, 18.0);
-        if lx < -out || ly < -out || lx > w + out || ly > h + out || (lx > inn && ly > inn && lx < w - inn && ly < h - inn) {
+        let (out, inn, corner) = (8.0, 8.0, 18.0);
+        if lx < -out || ly < -out || lx > w + out || ly > h + out {
+            return None;
+        }
+        // a alça no canto de baixo, à direita, é maior que o resto da borda
+        if lx > w - GRIP && ly > h - GRIP {
+            return Some((1, 1));
+        }
+        if lx > inn && ly > inn && lx < w - inn && ly < h - inn {
             return None;
         }
         let side = |v: f32, max: f32| i32::from(v > max - corner) - i32::from(v < corner);
@@ -806,6 +815,11 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, 
         Tab::Team => team(&mut cx, st),
         Tab::Medals => medals(&mut cx, st),
         Tab::System => system(&mut cx, st),
+    }
+    // a alça: três fileiras de pontinhos, para saber que dá para puxar
+    let (gx, gy) = (cx.w - 8.0, cx.h - 8.0);
+    for (i, j) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
+        cx.rect(gx - 4.5 * i as f32 - 1.5, gy - 4.5 * j as f32 - 1.5, 2.5, 2.5, 1.25, MUTED);
     }
     cx.hits
 }
