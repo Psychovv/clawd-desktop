@@ -20,7 +20,7 @@ mod tools;
 mod wild;
 
 pub use guns::{Mark, FUSES};
-pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY};
+pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
 pub use rules::{Rules, Twist, RULES};
 pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
@@ -772,6 +772,7 @@ impl War {
             self.wind = wind;
         }
         self.throws = 0;
+        self.gait = moves::Gait::default();
         self.drop_tools();
         self.glide = false;
         self.tally = Tally::start(self);
@@ -1711,9 +1712,14 @@ impl Bot {
             // pensa um pouco, para dar para ver de quem é a vez
             self.ready_at = war.now + 900 + (self.rng.next() * 700.0) as u64;
             if near_crate(war).is_some() {
-                self.walk_until = self.ready_at + 2200;
+                self.walk_until = self.ready_at + 3000;
                 self.stuck = (war.acting().x, war.now);
             }
+        }
+        if war.resting() {
+            // caiu de um pulo: espera poder andar
+            self.stuck = (war.acting().x, war.now);
+            return input;
         }
         if let Some(stunt) = self.stunt.as_mut() {
             if let Some(input) = stunt.input(war) {
@@ -1781,7 +1787,7 @@ impl Bot {
             }
             if !good && self.walks < 3 {
                 self.walks += 1;
-                self.walk_until = war.now + 1300;
+                self.walk_until = war.now + 1800;
                 self.stuck = (me.x, war.now);
                 return input;
             }
@@ -2429,7 +2435,7 @@ mod tests {
         war.fighters[0].x = 300.0;
         run(&mut war, 63, left);
         let far = 300.0 - war.acting().x;
-        assert!((36.0..43.0).contains(&far), "{far}");
+        assert!((25.0..31.0).contains(&far), "{far}");
         let x = war.acting().x;
         run(&mut war, 10, none());
         assert!((0.1..3.0).contains(&(x - war.acting().x)), "freia logo");
@@ -2487,7 +2493,9 @@ mod tests {
         war.step(Input { hop: true, ..none() });
         assert!(war.acting().vy > 0.0);
         run(&mut war, 9, none());
-        assert!(war.acting().vy < 0.0, "pulou de novo ao tocar o chão");
+        assert!(war.resting() && war.acting().vy == 0.0, "pediu cedo demais: ainda está se ajeitando");
+        run(&mut war, 60, none());
+        assert!(war.acting().grounded, "e o pedido velho não vale mais");
         // longe do chão e muito tempo depois da beirada: nada
         let mut war = flat();
         war.fighters[0].y = 60.0;
@@ -2495,6 +2503,42 @@ mod tests {
         run(&mut war, 20, none());
         war.step(Input { jump: true, ..none() });
         assert!(war.acting().vy > 0.0);
+    }
+
+    #[test]
+    fn a_jump_asks_for_a_pause_and_a_small_step_does_not() {
+        let mut war = flat();
+        war.step(Input { jump: true, ..none() });
+        while !war.acting().grounded {
+            war.step(none());
+        }
+        // não anda, mas vira e mira
+        let (x, aim) = (war.acting().x, war.acting().aim);
+        run(&mut war, 20, Input { left: true, up: true, ..none() });
+        assert!(war.resting() && war.acting().x == x && war.acting().dir < 0.0 && war.acting().aim > aim);
+        // pulo pedido no fim da pausa sai assim que ela acaba
+        war.step(Input { hop: true, ..none() });
+        assert!(war.acting().grounded);
+        run(&mut war, 12, none());
+        assert!(!war.acting().grounded);
+        // descer um degrau andando não para ninguém
+        let mut war = flat();
+        war.world.land = Land::empty(W, H);
+        war.world.land.rect(0, 200, 90, 60, 1);
+        war.world.land.rect(90, 215, 300, 45, 1);
+        run(&mut war, 130, Input { right: true, ..none() });
+        assert!(war.acting().y == 215.0 && war.acting().x > 105.0, "{}", war.acting().x);
+        // pular sem parar quase não compensa
+        let far = |jump: bool| {
+            let mut war = flat();
+            for _ in 0..400 {
+                // um toque por pulo (dois seguidos dão o mortal)
+                let press = jump && war.acting().grounded && !war.prev.jump;
+                war.step(Input { right: true, jump: press, ..none() });
+            }
+            war.acting().x - 60.0
+        };
+        assert!(far(true) > far(false) && far(true) < far(false) * 1.4, "{} {}", far(true), far(false));
     }
 
     #[test]
@@ -2515,7 +2559,7 @@ mod tests {
         let (still, x) = shot(none());
         let (ran, far) = shot(Input { right: true, ..none() });
         assert_eq!(x, 60.0);
-        assert!(far > 150.0 && ran <= moves::RETREAT_MS + 100, "{far} {ran}");
+        assert!(far > 140.0 && ran <= moves::RETREAT_MS + 100, "{far} {ran}");
         assert!(still + 300 < ran, "parado, a vez acaba com o tiro: {still} {ran}");
         // quem se machucou não foge
         let mut war = flat();

@@ -79,7 +79,7 @@ pub struct Look {
 pub const DUEL_VERSION: u8 = 2;
 
 /// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
-pub const WAR_VERSION: u8 = 8;
+pub const WAR_VERSION: u8 = 9;
 
 /// Convite para a guerra: o mapa e o sorteio dele (os dois PCs geram o mesmo terreno), as regras e
 /// os nomes do time de quem chamou.

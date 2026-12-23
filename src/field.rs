@@ -12,7 +12,7 @@ use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
 use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
-use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
+use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, REST_MS, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
@@ -868,6 +868,9 @@ fn pose(war: &War, i: usize, f: &Fighter) -> (Action, u64) {
     } else if !f.grounded {
         // subindo, de pernas recolhidas
         (if f.vy < 0.0 { Action::Leap } else { Action::Fall }, CROUCH_MS + war.now)
+    } else if i == war.active && war.resting() {
+        // o agachadinho dura a pausa toda
+        (Action::Land, (war.now - f.landed_at) * LAND_MS / REST_MS)
     } else if !f.walking && f.landed_at > 0 && war.now < f.landed_at + LAND_MS {
         (Action::Land, war.now - f.landed_at)
     } else if f.walking {

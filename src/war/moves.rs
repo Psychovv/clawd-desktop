@@ -3,7 +3,10 @@
 
 use super::{Fighter, Fx, Input, War, Weapon, DT, HALF, JUMP_VX, JUMP_VY, STEP_MS};
 
-const WALK: f32 = 42.0;
+const WALK: f32 = 30.0;
+/// Caiu de um pulo: se ajeita antes de andar ou pular de novo. Sem isto, pular sem parar é o jeito
+/// mais rápido de ir a qualquer lugar.
+pub(crate) const REST_MS: u64 = 500;
 /// Segundos para pegar o passo e para parar.
 const PICKUP: f32 = 0.1;
 const BRAKE: f32 = 0.06;
@@ -17,9 +20,9 @@ pub(crate) const FLIP_VX: f32 = 24.0;
 pub(crate) const FLIP_VY: f32 = 190.0;
 /// Até quando o segundo Enter vira mortal (ms).
 const FLIP_MS: u64 = 250;
-/// Acabou de sair da beirada: ainda dá para pular. Apertou um pouco antes de cair: pula ao tocar o chão.
+/// Acabou de sair da beirada: ainda dá para pular. Apertou um pouco antes de poder: pula assim que der.
 const LATE_MS: u64 = 80;
-const EARLY_MS: u64 = 120;
+const EARLY_MS: u64 = 250;
 /// Depois do tiro, quanto dá para fugir, e quanto tempo parado encerra a fuga.
 pub(super) const RETREAT_MS: u64 = 3000;
 const LINGER_MS: u64 = 500;
@@ -41,10 +44,12 @@ pub(super) struct Gait {
     turn_until: u64,
     /// Última vez no chão, se não foi um pulo que tirou de lá.
     floor_at: Option<u64>,
-    /// Pulo pedido no ar.
+    /// Pulo pedido no ar ou se ajeitando.
     wish: Option<(u64, Hop)>,
     /// O pulo para a frente que ainda pode virar mortal: quando e de onde.
     front: Option<(u64, f32, f32)>,
+    /// Saiu do chão pulando.
+    hopped: bool,
     /// Última vez que ele se mexeu na fuga.
     moved_at: u64,
 }
@@ -84,6 +89,12 @@ impl War {
         self.can_flee() && self.now < self.gait.moved_at + LINGER_MS
     }
 
+    /// Acabou de cair de um pulo e ainda está se ajeitando? (Mirar e atirar pode.)
+    pub fn resting(&self) -> bool {
+        let f = self.acting();
+        self.gait.hopped && f.grounded && self.now < f.landed_at + REST_MS
+    }
+
     /// Andar e pular de quem está jogando.
     pub(super) fn steer(&mut self, input: Input) {
         if let Some(left) = self.drill {
@@ -107,9 +118,20 @@ impl War {
             self.rope = None;
             return;
         }
+        let resting = self.resting();
         let f = &mut self.fighters[self.active];
         f.walking = false;
+        if resting {
+            if input.left != input.right {
+                f.dir = if input.right { 1.0 } else { -1.0 };
+            }
+            if let Some(hop) = ask {
+                self.gait.wish = Some((now, hop));
+            }
+            return;
+        }
         if f.grounded {
+            self.gait.hopped = false;
             self.gait.floor_at = Some(now);
             self.gait.front = None;
             let early = self.gait.wish.take().filter(|w| now <= w.0 + EARLY_MS).map(|w| w.1);
@@ -137,7 +159,7 @@ impl War {
         (f.vx, f.vy) = if hop == Hop::Front { (JUMP_VX * f.dir, -JUMP_VY) } else { (0.0, -HOP_VY) };
         f.grounded = false;
         let (x, y) = (f.x, f.y);
-        self.gait = Gait { front: (hop == Hop::Front).then_some((self.now, x, y)), moved_at: self.gait.moved_at, ..Gait::default() };
+        self.gait = Gait { front: (hop == Hop::Front).then_some((self.now, x, y)), hopped: true, moved_at: self.gait.moved_at, ..Gait::default() };
         self.effect(Fx::Dust, x, y);
     }
 

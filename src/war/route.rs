@@ -5,8 +5,9 @@ use crate::warpath::{Paths, NONE};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-/// Quanto demora cada jeito de ir, em milésimos: andar um pixel, pular, mortal.
-const COST: [u32; 6] = [26, 26, 1000, 1000, 1500, 1500];
+/// Quanto demora cada jeito de ir, em milésimos: andar um pixel, pular, mortal (com a
+/// pausa de quem cai).
+const COST: [u32; 6] = [36, 36, 1500, 1500, 2000, 2000];
 /// Longe assim de uma mina ninguém passa.
 const SCARY: f32 = 17.0;
 /// Pulando há mais tempo que isso (passos), deu errado.

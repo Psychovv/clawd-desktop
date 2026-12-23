@@ -427,6 +427,8 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 
 - Um toque em A ou D só vira o Clawd; segurando, ele pega o passo. Ladeira é mais devagar.
 - Encostado num degrau, o pulo guarda o embalo e sobe.
+- Caiu de um pulo ou de um mortal, ele leva **meio segundo para se ajeitar** (dá para virar, mirar e atirar). Para ir
+  longe depressa, use a corda, o jato ou o teleporte.
 - Depois do tiro você tem **3 segundos para fugir** (se ficar parado, a vez passa logo). Quem se machucou não foge.
 - Na mira ficam marcados o ângulo e a força do último tiro daquele Clawd, para corrigir em cima dele.
 
