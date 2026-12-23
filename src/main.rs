@@ -45,6 +45,7 @@ mod update;
 mod war;
 mod warmap;
 mod warnet;
+mod warpath;
 #[cfg(windows)]
 mod win;
 

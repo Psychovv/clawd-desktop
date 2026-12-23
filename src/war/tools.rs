@@ -56,7 +56,7 @@ impl War {
     }
 
     pub(super) fn build(&mut self, x: f32, y: f32) {
-        self.dig(q(x), q(y), -1.0);
+        self.dig(q(x), q(y), super::wild::WALL);
         self.effect(Fx::Puff, x, y);
     }
 

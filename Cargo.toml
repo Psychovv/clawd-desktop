@@ -46,3 +46,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# os testes jogam partidas inteiras: sem otimizar, demoram minutos
+[profile.test]
+opt-level = 2

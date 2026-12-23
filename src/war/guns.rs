@@ -157,28 +157,6 @@ impl Bot {
         }
         best
     }
-
-    /// A água vem aí: o lugar mais perto, andando, que fica fora dela.
-    pub(super) fn refuge(&self, war: &War) -> Option<f32> {
-        let (me, line) = (war.acting(), war.tide_mark()?);
-        if me.y < line {
-            return None;
-        }
-        let climb = |dir: f32| {
-            let (mut x, mut y) = (me.x, me.y);
-            for n in 1..200 {
-                (x, y) = super::step_along(&war.world, x, y, dir)?;
-                if !war.world.support(x, y) {
-                    return None;
-                }
-                if y < line - 2.0 {
-                    return Some((n, x + dir * 4.0));
-                }
-            }
-            None
-        };
-        [-1.0, 1.0].into_iter().filter_map(climb).min_by_key(|c| c.0).map(|c| c.1)
-    }
 }
 
 /// Mira devagar (com Shift) ou no passo normal.

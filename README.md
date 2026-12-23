@@ -374,14 +374,20 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 
 | Mapa | O que muda |
 | --- | --- |
-| **Ilhas** | praia, coqueiros, pontes e ilhotas |
-| **Caverna** | tem teto (sem ataque aéreo) e quase não venta |
-| **Neve** | gelo: quem é jogado escorrega longe |
-| **Deserto** | muito vento e areia movediça embaixo |
-| **Lua** | metade da gravidade e nenhum vento |
-| **Queijo** | cheio de buracos, num mar de molho |
-| **Escritório** | mesas, monitores e estantes, com café embaixo |
-| **Vulcão** | a lava começa a subir no turno 10 (nos outros, é no 16) |
+| **Ilhas** | praia, coqueiros, pontes de corda e ilhotas; num canal tem um **barco que sobe com a maré**, levando quem estiver em cima |
+| **Caverna** | tem teto (sem ataque aéreo) e quase não venta; uma rampa liga os dois andares e as **estalactites caem** quando algo explode perto (25 de dano) |
+| **Neve** | gelo: quem é jogado escorrega longe. Tem cavernas, e explosão no alto do morro vira **avalanche** |
+| **Deserto** | muito vento, areia movediça embaixo, pirâmide com corredores e **cactos que espetam** (8 de dano) |
+| **Lua** | metade da gravidade e nenhum vento. O **foguete** decola se levar uma explosão, e cai explodindo |
+| **Queijo** | túneis atravessam cada fatia, num mar de molho |
+| **Escritório** | mesas, gavetas abertas e estantes, com café embaixo; a cada 3 vezes a **impressora cospe uma folha** que vira degrau |
+| **Vulcão** | **entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
+
+![Erupção, avalanche, estalactite, foguete, folha da impressora e barco](docs/guerra-surpresas.png)
+
+- Ninguém nasce preso, e os dois times começam mais ou menos na mesma altura.
+- Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Degraus em zigue-zague levam a algumas das
+  ilhotas e prateleiras; para as outras, corda, mochila ou teleporte.
 
 | Tecla | O quê |
 | --- | --- |
@@ -703,9 +709,10 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sound.rs` | Os sons, gerados na hora (WAV) |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
-| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`) e o mapa do dia (`daily`) |
+| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`) e o mapa do dia (`daily`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
+| `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
