@@ -173,7 +173,8 @@ impl Map {
     /// Largura e altura.
     pub fn size(self) -> (i32, i32) {
         match self {
-            Map::Park | Map::Jungle => (2400, 720),
+            Map::Park => (2400, 720),
+            Map::Jungle => (1900, 600),
             Map::Volcano => (1600, 520),
             Map::Snow | Map::Moon => (1280, 440),
             Map::Cheese => (1200, 440),

@@ -6,13 +6,13 @@ use super::pen::{curve, even, Pen};
 use super::{Dice, Land, Rail, Spot, BACK, BARK, CANOPY, DARK, DESK, FALLS, FOLIAGE, GOLD, GROUND, HOLLOW, ICE, LAMP, METAL, PANE, PAPER, PLANKS, RED, RUIN, STEEL, STONE, TEMPLE, VINE, WOOD};
 
 /// Os rios entre uma terra e outra.
-const RIVERS: [(i32, i32); 2] = [(846, 934), (1498, 1592)];
+const RIVERS: [(i32, i32); 2] = [(707, 785), (1256, 1340)];
 /// Os andares da pirâmide.
 const TIERS: i32 = 9;
 const TIER: i32 = 36;
 /// O meio da pirâmide e o da árvore.
-const TEMPLE_X: i32 = 425;
-const TREE_X: i32 = 1212;
+const TEMPLE_X: i32 = 340;
+const TREE_X: i32 = 1020;
 /// A cobra: a altura dela do chão e quantos pixels anda por segundo.
 const BELLY: i32 = 13;
 const SLITHER: f32 = 330.0;
@@ -23,14 +23,14 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     let h = land.h;
     let base = h - d.int(118, 134);
     let root = h - d.int(118, 142);
-    b.skyline(land, &[(16, 56), (74, h - base), (770, h - base), (806, 104), (RIVERS[0].0, 44)], true, d);
-    b.skyline(land, &[(RIVERS[0].1, 44), (984, h - root - 6), (1100, h - root + 12), (1320, h - root + 12), (1444, h - root - 4), (RIVERS[1].0, 44)], true, d);
-    let (left, right) = (d.int(366, 402), d.int(420, 456));
-    let dip = d.int(292, 312);
-    let hills = [(RIVERS[1].1, 60), (1628, 262), (1682, left - 14), (1776, left), (1862, dip + 30), (1930, dip), (2050, dip + 26), (2160, right), (2284, right - 10), (2342, 250), (2388, 60)];
+    b.skyline(land, &[(14, 56), (56, h - base), (640, h - base), (670, 104), (RIVERS[0].0, 44)], true, d);
+    b.skyline(land, &[(RIVERS[0].1, 44), (826, h - root - 6), (922, h - root + 12), (1118, h - root + 12), (1214, h - root - 4), (RIVERS[1].0, 44)], true, d);
+    let (left, right) = (d.int(326, 354), d.int(366, 394));
+    let dip = d.int(284, 300);
+    let hills = [(RIVERS[1].1, 60), (1362, 240), (1398, left - 14), (1456, left), (1520, dip + 24), (1564, dip), (1668, dip + 22), (1742, right), (1816, right - 10), (1856, 230), (1888, 60)];
     b.skyline(land, &hills, true, d);
     let mut p = Pen { land, b };
-    p.flat(104, 746, base);
+    p.flat(64, 612, base);
     let upper = d.rng.chance(0.65);
     grottos(&mut p, d);
     plateau(&mut p, d, h - dip);
@@ -39,8 +39,8 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     bridges(&mut p, base);
     furnish(&mut p, d, base);
     p.land.rail = lair(&p, upper);
-    p.spot(Spot::Portal, 424, h - 86);
-    p.spot(Spot::Portal, 2216, 330);
+    p.spot(Spot::Portal, TEMPLE_X, h - 86);
+    p.spot(Spot::Portal, 1770, 262);
 }
 
 /// Traço grosso de qualquer material, com a beirada irregular.
@@ -85,32 +85,32 @@ fn rungs(p: &mut Pen, x: i32, w: i32, top: i32) {
 fn grottos(p: &mut Pen, d: &mut Dice) {
     let mut y = |a: i32| a + d.int(-6, 6);
     // debaixo da pirâmide e das raízes
-    p.burrow(&[(18, 684, 15), (120, y(666), 19), (260, y(660), 21), (424, y(658), 27), (600, y(660), 21), (740, y(666), 19), (RIVERS[0].0, 684, 15)]);
-    p.burrow(&[(RIVERS[0].1, 684, 15), (1010, y(664), 20), (1110, y(652), 23), (TREE_X, y(654), 31), (1320, y(652), 23), (1420, y(664), 20), (RIVERS[1].0, 684, 15)]);
+    p.burrow(&[(18, 564, 15), (100, y(546), 19), (210, y(540), 21), (340, y(538), 27), (480, y(540), 21), (610, y(546), 19), (RIVERS[0].0, 564, 15)]);
+    p.burrow(&[(RIVERS[0].1, 564, 15), (850, y(544), 20), (935, y(532), 23), (TREE_X, y(534), 31), (1105, y(532), 23), (1190, y(544), 20), (RIVERS[1].0, 564, 15)]);
     // o planalto tem dois andares, ligados por dois poços
-    let up = [(1604, 508, 19), (1680, y(486), 20), (1764, y(470), 26), (1880, y(486), 34), (2010, y(476), 29), (2120, y(448), 22), (2220, y(430), 27), (2356, 486, 18)];
+    let up = [(1348, 392, 19), (1401, y(374), 20), (1459, y(362), 25), (1539, y(372), 30), (1628, y(364), 27), (1704, y(338), 22), (1773, y(322), 26), (1867, 370, 18)];
     p.burrow(&up);
-    p.burrow(&[(RIVERS[1].1, 676, 16), (1700, y(652), 20), (1840, y(644), 28), (1980, y(634), 35), (2120, y(640), 28), (2260, y(650), 20), (2390, 676, 16)]);
-    p.burrow(&[(1902, 510, 14), (1874, 560, 13), (1852, 624, 14)]);
-    p.burrow(&[(2150, 450, 14), (2184, 520, 13), (2146, 616, 14)]);
+    p.burrow(&[(RIVERS[1].1, 556, 16), (1414, y(532), 20), (1511, y(526), 26), (1608, y(518), 32), (1704, y(522), 27), (1801, y(530), 20), (1890, 556, 16)]);
+    p.burrow(&[(1554, 392, 14), (1532, 440, 13), (1514, 506, 14)]);
+    p.burrow(&[(1728, 340, 14), (1756, 410, 13), (1726, 502, 14)]);
     // a claraboia, ao lado do avião
-    p.burrow(&[(2082, 452, 14), (2070, 414, 13), (2064, 372, 14)]);
+    p.burrow(&[(1700, 340, 14), (1692, 300, 13), (1688, 258, 14)]);
 }
 
 /// Cristais na gruta, a nascente e a cachoeira, e o avião.
 fn plateau(p: &mut Pen, d: &mut Dice, dip: i32) {
-    for (x, tall) in [(1916, 15), (1930, 24), (1945, 13), (2056, 19), (2070, 11), (2236, 14)] {
-        if let Some(y) = p.floor(x, 600) {
+    for (x, tall) in [(1566, 15), (1580, 24), (1595, 13), (1664, 19), (1678, 11), (1788, 14)] {
+        if let Some(y) = p.floor(x, 486) {
             p.peak(x, y - tall, 5, tall + 2, ICE);
         }
     }
-    for (x, tall) in [(1888, 14), (1904, 20), (2250, 12)] {
-        if let Some(y) = p.floor(x, 440) {
+    for (x, tall) in [(1590, 14), (1606, 20), (1800, 12)] {
+        if let Some(y) = p.floor(x, 330) {
             p.peak(x, y - tall, 5, tall + 2, ICE);
         }
     }
     // (e os que descem do teto)
-    for (x, from, tall) in [(1968, 640, 20), (1990, 640, 13), (1850, 480, 15), (2190, 430, 13)] {
+    for (x, from, tall) in [(1602, 522, 20), (1622, 522, 13), (1500, 368, 15), (1780, 322, 13)] {
         let roof = (0..80).map(|k| from - k).find(|&y| p.land.at(p.b.x(x), y));
         for k in 0..roof.map_or(0, |_| tall) {
             let half = 4 - 4 * k / tall;
@@ -118,18 +118,18 @@ fn plateau(p: &mut Pen, d: &mut Dice, dip: i32) {
         }
     }
     // a água sai da gruta de cima e despenca no rio
-    let mouth = p.floor(1614, 480).unwrap_or(520);
-    for x in 1580..1606 {
-        let from = mouth - 2 + (1606 - x) * (1606 - x) / 60;
+    let mouth = p.floor(1360, 366).unwrap_or(406);
+    for x in 1328..1354 {
+        let from = mouth - 2 + (1354 - x) * (1354 - x) / 60;
         p.back(x, from, 1, p.land.h - from, FALLS);
     }
-    for x in 1600..1680 {
-        if let Some(y) = p.floor(x, 480).filter(|y| *y < 560) {
+    for x in 1348..1404 {
+        if let Some(y) = p.floor(x, 366).filter(|y| *y < 446) {
             p.land.back_only(p.b.x(x), y - 3, 1, 3, FALLS);
             p.back(x, y - 3, 1, 3, FALLS);
         }
     }
-    plane(p, d.int(1948, 1964), dip);
+    plane(p, d.int(1576, 1588), dip);
 }
 
 /// O avião enfiado de bico no morro: dá para entrar pela fuselagem rasgada.
@@ -170,10 +170,10 @@ fn plane(p: &mut Pen, x: i32, dip: i32) {
 }
 
 /// As tochas e as caras entalhadas, contando do meio da pirâmide e do chão.
-const TORCHES: [(i32, i32); 9] = [(-300, 30), (-196, 34), (-80, 34), (24, 34), (130, 34), (300, 30), (-160, 146), (0, 146), (100, 146)];
-const FACES: [(i32, i32); 5] = [(-250, 30), (-30, 34), (76, 34), (-84, 146), (52, 146)];
+const TORCHES: [(i32, i32); 9] = [(-250, 30), (-158, 34), (-66, 34), (20, 34), (92, 34), (250, 30), (-142, 146), (0, 146), (84, 146)];
+const FACES: [(i32, i32); 5] = [(-206, 30), (-26, 34), (60, 34), (-34, 146), (46, 146)];
 /// Onde fica o pé do ídolo, na mesma conta.
-const ALTAR: (i32, i32) = (-130, 121);
+const ALTAR: (i32, i32) = (-112, 121);
 
 /// Quanto cada tocha e cada cara estão longe do ídolo (com a pedra rolando para a direita).
 pub fn torches() -> [(i32, i32); 9] {
@@ -187,7 +187,7 @@ pub fn faces() -> [(i32, i32); 5] {
 /// A pirâmide: por fora se sobe pelos degraus; por dentro, do porão ao santuário.
 fn temple(p: &mut Pen, base: i32) {
     let c = TEMPLE_X;
-    let half = |k: i32| 300 - k * 31;
+    let half = |k: i32| 246 - k * 24;
     for k in 0..TIERS {
         let y = base - TIER * (k + 1);
         p.rect(c - half(k), y, 2 * half(k), TIER + 1, TEMPLE);
@@ -222,28 +222,28 @@ fn temple(p: &mut Pen, base: i32) {
     p.peak(c, top - 92, 26, 30, GOLD);
     // o porão, de porta a porta; a sala do ídolo; e a do tesouro
     let room = |p: &mut Pen, x: i32, y: i32, w: i32, tall: i32| hollow(p, x, up(y), w, tall, RUIN);
-    room(p, c - 224, 44, 446, 40);
-    room(p, c - 330, 36, 120, 32);
-    room(p, c + 210, 36, 122, 32);
-    room(p, c - 190, 160, 372, 54);
-    for (x, w) in [(c - 176, 30), (c - 104, 84), (c + 30, 70)] {
+    room(p, c - 180, 44, 358, 40);
+    room(p, c - 280, 36, 110, 32);
+    room(p, c + 168, 36, 112, 32);
+    room(p, c - 154, 160, 300, 54);
+    for (x, w) in [(c - 144, 16), (c - 86, 70), (c + 24, 56)] {
         // teto em degraus
         room(p, x, 166, w, 8);
     }
     room(p, c - 64, 262, 130, 54);
     // poços: do santuário ao tesouro, dele ao ídolo, do ídolo ao porão e do porão à gruta
     room(p, c - 11, 324, 24, 66);
-    room(p, c - 93, 214, 30, 60);
-    room(p, c - 93, 246, 32, 38);
-    room(p, c + 140, 108, 30, 70);
-    let deep = (base + 10..base + 90).find(|&y| p.land.mat(p.b.x(c - 247), y) == BACK).unwrap_or(base + 60);
-    room(p, c - 260, 8, 26, deep - base + 12);
+    room(p, c - 86, 214, 30, 60);
+    room(p, c - 86, 246, 32, 38);
+    room(p, c + 112, 108, 30, 70);
+    let deep = (base + 10..base + 90).find(|&y| p.land.mat(p.b.x(c - 193), y) == BACK).unwrap_or(base + 60);
+    room(p, c - 206, 8, 26, deep - base + 12);
     for (x, y) in [(c - 11, 304), (c + 1, 282),] {
         p.rect(x, up(y), 13, 3, STONE);
     }
-    rungs(p, c - 260, 26, base + 14);
-    rungs(p, c + 140, 30, up(88));
-    rungs(p, c - 93, 30, up(196));
+    rungs(p, c - 206, 26, base + 14);
+    rungs(p, c + 112, 30, up(88));
+    rungs(p, c - 86, 30, up(196));
     // um monte de moedas
     for x in -44..=44 {
         let tall = 13 - x * x / 140;
@@ -260,7 +260,7 @@ fn temple(p: &mut Pen, base: i32) {
     p.rect(altar - 13, floor - 15, 26, 3, STONE);
     p.rect(altar - 16, up(186), 32, 28, RUIN);
     p.land.spots.push((Spot::Idol, p.b.x(altar), floor - 15));
-    p.land.spots.push((Spot::Hatch, p.b.x(c + 155), up(186) + 30));
+    p.land.spots.push((Spot::Hatch, p.b.x(c + 127), up(186) + 30));
     // tochas e caras entalhadas
     for (x, y) in TORCHES {
         p.rect(c + x, up(y), 2, 6, WOOD);
@@ -278,16 +278,16 @@ fn temple(p: &mut Pen, base: i32) {
 /// A árvore gigante, oca de cima a baixo.
 fn tree(p: &mut Pen, d: &mut Dice, root: i32) {
     let c = TREE_X;
-    let top = 150;
+    let top = 122;
     // galhos primeiro, para o tronco nascer por cima deles
-    let mut lean = || d.int(-10, 10);
+    let mut lean = || d.int(-7, 7);
     let limbs = [
-        [(c - 30, 344, 16), (c - 130, 316 + lean(), 12), (c - 250, 250, 6)],
-        [(c + 30, 316, 16), (c + 140, 280 + lean(), 12), (c + 282, 210, 6)],
-        [(c - 30, 236, 16), (c - 110, 190 + lean(), 13), (c - 200, 130, 8)],
-        [(c + 30, 216, 16), (c + 100, 170 + lean(), 13), (c + 190, 116, 8)],
-        [(c - 34, 452, 13), (c - 120, 432 + lean(), 10), (c - 214, 404, 5)],
-        [(c + 34, 444, 13), (c + 130, 414 + lean(), 10), (c + 236, 380, 5)],
+        [(c - 30, 276, 15), (c - 109, 254 + lean(), 11), (c - 210, 201, 6)],
+        [(c + 30, 254, 15), (c + 118, 225 + lean(), 11), (c + 237, 170, 6)],
+        [(c - 30, 190, 15), (c - 92, 154 + lean(), 12), (c - 168, 107, 7)],
+        [(c + 30, 174, 15), (c + 84, 138 + lean(), 12), (c + 160, 96, 7)],
+        [(c - 34, 361, 12), (c - 101, 345 + lean(), 9), (c - 180, 323, 5)],
+        [(c + 34, 355, 12), (c + 109, 331 + lean(), 9), (c + 198, 304, 5)],
     ];
     for dots in &limbs {
         stroke(p, dots, 2.0, BARK);
@@ -297,28 +297,28 @@ fn tree(p: &mut Pen, d: &mut Dice, root: i32) {
         let k = (y - top) as f32 / (low - top) as f32;
         let k6 = k * k * k * k * k * k;
         let up = (1.0 - k) * (1.0 - k) * (1.0 - k) * (1.0 - k);
-        let half = 60 + (k6 * 96.0) as i32 + (up * 30.0) as i32;
+        let half = 60 + (k6 * 80.0) as i32 + (up * 30.0) as i32;
         let half = half + (3.0 * p.b.grain(c + 90, y)) as i32;
         p.rect(c - half, y, 2 * half, 1, BARK);
     }
     // raízes
-    for (dx, r) in [(-150, 8), (-104, 11), (104, 11), (150, 8)] {
-        stroke(p, &[(c + dx * 5 / 8, low - 40, r + 2), (c + dx * 7 / 8, low - 14, r), (c + dx + dx.signum() * 34, low + 6, 5)], 2.0, BARK);
+    for (dx, r) in [(-126, 8), (-88, 11), (88, 11), (126, 8)] {
+        stroke(p, &[(c + dx * 5 / 8, low - 40, r + 2), (c + dx * 7 / 8, low - 14, r), (c + dx + dx.signum() * 28, low + 6, 5)], 2.0, BARK);
     }
     // a copa: um monte de tufos
-    let puffs = [(-280, 206, 42), (-226, 124, 52), (-150, 92, 54), (-70, 72, 56), (20, 66, 58), (110, 76, 56), (196, 100, 52), (292, 178, 44), (-222, 392, 26), (246, 366, 28)];
+    let puffs = [(-235, 167, 36), (-190, 102, 44), (-126, 77, 46), (-59, 61, 48), (17, 56, 49), (92, 64, 48), (165, 83, 44), (245, 144, 37), (-186, 314, 22), (207, 293, 24)];
     for (dx, y, r) in puffs {
         let (x, y) = (c + dx + d.int(-6, 6), y + d.int(-5, 5));
         stroke(p, &[(x - r * 2 / 3, y + r / 5, r * 2 / 3), (x, y - r / 6, r * 4 / 5), (x + r * 2 / 3, y + r / 5, r * 2 / 3)], 7.0, CANOPY);
     }
-    stroke(p, &[(c - 206, 124, 20), (c - 90, 128, 28), (c + 90, 128, 28), (c + 206, 124, 20)], 7.0, CANOPY);
+    stroke(p, &[(c - 173, 102, 18), (c - 76, 105, 25), (c + 76, 105, 25), (c + 173, 102, 18)], 7.0, CANOPY);
     // dentro dela, um caminho de folhas
-    within(p, &[(c - 236, 126, 17), (c - 150, 104, 20), (c - 50, 96, 21), (c + 60, 96, 21), (c + 150, 104, 20), (c + 204, 112, 16)], 5.0, CANOPY, FOLIAGE);
-    p.rect(c - 34, 96, 26, 66, FOLIAGE);
-    p.rect(c - 160, 118, 320, 4, CANOPY);
-    p.rect(c - 34, 118, 26, 4, FOLIAGE);
+    within(p, &[(c - 198, 103, 15), (c - 126, 84, 18), (c - 42, 78, 19), (c + 50, 78, 19), (c + 126, 84, 18), (c + 171, 92, 15)], 5.0, CANOPY, FOLIAGE);
+    p.rect(c - 34, 78, 26, 56, FOLIAGE);
+    p.rect(c - 134, 97, 268, 4, CANOPY);
+    p.rect(c - 34, 97, 26, 4, FOLIAGE);
     // o oco, com um degrau de cada lado
-    for y in 162..low - 26 {
+    for y in 132..low - 26 {
         let half = if y > low - 90 { 46 } else { 34 };
         for x in c - half..c + half {
             let x = p.b.x(x);
@@ -327,9 +327,9 @@ fn tree(p: &mut Pen, d: &mut Dice, root: i32) {
             }
         }
     }
-    for (k, up) in (20..low - 122).step_by(20).enumerate() {
+    for (k, up) in (20..low - 101).step_by(20).enumerate() {
         let y = low - up;
-        let (left, narrow) = (k % 2 == 0, y < 182);
+        let (left, narrow) = (k % 2 == 0, y < 152);
         // os últimos cabem no buraco que dá na copa
         let (x, w) = if narrow { (if left { -34 } else { -20 }, 12) } else { (if left { -34 } else { 8 }, 26) };
         p.rect(c + x, y, w, 4, WOOD);
@@ -339,30 +339,30 @@ fn tree(p: &mut Pen, d: &mut Dice, root: i32) {
         }
     }
     // varandas
-    for (x, y) in [(-112, 400), (34, 290), (34, 412), (-112, 284), (-94, 178), (28, 162)] {
+    for (x, y) in [(-112, 320), (34, 233), (34, 329), (-112, 228), (-94, 144), (28, 132)] {
         let x = c + x;
         hollow(p, x, y, 80, 28, HOLLOW);
         p.rect(x, y + 28, 80, 4, WOOD);
     }
     // o salão das raízes, de fora a fora, e o buraco que desce para a gruta
-    hollow(p, c - 200, low - 34, 400, 34, HOLLOW);
-    p.rect(c - 190, low, 380, 5, BARK);
+    hollow(p, c - 170, low - 34, 340, 34, HOLLOW);
+    p.rect(c - 160, low, 320, 5, BARK);
     p.rect(c - 14, low - 4, 30, 66, HOLLOW);
     rungs(p, c - 14, 30, low + 16);
-    for x in [-98, 96] {
+    for x in [-86, 84] {
         p.rect(c + x, low - 34, 3, 6, STEEL);
         p.rect(c + x - 1, low - 28, 5, 4, LAMP);
     }
     // as casinhas
-    for (dx, y) in [(-190, 268), (150, 244), (-170, 404), (120, 392)] {
+    for (dx, y) in [(-166, 214), (122, 194), (-150, 322), (98, 312)] {
         house(p, c + dx, y);
     }
     // cipós da copa
     for i in 0..15 {
-        let x = c - 300 + i * 43 + d.int(-14, 14);
-        let from = (60..300).rev().find(|&y| p.land.mat(p.b.x(x), y) == CANOPY);
-        let long = d.int(34, 120);
-        let Some(y) = from.filter(|_| (x - c).abs() > 110) else { continue };
+        let x = c - 252 + i * 36 + d.int(-14, 14);
+        let from = (50..240).rev().find(|&y| p.land.mat(p.b.x(x), y) == CANOPY);
+        let long = d.int(28, 96);
+        let Some(y) = from.filter(|_| (x - c).abs() > 96) else { continue };
         p.back(x, y, 1, long, VINE);
         for k in (6..long).step_by(9) {
             p.back(x - 1 + k % 2, y + k, 2, 2, FOLIAGE);
@@ -388,10 +388,10 @@ fn bridges(p: &mut Pen, base: i32) {
     let c = TEMPLE_X;
     let end = |p: &Pen, x: i32, from: i32| p.floor(x, from).map(|y| (x, y));
     let list = [
-        (Some((c + 48, base - TIER * TIERS + 1)), end(p, TREE_X - 300, 140)),
-        (end(p, TREE_X + 316, 110), end(p, 1690, 200)),
-        (end(p, 782, 500), end(p, 976, 500)),
-        (end(p, 1452, 500), Some((1612, 530))),
+        (Some((c + 48, base - TIER * TIERS + 1)), end(p, TREE_X - 252, 114)),
+        (end(p, TREE_X + 264, 90), end(p, 1408, 150)),
+        (end(p, 643, 380), end(p, 820, 380)),
+        (end(p, 1220, 380), Some((1360, 414))),
     ];
     for (a, b) in list {
         if let (Some(a), Some(b)) = (a, b) {
@@ -411,10 +411,10 @@ fn bridges(p: &mut Pen, base: i32) {
 
 /// Cabeças de pedra, palmeiras, samambaias e os cogumelos que jogam para o alto.
 fn furnish(p: &mut Pen, d: &mut Dice, base: i32) {
-    let x = 776;
+    let x = TEMPLE_X + 297;
     let y = base;
-    p.rect(740, y, 64, 16, GROUND);
-    p.rect(804, y + 7, 12, 14, GROUND);
+    p.rect(x - 36, y, 62, 16, GROUND);
+    p.rect(x + 26, y + 7, 12, 14, GROUND);
     p.rect(x - 20, y - 46, 41, 52, STONE);
     p.rect(x - 24, y - 50, 49, 9, STONE);
     for s in [-1, 1] {
@@ -428,24 +428,24 @@ fn furnish(p: &mut Pen, d: &mut Dice, base: i32) {
         p.rect(x - 17 + k * 8, y - 17, 5, 3, PAPER);
     }
     p.rect(x - 24, y - 41, 6, 12, CANOPY);
-    for (x, lean) in [(54, -8), (1010, -10), (1430, 10), (1742, -8), (2196, 8), (2262, 12), (1838, -6)] {
+    for (x, lean) in [(40, -8), (846, -10), (1198, 10), (1436, -8), (1762, 6)] {
         let x = x + d.int(-8, 8);
-        if let Some(y) = p.floor(x, 200).filter(|&y| p.land.mat(p.b.x(x), y + 4) == GROUND) {
+        if let Some(y) = p.floor(x, 130).filter(|&y| p.land.mat(p.b.x(x), y + 4) == GROUND) {
             palm(p, x, y, d.int(30, 42), lean);
         }
     }
-    for _ in 0..46 {
-        let x = d.int(30, 2370);
-        let Some(y) = p.floor(x, [180, 440, 630][d.int(0, 2) as usize]) else { continue };
+    for _ in 0..36 {
+        let x = d.int(30, p.land.w - 30);
+        let Some(y) = p.floor(x, [130, 330, 512][d.int(0, 2) as usize]) else { continue };
         if p.land.mat(p.b.x(x), y) == GROUND {
             fern(p, x, y, d.int(4, 9));
         }
     }
-    for (x, from) in [(996, 480), (1416, 480), (1720, 220), (2296, 200), (2020, 600), (TREE_X - 60, 20)] {
+    for (x, from) in [(836, 380), (1204, 380), (1470, 150), (1806, 110), (1640, 490), (TREE_X - 50, 16)] {
         p.spot(Spot::Spring, x, from);
     }
     // onde a cobra cospe quem engoliu
-    for (x, from) in [(1430, 480), (756, 480), (92, 480)] {
+    for (x, from) in [(1212, 380), (617, 380), (56, 380)] {
         p.spot(Spot::Nest, x, from);
     }
 }
@@ -480,20 +480,20 @@ fn fern(p: &mut Pen, x: i32, y: i32, tall: i32) {
 /// pirâmide e volta para a água.
 fn lair(p: &Pen, upper: bool) -> Rail {
     let h = p.land.h;
-    let mut knots = vec![(2452, h + 70), (2430, h - 20)];
+    let mut knots = vec![(p.land.w + 52, h + 70), (p.land.w + 30, h - 20)];
     if upper {
-        knots.extend([(2412, 560), (2356, 488), (2220, 440), (2120, 456), (2010, 488), (1880, 500), (1764, 482), (1680, 492), (1604, 500), (1556, 540), (1522, 640)]);
+        knots.extend([(1908, 446), (1867, 372), (1773, 332), (1704, 346), (1628, 374), (1539, 384), (1459, 372), (1401, 380), (1348, 386), (1312, 424), (1284, 520)]);
     } else {
-        knots.extend([(2390, 678), (2260, 656), (2120, 650), (1980, 652), (1840, 654), (1700, 656), (1592, 674), (1545, 640)]);
+        knots.extend([(1890, 558), (1801, 536), (1704, 532), (1608, 534), (1511, 534), (1414, 536), (1340, 554), (1298, 520)]);
     }
-    knots.extend([(1498, 684), (1420, 668), (1320, 658), (TREE_X, 664), (1110, 658), (1010, 668), (934, 680), (890, 640), (846, 680), (740, 670), (600, 664), (424, 668), (260, 664), (120, 670), (18, 682), (-30, h - 20), (-70, h + 90)]);
+    knots.extend([(1256, 564), (1190, 548), (1105, 538), (TREE_X, 544), (935, 538), (850, 548), (785, 560), (746, 520), (707, 560), (610, 550), (480, 544), (340, 548), (210, 544), (100, 550), (18, 562), (-30, h - 20), (-70, h + 90)]);
     let line = even(&curve(&knots));
     // dentro da gruta ela vai rente ao chão
     let low: Vec<f32> = line
         .iter()
         .map(|&(x, y)| {
             let (xi, yi) = (x as i32, y as i32);
-            let cave = (4..2396).contains(&xi) && matches!(p.land.mat(p.b.x(xi), yi), BACK | HOLLOW | RUIN | FALLS | ICE | FOLIAGE);
+            let cave = (4..p.land.w - 4).contains(&xi) && matches!(p.land.mat(p.b.x(xi), yi), BACK | HOLLOW | RUIN | FALLS | ICE | FOLIAGE);
             let floor = (yi..yi + 50).find(|&k| p.land.mat(p.b.x(xi), k) == GROUND).filter(|_| cave);
             floor.map_or(y, |k| (k - BELLY) as f32)
         })
