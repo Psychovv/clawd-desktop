@@ -30,6 +30,7 @@ mod tools;
 mod train;
 mod trigger;
 mod turns;
+mod visit;
 mod wild;
 
 pub use arms::{Weapon, ENDLESS, WEAPONS};

@@ -101,7 +101,7 @@ impl Juice {
             self.trails(war);
         }
         self.shake.1 += ms;
-        if war.train().is_some() && self.power() < 0.8 {
+        if war.visitor().is_some() && self.power() < 0.8 {
             self.shake = (0.9, 0.0);
         }
         self.fall(war, ms / 1000.0);

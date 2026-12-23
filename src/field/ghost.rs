@@ -78,8 +78,8 @@ pub(super) struct Clown {
 
 impl Clown {
     pub fn tick(&mut self, war: &War, cam: &Cam, dt: f32) {
-        let Some(left) = war.train_in() else { return };
-        let laughing = war.train().is_some();
+        let Some(left) = war.visit_in() else { return };
+        let laughing = war.visitor().is_some();
         if laughing {
             self.fled = war.turn;
         }
@@ -115,7 +115,7 @@ impl Clown {
 
     /// O trem desta vez já passou?
     pub fn gone(&self, war: &War) -> bool {
-        self.fled == war.turn && war.train().is_none()
+        self.fled == war.turn && war.visitor().is_none()
     }
 
     /// O desenho e o canto dele na janela.
@@ -332,7 +332,7 @@ pub(super) fn train(c: &mut Canvas, war: &War, train: &Shell, s: i32) {
 
 /// Na vez do trem, luzinhas correm pelo trilho, no sentido em que ele vem.
 pub(super) fn alarm(c: &mut Canvas, war: &War, s: i32) {
-    if war.train_in() != Some(1) || !matches!(war.phase, Phase::Turn { .. }) {
+    if war.visit_in() != Some(1) || !matches!(war.phase, Phase::Turn { .. }) {
         return;
     }
     let step = (war.now / 90) as usize;

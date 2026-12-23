@@ -572,7 +572,7 @@ impl Field {
     pub fn lively(&self, war: &War) -> bool {
         let moving = |f: &Fighter| f.alive && (f.walking || !f.grounded || f.flip_at.is_some());
         let tool = war.jet.is_some() || war.drill.is_some() || war.rope.is_some() || war.charge.is_some();
-        matches!(war.phase, Phase::Flying | Phase::Settle { .. }) || tool || !war.shells.is_empty() || !war.effects.is_empty() || self.juice.busy() || war.train().is_some() || war.fighters.iter().any(moving)
+        matches!(war.phase, Phase::Flying | Phase::Settle { .. }) || tool || !war.shells.is_empty() || !war.effects.is_empty() || self.juice.busy() || war.visitor().is_some() || war.fighters.iter().any(moving)
     }
 
     /// Refaz o minimapa.
@@ -701,7 +701,7 @@ impl Field {
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
-        match war.train() {
+        match war.visitor() {
             Some(train) => ghost::train(c, war, train, s),
             None => ghost::alarm(c, war, s),
         }
@@ -756,7 +756,7 @@ impl Field {
 
 /// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
 fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
-    let Some(left) = war.train_in().filter(|_| war.train().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
+    let Some(left) = war.visit_in().filter(|_| war.visitor().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
     let (x, y, w, h) = cam.mini();
     let (line, color) = match left {
         1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),

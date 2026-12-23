@@ -412,7 +412,7 @@ impl Ear {
             out.push(Cue::Whistle);
             self.laugh = now + 500;
         }
-        if war.train().is_some() && now >= self.laugh {
+        if war.visitor().is_some() && now >= self.laugh {
             self.laugh = now + 2100;
             out.push(Cue::Laugh);
         }
@@ -460,7 +460,7 @@ impl Ear {
         }
         self.wind = war.wind;
         if now >= self.loops {
-            let hum = if war.train().is_some() { Some(Cue::Rails) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
+            let hum = if war.visitor().is_some() { Some(Cue::Rails) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
             if let Some(hum) = hum {
                 self.loops = now + 150;
                 out.push(hum);
