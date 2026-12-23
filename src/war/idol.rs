@@ -191,7 +191,7 @@ mod tests {
         let (x, y) = war.world.land.spot(Spot::Idol).unwrap();
         for (k, f) in war.fighters.iter_mut().enumerate() {
             // o resto lá em cima da árvore, fora disso
-            (f.x, f.y, f.gulp) = (1150.0 + 8.0 * k as f32, 90.0, None);
+            (f.x, f.y, f.gulp) = (980.0 + 8.0 * k as f32, 60.0, None);
         }
         let me = war.active;
         (war.fighters[me].x, war.fighters[me].y) = (x as f32, y as f32);
@@ -229,7 +229,7 @@ mod tests {
                         war.step(Input::default());
                         assert!(war.fighters[me].double && war.awake() && war.boulder().is_some(), "semente {seed}");
                         // foge por onde for
-                        (war.fighters[me].x, war.fighters[me].y) = (1200.0, 90.0);
+                        (war.fighters[me].x, war.fighters[me].y) = (1040.0, 60.0);
                         let (mut deep, mut far, mut ms) = (0.0f32, 0.0f32, 0);
                         while let Some(s) = war.boulder().cloned() {
                             (deep, far) = (deep.max(s.y - iy as f32), far.max((s.x - ix as f32) * war.slope()));
@@ -269,7 +269,7 @@ mod tests {
         let mut war = thief(5);
         war.step(Input::default());
         let me = war.active;
-        (war.fighters[me].x, war.fighters[me].y) = (1200.0, 90.0);
+        (war.fighters[me].x, war.fighters[me].y) = (1040.0, 60.0);
         let path = war.roll_path();
         assert!(path.len() > 60);
         while let Some(s) = war.boulder().cloned() {
