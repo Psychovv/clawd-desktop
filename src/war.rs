@@ -3639,6 +3639,32 @@ mod tests {
         assert_eq!((war.fighters[0].alive, war.fighters[0].y), (true, was as f32 - 30.0));
     }
 
+    /// Pular na boca do buraco de minhoca leva para a outra, e de lá se volta; com a saída cavada, é um pulo comum.
+    #[test]
+    fn the_wormhole_links_the_cave_and_the_asteroid() {
+        for seed in 0..12 {
+            let mut war = War::new(Map::Moon, seed);
+            let ends: Vec<_> = war.world.land.spots.iter().filter(|s| s.0 == warmap::Spot::Portal).copied().collect();
+            assert_eq!(ends.len(), 2, "{seed}");
+            assert!(ends[0].2 - ends[1].2 > 120, "{seed}: {ends:?}");
+            war.props.clear();
+            let me = war.active;
+            for (from, to) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+                war.phase = Phase::Turn { until: war.now + 60_000 };
+                let f = &mut war.fighters[me];
+                (f.x, f.y, f.vx, f.vy, f.grounded) = (from.1 as f32, from.2 as f32, 0.0, 0.0, false);
+                run(&mut war, 80, none());
+                war.step(Input { jump: true, ..none() });
+                let f = war.acting();
+                assert!((f.x - to.1 as f32).abs() < 1.0 && (f.y - to.2 as f32).abs() <= 8.0, "{seed}: {:?} {to:?}", (f.x, f.y));
+                run(&mut war, 60, none());
+                assert_eq!(war.acting().hp, war.rules.hp());
+            }
+            war.dig(ends[1].1 as f32, ends[1].2 as f32 + 4.0, 24.0);
+            assert!(!war.ride(), "{seed}: a saída sumiu");
+        }
+    }
+
     /// Pular num respiro joga bem mais alto que um pulo, sem machucar na volta; e serve de novo na outra vez.
     #[test]
     fn steam_throws_you_up_and_the_fall_is_free() {

@@ -47,7 +47,7 @@ fn pitch(map: Map) -> &'static str {
         Map::Cave => "Teto baixo, túneis e estalactites que caem.",
         Map::Snow => "Lago de gelo fino, mamute e avalanche.",
         Map::Desert => "Uma pirâmide para explorar e cactos que espetam.",
-        Map::Moon => "Pulo de astronauta. E não acerte o foguete.",
+        Map::Moon => "Pulo de astronauta e um buraco de minhoca.",
         Map::Cheese => "Fatias furadas, com túneis por dentro.",
         Map::Office => "A impressora cospe papel que serve de degrau.",
         Map::Volcano => "Enorme. O vapor joga quem pula nele.",

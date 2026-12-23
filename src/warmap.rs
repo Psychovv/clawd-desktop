@@ -6,6 +6,7 @@
 
 pub mod desk;
 mod mass;
+mod moon;
 mod snow;
 mod volcano;
 
@@ -132,7 +133,7 @@ impl Map {
     pub fn size(self) -> (i32, i32) {
         match self {
             Map::Volcano => (1600, 520),
-            Map::Snow => (1280, 440),
+            Map::Snow | Map::Moon => (1280, 440),
             _ => (W, H),
         }
     }
@@ -464,13 +465,13 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Cave => mass::cave(&mut land, &mut d),
         Map::Snow => snow::build(&mut land, &mut d),
         Map::Desert => desert(&mut land, &mut d),
-        Map::Moon => moon(&mut land, &mut d),
+        Map::Moon => moon::build(&mut land, &mut d),
         Map::Cheese => cheese(&mut land, &mut d),
         Map::Office => office(&mut land, &mut d),
         Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
     }
-    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Volcano) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Snow | Map::Moon | Map::Volcano) {
         mass::tidy(&mut land);
     }
     land
@@ -739,28 +740,6 @@ fn desert(land: &mut Land, d: &mut Dice) {
     }
 }
 
-fn moon(land: &mut Land, d: &mut Dice) {
-    hills(land, d, 2, |d, x| 92.0 + 34.0 * d.wave(x, 120.0, 1) + 7.0 * d.wave(x, 25.0, 2));
-    for (x, y) in spots(land, d, 8) {
-        let r = d.int(11, 21);
-        land.carve(x as f32, (y - r / 3) as f32, r as f32);
-    }
-    for i in 0..9 {
-        let (x, y, r) = (60 + i * 105 + d.int(-30, 30), d.int(70, 190), d.int(9, 19));
-        land.oval(x, y, r + 5, r, if i % 3 == 0 { STONE } else { GROUND });
-        land.carve((x + r / 2) as f32, (y - r) as f32, r as f32 / 2.5);
-    }
-    if let Some((x, y)) = wide_spot(land, d, 12) {
-        // a plataforma do foguete
-        land.rect(x - 16, y - 50, 33, 50, 0);
-        land.rect(x - 16, y, 33, 4, METAL);
-        land.spots.push((Spot::Rocket, x, y));
-    }
-    let (a, b) = if d.rng.chance(0.5) { (60, 260) } else { (land.w - 260, land.w - 60) };
-    let (x, y) = summit(land, a, b);
-    burrow(land, x, y + 32);
-}
-
 fn cheese(land: &mut Land, d: &mut Dice) {
     // fatias grandes embaixo e pedaços voando
     for i in 0..4 {
@@ -940,7 +919,7 @@ mod tests {
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Volcano] {
+        for map in [Map::Isles, Map::Cave, Map::Snow, Map::Moon, Map::Volcano] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

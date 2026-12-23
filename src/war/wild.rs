@@ -58,7 +58,7 @@ impl Map {
             Map::Cave => "explosão perto do teto derruba as estalactites",
             Map::Snow => "explosão no alto do morro vira avalanche",
             Map::Desert => "os cactos espetam!",
-            Map::Moon => "não acerte o foguete. Ou acerte",
+            Map::Moon => "pule no portal: ele leva ao asteroide",
             Map::Cheese => "os túneis atravessam cada fatia",
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "pule no vapor: ele joga lá em cima",
