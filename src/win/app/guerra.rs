@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Um toque de tecla vale pelo menos isto, para não se perder entre dois quadros (ms).
+const TAP_MS: u64 = 34;
+/// A pergunta de sair ou passar a vez some sozinha depois disso.
+const ASK_MS: u64 = 4000;
 /// Sem notícia do outro PC por esse tempo, a guerra acaba.
 const WAR_SILENCE_MS: u64 = 6000;
 
@@ -29,12 +33,21 @@ pub(super) enum WarDrag {
     None,
     /// Arrastando a janela: distância do cursor até o canto.
     Window(i32, i32),
+    /// Puxando uma borda: qual, onde o cursor começou e como a janela estava (esquerda, topo, direita, base).
+    Size((i32, i32), (i32, i32), [i32; 4]),
     /// Arrastando o mapa: último ponto.
     Map(i32, i32),
     /// Olhando pelo minimapa.
     Mini,
     /// Atirando com uma arma de clicar.
     Fire,
+}
+
+/// O que espera uma confirmação.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum WarAsk {
+    Quit,
+    Skip,
 }
 
 /// Guerra de Clawds acontecendo: o jogo, o computador e a janelinha.
@@ -55,11 +68,23 @@ pub(super) struct WarRun {
     pub(super) cam: field::Cam,
     /// Canto de cima, à direita, da janela (recolher e abrir não tira ela do lugar).
     pub(super) corner: (i32, i32),
+    /// O tamanho pedido, em pixels (o zoom muda o mapa, não a janela).
+    pub(super) want: (i32, i32),
+    /// Enchendo o monitor: tamanho, zoom e canto de antes.
+    pub(super) before: Option<((i32, i32), i32, (i32, i32))>,
+    /// Último clique na barra (para o clique duplo).
+    pub(super) bar_at: Option<(u64, i32, i32)>,
+    /// Esperando a confirmação, até quando.
+    pub(super) ask: Option<(WarAsk, u64)>,
+    /// Esc e P apertados agora (segurar repete a tecla: não vale como resposta).
+    pub(super) held: [bool; 2],
     pub(super) drag: WarDrag,
     /// Último lugar do mouse na janela.
     pub(super) mouse: Option<(i32, i32)>,
     /// O clique segura o tiro até aqui, para um toque rápido não se perder na rede.
     pub(super) fire_until: u64,
+    /// O mesmo para os toques de pulo e de pulo reto.
+    pub(super) hop_until: [u64; 2],
     /// Menu de armas aberto.
     pub(super) menu: bool,
     /// Onde o botão direito desceu (se não arrastar, abre o menu).
@@ -73,6 +98,8 @@ pub(super) struct WarRun {
     /// Até quando o jogo já andou (o resto vai para o próximo quadro).
     pub(super) at: u64,
     pub(super) drawn_at: u64,
+    /// Quanto levou para desenhar o último quadro (ms).
+    pub(super) cost: u64,
     pub(super) focused: bool,
 }
 
@@ -132,6 +159,11 @@ impl App {
     /// cabendo no monitor.
     pub(super) fn war_cam(&self, size: u8) -> field::Cam {
         let work = self.war_work();
+        if size == system::WAR_CUSTOM {
+            // o tamanho que você deixou, se couber neste monitor
+            let [w, h, s] = self.cfg.war_view;
+            return field::Cam::fit(s, w.min(work.width() as i32), h.min(work.height() as i32));
+        }
         let zoom = system::dpi_scale(work.left + 50.0, work.top + 50.0);
         let mut s = ((2.0 * zoom).round() as i32).clamp(2, 6);
         loop {
@@ -158,7 +190,7 @@ impl App {
         let cam = self.war_cam(self.cfg.war_size);
         let work = self.war_work();
         // no canto de baixo, à direita, ou onde você deixou da última vez
-        let corner = self.war_corner(self.war_at.unwrap_or((work.right as i32 - 16, work.bottom as i32)), &cam);
+        let corner = self.war_corner(self.cfg.war_at.unwrap_or((work.right as i32 - 16, work.bottom as i32)), &cam);
         self.war = Some(WarRun {
             field: Field::new(&game, &cam),
             game,
@@ -172,9 +204,15 @@ impl App {
             keys: war::Input::default(),
             cam,
             corner,
+            want: cam.size(),
+            before: None,
+            bar_at: None,
+            ask: None,
+            held: [false; 2],
             drag: WarDrag::None,
             mouse: None,
             fire_until: 0,
+            hop_until: [0; 2],
             menu: false,
             press: None,
             held_m: false,
@@ -182,6 +220,7 @@ impl App {
             folded: false,
             at: now,
             drawn_at: 0,
+            cost: 0,
             focused: true,
         });
         self.sync_own();
@@ -202,8 +241,109 @@ impl App {
         if let Some(w) = self.war.as_mut() {
             w.cam = cam;
             w.corner = corner;
-            w.field = Field::new(&w.game, &cam);
+            w.want = cam.size();
+            w.before = None;
+            w.field.rescale(&w.game, &cam);
         }
+    }
+
+    /// Anota o tamanho e o lugar da janelinha, para a próxima vez.
+    fn note_war_view(&mut self) {
+        let Some(w) = &self.war else { return };
+        self.cfg.war_size = system::WAR_CUSTOM;
+        self.cfg.war_view = [w.want.0, w.want.1, w.cam.s];
+        self.cfg.war_at = Some(w.corner);
+    }
+
+    /// Soltou o botão do mouse: se mexeu na janela, guarda como ficou.
+    pub(super) fn war_mouse_up(&mut self) {
+        let Some(w) = self.war.as_mut() else { return };
+        if matches!(std::mem::replace(&mut w.drag, WarDrag::None), WarDrag::Window(..) | WarDrag::Size(..)) {
+            self.cfg.save();
+        }
+    }
+
+    /// Puxando a borda `(ex, ey)`: o lado oposto fica parado.
+    fn stretch_war(&mut self, (ex, ey): (i32, i32), from: (i32, i32), [left, top, right, bottom]: [i32; 4]) {
+        let c = self.desk.cursor();
+        let work = self.desk.work_area((left + right) as f32 / 2.0, (top + bottom) as f32 / 2.0);
+        let Some(w) = self.war.as_mut() else { return };
+        let wide = (right - left + ex * (c.0 as i32 - from.0)).min(work.width() as i32);
+        let high = (bottom - top + ey * (c.1 as i32 - from.1)).min(work.height() as i32);
+        let (vw, vh) = (w.cam.vw, w.cam.vh);
+        w.cam.resize(wide, high);
+        // o que já aparecia continua no mesmo lugar da tela
+        w.cam.shift(if ex < 0 { vw - w.cam.vw } else { 0 }, if ey < 0 { vh - w.cam.vh } else { 0 });
+        let (nw, nh) = w.cam.size();
+        w.corner = (if ex < 0 { right } else { left + nw }, if ey < 0 { bottom - nh } else { top });
+        w.want = (nw, nh);
+        w.before = None;
+        w.drawn_at = 0;
+        self.note_war_view();
+    }
+
+    /// Clique duplo na barra: enche o monitor, ou volta ao tamanho de antes.
+    fn fill_war(&mut self) {
+        let Some(w) = &self.war else { return };
+        let (cw, ch) = w.cam.size();
+        let work = self.desk.work_area((w.corner.0 - cw / 2) as f32, (w.corner.1 + ch / 2) as f32);
+        let Some(w) = self.war.as_mut() else { return };
+        let mid = w.cam.world(cw / 2, ch / 2);
+        if let Some((want, s, corner)) = w.before.take() {
+            w.cam = field::Cam::fit(s, want.0, want.1);
+            (w.want, w.corner) = (want, corner);
+        } else {
+            w.before = Some((w.want, w.cam.s, w.corner));
+            // um tiquinho menor, para o Windows não achar que é um jogo em tela cheia
+            w.want = (work.width() as i32, work.height() as i32 - 2);
+            w.cam = w.cam.fill(w.want.0, w.want.1);
+            let (nw, nh) = w.cam.size();
+            w.corner = (work.left as i32 + (work.width() as i32 + nw) / 2, work.top as i32 + (work.height() as i32 - nh) / 2);
+        }
+        w.cam.look(mid.0, mid.1);
+        w.field.rescale(&w.game, &w.cam);
+        w.drawn_at = 0;
+        self.note_war_view();
+        self.cfg.save();
+    }
+
+    /// Ctrl + roda do mouse: aproxima ou afasta o mapa, sem mudar a janela.
+    pub(super) fn war_zoom(&mut self, closer: bool) {
+        let Some(w) = self.war.as_mut().filter(|w| !w.folded) else { return };
+        let (cw, ch) = w.cam.size();
+        if w.cam.zoom(closer, w.want, w.mouse.unwrap_or((cw / 2, ch / 2))) {
+            w.field.rescale(&w.game, &w.cam);
+            w.drawn_at = 0;
+            self.note_war_view();
+        }
+    }
+
+    /// O cursor do mouse em cada parte da janelinha.
+    pub(super) fn war_cursor(&self, hwnd: HWND) -> Option<HCURSOR> {
+        let w = self.war.as_ref().filter(|w| w.win.hwnd == hwnd && !w.folded)?;
+        let c = self.desk.cursor();
+        let (x, y) = (c.0 as i32 - w.corner.0 + w.canvas.w as i32, c.1 as i32 - w.corner.1);
+        let id = match w.cam.hit(x, y) {
+            field::Spot::Edge(_, 0) => IDC_SIZEWE,
+            field::Spot::Edge(0, _) => IDC_SIZENS,
+            field::Spot::Edge(a, b) => if a == b { IDC_SIZENWSE } else { IDC_SIZENESW },
+            field::Spot::Field(..) | field::Spot::Bar => IDC_ARROW,
+            _ => IDC_HAND,
+        };
+        Some(unsafe { LoadCursorW(null_mut(), id) })
+    }
+
+    /// Sair ou passar a vez: a primeira vez só pergunta. `true`: confirmado.
+    fn war_sure(&mut self, what: WarAsk) -> bool {
+        let now = self.now();
+        let Some(w) = self.war.as_mut() else { return false };
+        if matches!(w.game.phase, war::Phase::Over { .. }) || w.ask.take().is_some_and(|(k, until)| k == what && now < until) {
+            return true;
+        }
+        w.ask = Some((what, now + ASK_MS));
+        w.menu = false;
+        w.drawn_at = 0;
+        false
     }
 
     /// Menu e painel: chama um colega para a guerra, no mapa escolhido.
@@ -345,15 +485,20 @@ impl App {
         w.focused = !w.folded && unsafe { GetForegroundWindow() } == w.win.hwnd;
         if !w.focused {
             w.keys = war::Input::default();
+            w.held = [false; 2];
         }
+        w.ask = w.ask.filter(|(_, until)| w.focused && now < *until);
         // o alvo das armas de clicar anda com o mouse
         w.keys.target = w.mouse.filter(|_| w.focused).map(|(x, y)| w.cam.world(x, y));
         let mut keys = w.keys;
         keys.fire |= w.drag == WarDrag::Fire || now < w.fire_until;
+        keys.jump |= now < w.hop_until[0];
+        keys.hop |= now < w.hop_until[1];
         let me = w.me;
         // o jogo roda aqui? (não, para quem aceitou o convite: só mostra o que chega)
         let mut runs = true;
-        let mut waits = !w.focused;
+        // (perguntando se quer mesmo sair, o jogo contra o robô espera)
+        let mut waits = !w.focused || w.ask.is_some_and(|a| a.0 == WarAsk::Quit);
         let mut lost = false;
         if let Some(l) = w.link.as_mut() {
             waits = false;
@@ -410,9 +555,10 @@ impl App {
                 war::Noise::Over => crate::sound::Sound::Record,
             });
         }
-        // 30 quadros por segundo bastam (em pausa, menos ainda)
-        if now >= w.drawn_at + if waits { 200 } else { 30 } {
+        // 30 quadros por segundo bastam (em pausa, menos ainda; janela enorme em PC lento, também)
+        if now >= w.drawn_at + if waits { 200 } else { (2 * w.cost).clamp(30, 100) } {
             w.drawn_at = now;
+            let start = std::time::Instant::now();
             let waiting = w.link.as_ref().is_some_and(|l| l.got == 0 && !l.gone);
             let info = field::Info {
                 sides: &w.sides,
@@ -423,6 +569,11 @@ impl App {
                 target: w.keys.target,
                 menu: w.menu,
                 mouse: w.mouse,
+                ask: w.ask.map(|(what, _)| match what {
+                    WarAsk::Quit if w.link.as_ref().is_some_and(|l| !l.gone && l.got > 0) => ("Sair? Conta como derrota", "Esc de novo sai · outra tecla continua"),
+                    WarAsk::Quit => ("Sair da guerra?", "Esc de novo sai · outra tecla continua"),
+                    WarAsk::Skip => ("Passar a vez?", "P de novo passa · outra tecla continua"),
+                }),
             };
             w.cam.follow(&w.game);
             w.field.repaint(&w.game);
@@ -436,6 +587,7 @@ impl App {
             let calls = w.link.is_some() && w.game.acting().team == me;
             let alpha = if w.focused || calls { 255 } else { 190 };
             w.win.show(&w.canvas, w.corner.0 - w.canvas.w as i32, w.corner.1, alpha);
+            w.cost = start.elapsed().as_millis() as u64;
         }
         let done = w.game.finished();
         let foe = w.sides[1 - me].name.clone();
@@ -533,6 +685,13 @@ impl App {
             w.drawn_at = 0;
             return;
         }
+        let spot = w.cam.hit(x, y);
+        // com a pergunta aberta, só o X responde que sim
+        if w.ask.is_some() && spot != field::Spot::Close {
+            w.ask = None;
+            w.drawn_at = 0;
+            return;
+        }
         if w.menu {
             // escolheu uma arma, ou clicou fora: fecha
             w.menu = false;
@@ -541,16 +700,29 @@ impl App {
                 w.keys.weapon = Some(k);
                 return;
             }
-            if !matches!(w.cam.hit(x, y), field::Spot::Close | field::Spot::Fold | field::Spot::Bar) {
+            if !matches!(spot, field::Spot::Close | field::Spot::Fold | field::Spot::Bar | field::Spot::Edge(..)) {
                 return;
             }
-        } else if right && matches!(w.cam.hit(x, y), field::Spot::Field(..) | field::Spot::Weapon(_)) {
+        } else if right && matches!(spot, field::Spot::Field(..) | field::Spot::Weapon(_)) {
             w.press = Some((x, y));
         }
-        w.drag = match w.cam.hit(x, y) {
-            field::Spot::Close => {
-                self.quit_war(Some("saí da guerra"), now);
+        if spot == field::Spot::Bar && !right {
+            let twice = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64;
+            if w.bar_at.take().is_some_and(|(at, bx, by)| now < at + twice && (x - bx).abs().max((y - by).abs()) < 6) {
+                self.fill_war();
                 return;
+            }
+            w.bar_at = Some((now, x, y));
+        }
+        w.drag = match spot {
+            field::Spot::Close => {
+                if self.war_sure(WarAsk::Quit) {
+                    self.quit_war(Some("saí da guerra"), now);
+                }
+                return;
+            }
+            field::Spot::Edge(ex, ey) => {
+                WarDrag::Size((ex, ey), (c.0 as i32, c.1 as i32), [left, w.corner.1, w.corner.0, w.corner.1 + w.canvas.h as i32])
             }
             field::Spot::Fold => {
                 self.fold_war();
@@ -595,9 +767,10 @@ impl App {
         match w.drag {
             WarDrag::Window(dx, dy) => {
                 w.corner = (c.0 as i32 - dx + w.canvas.w as i32, c.1 as i32 - dy);
-                self.war_at = Some(w.corner);
+                self.cfg.war_at = Some(w.corner);
                 w.drawn_at = 0;
             }
+            WarDrag::Size(edge, from, rect) => self.stretch_war(edge, from, rect),
             WarDrag::Map(px, py) => {
                 let s = w.cam.s as f32;
                 w.cam.pan((px - x) as f32 / s, (py - y) as f32 / s);
@@ -632,6 +805,7 @@ impl App {
         if self.war.take().is_none() {
             return;
         }
+        self.cfg.save();
         self.sync_own();
         if let Some(line) = line {
             self.home.sim.say(line, now);
@@ -649,8 +823,36 @@ impl App {
                 w.menu = false;
                 return true;
             }
-            // qualquer outra tecla do jogo fecha o menu
+            // qualquer outra tecla do jogo fecha o menu e a pergunta
             w.menu &= vk == VK_M;
+            w.ask = w.ask.filter(|_| matches!(vk, VK_ESCAPE | VK_P));
+        }
+        if let Some(i) = [VK_ESCAPE, VK_P].iter().position(|k| *k == vk) {
+            let again = std::mem::replace(&mut w.held[i], down);
+            let mine = w.game.acting().team == w.me && matches!(w.game.phase, war::Phase::Turn { .. });
+            if !down {
+                w.keys.skip &= vk != VK_P;
+            } else if again {
+                // segurando: não responde sozinho
+            } else if vk == VK_ESCAPE {
+                if self.war_sure(WarAsk::Quit) {
+                    self.quit_war(Some("saí da guerra"), now);
+                }
+            } else if mine && self.war_sure(WarAsk::Skip) {
+                if let Some(w) = self.war.as_mut() {
+                    w.keys.skip = true;
+                }
+            }
+            return true;
+        }
+        if down {
+            // (segurar repete a tecla, mas ela já está apertada)
+            match vk {
+                VK_RETURN if !w.keys.jump => w.hop_until[0] = now + TAP_MS,
+                VK_BACK if !w.keys.hop => w.hop_until[1] = now + TAP_MS,
+                VK_SPACE if !w.keys.fire => w.fire_until = now + TAP_MS,
+                _ => {}
+            }
         }
         let k = &mut w.keys;
         match vk {
@@ -666,18 +868,13 @@ impl App {
                 }
                 w.held_m = down;
             }
-            VK_ESCAPE => {
-                if down {
-                    self.quit_war(Some("saí da guerra"), now);
-                }
-            }
             VK_LEFT | VK_A => k.left = down,
             VK_RIGHT | VK_D => k.right = down,
             VK_UP | VK_W => k.up = down,
             VK_DOWN | VK_S => k.down = down,
             VK_RETURN => k.jump = down,
+            VK_BACK => k.hop = down,
             VK_SPACE => k.fire = down,
-            VK_P => k.skip = down,
             VK_1..=VK_9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_1) as usize]),
             VK_NUMPAD1..=VK_NUMPAD9 if down => k.weapon = Some(war::WEAPONS[(vk - VK_NUMPAD1) as usize]),
             VK_0 | VK_NUMPAD0 if down => k.weapon = Some(war::Weapon::Jet),

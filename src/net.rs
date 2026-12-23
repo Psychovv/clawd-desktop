@@ -79,7 +79,7 @@ pub struct Look {
 pub const DUEL_VERSION: u8 = 2;
 
 /// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
-pub const WAR_VERSION: u8 = 3;
+pub const WAR_VERSION: u8 = 4;
 
 /// Convite para a guerra: o mapa e o sorteio dele (os dois PCs geram o mesmo terreno), as regras e
 /// os nomes do time de quem chamou.
@@ -426,7 +426,7 @@ pub fn encode(m: &Msg) -> String {
         Msg::WarOrder { id, n, order } => json!({ "t": "wo", "id": id_str(id), "n": n, "o": warnet::order_json(order) }),
         Msg::WarState { id, n, state } => json!({ "t": "ws", "id": id_str(id), "n": n, "g": state }),
         Msg::Board { id, board: b, duel } => {
-            let mut v = json!({ "t": "board", "id": id_str(id), "s": [b.wins, b.juggle, b.hoop, b.duo, b.titles, b.war_wins, b.war_losses, b.daily, b.daily_day] });
+            let mut v = json!({ "t": "board", "id": id_str(id), "s": [b.wins, b.juggle, b.hoop, b.duo, b.titles, b.war_wins, b.war_losses, 0, 0, b.daily, b.daily_day, WAR_VERSION] });
             if let Some((x, y)) = duel {
                 v["d"] = json!([id_str(x), id_str(y)]);
             }
@@ -515,7 +515,10 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
             let s = v.get("s")?.as_array()?;
             let n = |i: usize| s.get(i).and_then(Value::as_u64).unwrap_or(0).min(99_999_999) as u32;
             let duel = v.get("d").and_then(Value::as_array).and_then(|d| Some((d.first()?.as_str()?.parse().ok()?, d.get(1)?.as_str()?.parse().ok()?)));
-            Msg::Board { id, board: Board { wins: n(0), juggle: n(1), hoop: n(2), duo: n(3), titles: n(4), war_wins: n(5), war_losses: n(6), daily: n(7), daily_day: n(8) }, duel }
+            // o placar do mapa do dia só vale entre quem joga com as mesmas regras
+            let same = n(11) == u32::from(WAR_VERSION);
+            let day = |i: usize| if same { n(i) } else { 0 };
+            Msg::Board { id, board: Board { wins: n(0), juggle: n(1), hoop: n(2), duo: n(3), titles: n(4), war_wins: n(5), war_losses: n(6), daily: day(9), daily_day: day(10) }, duel }
         }
         "watch" => Msg::Watch { id },
         "duel-info" => {

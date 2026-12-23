@@ -54,7 +54,7 @@ fn list<'a>(v: &'a Value, key: &str) -> Option<&'a Vec<Value>> {
 
 pub fn order_json(o: &Order) -> Value {
     let i = &o.input;
-    let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip].iter().enumerate().fold(0u8, |k, (n, on)| k | (*on as u8) << n);
+    let keys = [i.left, i.right, i.up, i.down, i.jump, i.fire, i.skip, i.hop].iter().enumerate().fold(0u8, |k, (n, on)| k | (*on as u8) << n);
     json!({ "k": keys, "w": i.weapon.map_or(0, |w| w.code() + 1), "h": o.holes, "t": i.target.map(|(x, y)| [x as i32, y as i32]) })
 }
 
@@ -64,7 +64,7 @@ pub fn order_from(v: &Value) -> Option<Order> {
     let weapon = v.get("w")?.as_u64()?.checked_sub(1).and_then(|w| WEAPONS.get(w as usize).copied());
     let target = v.get("t").and_then(Value::as_array).and_then(|t| Some((Nums(t).f(0, -100.0, 5000.0)?, Nums(t).f(1, -1000.0, 5000.0)?)));
     Some(Order {
-        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), weapon, target },
+        input: Input { left: on(0), right: on(1), up: on(2), down: on(3), jump: on(4), fire: on(5), skip: on(6), hop: on(7), weapon, target },
         holes: v.get("h")?.as_u64()?.min(1 << 20) as usize,
     })
 }
@@ -90,7 +90,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .fighters
         .iter()
         .map(|f| {
-            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3;
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5;
             json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now)])
         })
         .collect();
@@ -115,13 +115,14 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Got(l) => (4, loot_code(l) as i32),
                 Fx::Warp => (5, 0),
                 Fx::Plane => (6, 0),
+                Fx::Dust => (7, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
         .collect();
     let phase = match war.phase {
         Phase::Turn { until } => json!([0, until.saturating_sub(war.now)]),
-        Phase::Flying => json!([1, 0]),
+        Phase::Flying => json!([1, war.retreat.saturating_sub(war.now)]),
         Phase::Settle { .. } => json!([2, 0]),
         Phase::Over { winner, at } => json!([3, ago(at), winner.map_or(2, |w| w)]),
     };
@@ -147,9 +148,13 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let ago = |ms: u64| now.saturating_sub(ms);
 
     let p = Nums(list(v, "p")?);
+    let mut retreat = 0;
     let phase = match p.u(0, 3)? {
         0 => Phase::Turn { until: now + p.u(1, 600_000)? },
-        1 => Phase::Flying,
+        1 => {
+            retreat = now + p.u(1, 10_000)?;
+            Phase::Flying
+        }
         2 => Phase::Settle { since: now, calm: now },
         _ => Phase::Over { at: ago(p.u(1, 600_000)?), winner: Some(p.u(2, 2)? as usize).filter(|w| *w < 2) },
     };
@@ -161,13 +166,18 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     for (old, f) in war.fighters.iter().zip(raw) {
         let f = Nums(f.as_array()?);
         let flags = f.u(4, 255)?;
+        let grounded = flags & 2 != 0;
         fighters.push(Fighter {
             x: f.tenth(0, x0, x1)?,
             y: f.tenth(1, y0, y1)?,
             hp: f.u(2, war.rules.hp() as u64)? as i32,
             aim: f.f(3, -90.0, 90.0)?,
             alive: flags & 1 != 0,
-            grounded: flags & 2 != 0,
+            grounded,
+            // só para o desenho: subindo ou descendo, o mortal e a hora em que tocou o chão
+            vy: if flags & 32 != 0 { -1.0 } else { 1.0 },
+            flip_at: (flags & 16 != 0).then(|| old.flip_at.unwrap_or(now)),
+            landed_at: if grounded && !old.grounded { now } else { old.landed_at },
             walking: flags & 4 != 0,
             dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
             hurt_until: now + f.u(5, 700)?,
@@ -211,6 +221,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             3 => Fx::Puff,
             5 => Fx::Warp,
             6 => Fx::Plane,
+            7 => Fx::Dust,
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
         effects.push(Effect { fx, x: e.f(1, x0, x1)?, y: e.f(2, y0, y1)?, at: ago(e.u(3, 5000)?) });
@@ -280,6 +291,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     war.throws = throws;
     war.world.sea = sea;
     war.active = active;
+    war.retreat = retreat;
     war.turn = turn;
     war.turn_at = turn_at;
     war.weapon = weapon;
@@ -356,10 +368,30 @@ mod tests {
         assert_eq!(guest.news.unwrap().feed(&guest), host.news.unwrap().feed(&host));
     }
 
+    /// O mortal, a poeira e o tempo de fugir também aparecem do outro lado.
+    #[test]
+    fn the_backflip_and_the_escape_travel() {
+        let (mut host, mut guest) = (start(), start());
+        for _ in 0..60 {
+            host.step(Input::default());
+        }
+        let mut send = |host: &War| apply(&mut guest, &serde_json::from_str(&state_json(host, 0).to_string()).unwrap()).map(|_| guest.clone()).unwrap();
+        for jump in [true, false, false, true] {
+            host.step(Input { jump, ..Input::default() });
+        }
+        let seen = send(&host);
+        assert!(seen.acting().flip_at.is_some() && seen.acting().vy < 0.0);
+        assert!(seen.effects.iter().any(|e| e.fx == Fx::Dust));
+        host.phase = Phase::Flying;
+        host.retreat = host.now + 1234;
+        let seen = send(&host);
+        assert_eq!(seen.retreat, seen.now + 1234);
+    }
+
     #[test]
     fn orders_round_trip() {
         let o = Order {
-            input: Input { left: true, fire: true, skip: true, weapon: Some(Weapon::Strike), target: Some((300.0, -5.0)), ..Input::default() },
+            input: Input { left: true, fire: true, skip: true, hop: true, weapon: Some(Weapon::Strike), target: Some((300.0, -5.0)), ..Input::default() },
             holes: 9,
         };
         assert_eq!(order_from(&order_json(&o)), Some(o));
