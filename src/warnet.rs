@@ -401,9 +401,9 @@ mod tests {
         });
         assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
         assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
-        const LOOSE: [Weapon; 5] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
-        let seen = both(Map::Volcano, |w| w.shells = LOOSE.map(|k| Shell::new(k, 300.0, 0)).to_vec());
-        assert!(seen.shells.iter().map(|s| s.weapon).eq(LOOSE));
+        let loose = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
+        let seen = both(Map::Volcano, |w| w.shells = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper].map(|k| Shell::new(k, 300.0, 0)).to_vec());
+        assert!(seen.shells.iter().map(|s| s.weapon).eq(loose));
     }
 
     /// Escudo, dano em dobro e as caixas deles também.

@@ -38,10 +38,6 @@ pub enum Cue {
     Drill,
     /// O chão treme: erupção e avalanche.
     Rumble,
-    /// O trem fantasma: o apito, um pedacinho das rodas no trilho e a risada do palhaço.
-    Whistle,
-    Rails,
-    Laugh,
     /// Pedra: a parede subindo, a estalactite quebrando.
     Stone,
     /// A janela que fecha, e a terra que volta.
@@ -280,30 +276,6 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
             t.hiss(0.0, 1500.0, (160.0, 260.0), 0.7, 0.9);
             t.tone(0.0, 1300.0, (46.0, 38.0), Sine, 0.6, 0.9);
         }
-        Cue::Whistle => {
-            // três notas que não combinam, caindo no fim
-            for f in [311.0, 370.0, 466.0] {
-                t.tone(0.0, 260.0, (f * 0.94, f), Saw, 0.13, 0.4);
-                t.tone(330.0, 1150.0, (f, f * 0.84), Saw, 0.14, 0.7);
-            }
-            t.hiss(0.0, 1400.0, (2400.0, 1500.0), 0.12, 0.7);
-        }
-        Cue::Rails => {
-            for at in [0.0, 70.0] {
-                t.hiss(at, 90.0, (900.0 * odd, 350.0), 0.4, 1.6);
-                t.tone(at, 60.0, (92.0 * odd, 60.0), Sine, 0.4, 1.4);
-            }
-        }
-        Cue::Laugh => {
-            // cada "ha" um pouco mais baixo que o outro, e o último se arrasta
-            for i in 0..7 {
-                let (at, f) = (i as f32 * 165.0, 208.0 * 0.945f32.powi(i) * odd);
-                let ms = if i == 6 { 420.0 } else { 125.0 };
-                t.hiss(at, 45.0, (1500.0, 1100.0), 0.16, 0.8);
-                t.voice(at + 18.0, ms, (f * 1.22, f * 0.86), 0, 0.62);
-                t.voice(at + 18.0, ms, (f * 0.62, f * 0.43), 3, 0.42);
-            }
-        }
         Cue::Stone => {
             t.hiss(0.0, 170.0, (1500.0 * odd, 300.0), 0.6, 1.6);
             t.tone(0.0, 110.0, (120.0, 55.0), Sine, 0.5, 1.5);
@@ -353,8 +325,6 @@ pub struct Ear {
     wind: f32,
     rope: bool,
     glide: bool,
-    /// Quando o palhaço ri de novo.
-    laugh: u64,
     /// Até quando o barulho contínuo que está tocando dura.
     loops: u64,
     beep: u64,
@@ -408,16 +378,8 @@ impl Ear {
         if wild {
             out.push(Cue::Rumble);
         }
-        if new(Weapon::Train) {
-            out.push(Cue::Whistle);
-            self.laugh = now + 500;
-        }
-        if war.train().is_some() && now >= self.laugh {
-            self.laugh = now + 2100;
-            out.push(Cue::Laugh);
-        }
         out.extend([Weapon::Rocket, Weapon::Paper].into_iter().filter(|w| new(*w)).map(Cue::Fire));
-        if flying && !self.flying && !wild && !new(Weapon::Paper) && !new(Weapon::Train) && !matches!(war.weapon, Weapon::Shotgun | Weapon::Teleport) {
+        if flying && !self.flying && !wild && !new(Weapon::Paper) && !matches!(war.weapon, Weapon::Shotgun | Weapon::Teleport) {
             out.push(Cue::Fire(war.weapon));
         }
         self.flying = flying;
@@ -460,7 +422,7 @@ impl Ear {
         }
         self.wind = war.wind;
         if now >= self.loops {
-            let hum = if war.train().is_some() { Some(Cue::Rails) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
+            let hum = if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
             if let Some(hum) = hum {
                 self.loops = now + 150;
                 out.push(hum);
@@ -509,7 +471,7 @@ mod tests {
     fn all() -> Vec<Cue> {
         let mut list = vec![
             Cue::Splash, Cue::Hurt(0), Cue::Talk(1, 6), Cue::Bounce, Cue::Beep, Cue::Tick, Cue::Turn(true), Cue::Turn(false), Cue::Got, Cue::Warp, Cue::Plane, Cue::Hop, Cue::Land,
-            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Whistle, Cue::Rails, Cue::Laugh, Cue::Stone, Cue::Win, Cue::Lose,
+            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Stone, Cue::Win, Cue::Lose,
         ];
         list.extend([4.0, 10.0, 15.0, 22.0, 30.0, 40.0].map(Cue::Boom));
         list.extend((0..10).map(Cue::Charge));
@@ -581,21 +543,6 @@ mod tests {
         }).collect::<Vec<_>>();
         assert!(here.len() > 20);
         assert_eq!(kinds(&here), kinds(&there));
-    }
-
-    /// O trem apita, anda no trilho e o palhaço ri, mais de uma vez.
-    #[test]
-    fn the_ghost_train_is_heard() {
-        let mut war = War::new(Map::Park, 2);
-        let mut ear = Ear::default();
-        let mut heard = Vec::new();
-        while war.turn < 6 {
-            war.step(Input { skip: matches!(war.phase, Phase::Turn { .. }), ..Default::default() });
-            heard.extend(ear.listen(&war, 0));
-        }
-        let count = |c: Cue| heard.iter().filter(|h| **h == c).count();
-        assert_eq!(count(Cue::Whistle), 1);
-        assert!((2..=4).contains(&count(Cue::Laugh)) && count(Cue::Rails) > 15, "{} {}", count(Cue::Laugh), count(Cue::Rails));
     }
 
     #[test]

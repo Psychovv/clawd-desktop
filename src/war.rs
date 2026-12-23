@@ -18,7 +18,6 @@ mod route;
 mod rules;
 mod stunt;
 mod tools;
-mod train;
 mod wild;
 
 pub use boost::{Boost, BOOSTS, SHIELD};
@@ -135,13 +134,11 @@ pub enum Weapon {
     Shard,
     /// Bomba do ataque aéreo (não se escolhe).
     Bomb,
-    /// O que os mapas soltam (não se escolhe): brasa do vulcão, bola de neve, foguete, folha de papel e o
-    /// trem fantasma.
+    /// O que os mapas soltam (não se escolhe): brasa do vulcão, bola de neve, foguete e folha de papel.
     Ember,
     Snow,
     Rocket,
     Paper,
-    Train,
 }
 
 /// As que dá para escolher, na ordem das teclas.
@@ -166,7 +163,7 @@ pub const WEAPONS: [Weapon; 18] = [
     Weapon::Undo,
 ];
 /// As que não se escolhem; na rede, os números continuam daqui.
-const EXTRAS: [Weapon; 7] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
+const EXTRAS: [Weapon; 6] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
 /// Com quanto de cada arma um time começa. Zero: só vem em caixa.
@@ -199,7 +196,6 @@ impl Weapon {
             Weapon::Snow => "Avalanche",
             Weapon::Rocket => "Foguete",
             Weapon::Paper => "Papel",
-            Weapon::Train => "Trem fantasma",
         }
     }
 
@@ -224,7 +220,7 @@ impl Weapon {
             Weapon::Shotgun => "tiro reto, sem vento; são dois por vez",
             Weapon::Umbrella => "desça devagar, com o vento, até o fim da vez",
             Weapon::Undo => "clique: a terra dali volta a ser como era",
-            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => "",
+            Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => "",
         }
     }
 
@@ -244,7 +240,7 @@ impl Weapon {
             Weapon::Ember => (10.0, 20.0),
             Weapon::Snow => (9.0, 16.0),
             Weapon::Rocket => (26.0, 60.0),
-            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper | Weapon::Train => (0.0, 0.0),
+            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper => (0.0, 0.0),
         }
     }
 
@@ -427,13 +423,6 @@ pub enum Thing {
     Spike,
     /// Foguete pousado: atingido, decola e cai explodindo.
     Rocket,
-}
-
-impl Thing {
-    /// Raio e dano de quem explode sozinho.
-    fn blast(self) -> (f32, f32) {
-        if self == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -826,14 +815,22 @@ impl War {
         if self.turn > 1 && self.crates.len() < MAX_CRATES && self.rng.chance(CRATE_CHANCE) {
             self.drop_crate();
         }
-        if self.crates.len() < MAX_CRATES {
-            self.bait();
-        }
     }
 
     /// Uma caixa desce onde tem chão.
     fn drop_crate(&mut self) {
-        let loot = self.loot();
+        let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
+        let loot = if self.rng.chance(0.5) || scarce.is_empty() {
+            self.treat()
+        } else {
+            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
+            let mut left = self.rng.next() * total;
+            let pick = scarce.iter().find(|w| {
+                left -= f32::from(LOOT[w.slot()]);
+                left < 0.0
+            });
+            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
+        };
         for _ in 0..20 {
             let x = (self.world.land.w as f32 * (0.06 + 0.88 * self.rng.next())).round();
             let tops = self.standing(x);
@@ -844,22 +841,6 @@ impl War {
                 self.crates.push(Crate { x, y: roof as f32, loot, grounded: false });
                 return;
             }
-        }
-    }
-
-    /// O que vem numa caixa.
-    fn loot(&mut self) -> Loot {
-        let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
-        if self.rng.chance(0.5) || scarce.is_empty() {
-            self.treat()
-        } else {
-            let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
-            let mut left = self.rng.next() * total;
-            let pick = scarce.iter().find(|w| {
-                left -= f32::from(LOOT[w.slot()]);
-                left < 0.0
-            });
-            Loot::Weapon(*pick.unwrap_or(&scarce[0]))
         }
     }
 
@@ -1314,7 +1295,7 @@ impl War {
     fn chain(&mut self, x: f32, y: f32, r: f32) {
         while let Some(i) = self.props.iter().position(|p| matches!(p.thing, Thing::Barrel | Thing::Mine) && (p.x - x).hypot(p.y - 4.0 - y) < r + 5.0) {
             let p = self.props.remove(i);
-            let (r, dmg) = p.thing.blast();
+            let (r, dmg) = if p.thing == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) };
             self.explode(p.x, p.y - 3.0, r, dmg);
         }
         while let Some(i) = self.crates.iter().position(|c| (c.x - x).hypot(c.y - 4.0 - y) < r + 4.0) {
@@ -1425,14 +1406,6 @@ impl War {
     fn move_shells(&mut self, input: Input) {
         let mut i = 0;
         while i < self.shells.len() {
-            if self.shells[i].weapon == Weapon::Train {
-                if self.chug(i) {
-                    i += 1;
-                } else {
-                    self.shells.remove(i);
-                }
-                continue;
-            }
             let mut s = self.shells[i].clone();
             let mut end = fly(&self.world, &self.fighters, &mut s, self.wind);
             // apertar de novo: o gatinho explode na hora, o passarinho mergulha
@@ -1904,13 +1877,6 @@ impl Bot {
 
     /// A água vem aí: o caminho para cima, se tiver.
     fn climb(&mut self, war: &War) {
-        let me = war.acting();
-        if self.climbs < 3 && self.level != Level::Easy && war.on_the_line(me.x, me.y) {
-            // o trem passa por aqui no fim desta vez
-            self.climbs += 1;
-            self.route = route::Route::new(war, 5_000, |x, y| (x - me.x).abs() < 160.0 && !war.on_the_line(x, y));
-            return;
-        }
         let Some(line) = war.tide_mark().filter(|line| war.acting().y >= *line) else { return };
         if self.climbs < 3 {
             self.climbs += 1;

@@ -205,14 +205,6 @@ pub const WAR_DAILY: u8 = crate::warmap::MAPS.len() as u8 + 1;
 /// E a da sua tela (no fim, para a configuração antiga continuar valendo).
 pub const WAR_DESK: u8 = WAR_DAILY + 1;
 
-/// O mapa guardado por uma versão que tinha `maps` mapas: o do dia e a sua tela vêm depois deles, e
-/// andam quando chega mapa novo.
-pub fn war_map_saved(pick: u64, maps: Option<u64>) -> u8 {
-    let (had, have) = (maps.unwrap_or(8), crate::warmap::MAPS.len() as u64);
-    let pick = if pick > had { pick - had + have } else { pick };
-    if pick > u64::from(WAR_DESK) { 0 } else { pick as u8 }
-}
-
 /// Uma linha do placar da equipe.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TeamRow {
@@ -1530,8 +1522,7 @@ mod tests {
         let acts = |st: &State| render(st, &Ui { tab: Tab::War, hover: None, t: 0 }, 1.0).1.into_iter().map(|h| h.act).collect::<Vec<_>>();
         let st = busy_state();
         let got = acts(&st);
-        assert_eq!([(8, None), (9, None), (10, None), (99, None), (9, Some(9)), (10, Some(9))].map(|(n, had)| war_map_saved(n, had)), [8, WAR_DAILY, WAR_DESK, 0, 9, WAR_DAILY]);
-        for a in [Act::WarMap(1), Act::WarMap(9), Act::WarMap(WAR_DESK), Act::War(0), Act::War(2), Act::WarSize(2), Act::WarAsk(0), Act::WarAsk(3)] {
+        for a in [Act::WarMap(1), Act::WarMap(8), Act::WarMap(WAR_DESK), Act::War(0), Act::War(2), Act::WarSize(2), Act::WarAsk(0), Act::WarAsk(3)] {
             assert!(got.contains(&a), "{a:?}");
         }
         assert!(!got.contains(&Act::WarMap(0)), "o escolhido não clica de novo");
