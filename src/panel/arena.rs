@@ -102,9 +102,9 @@ impl<T: TextRaster> Ctx<'_, T> {
     /// Texto por cima do cartaz, com sombra para dar para ler.
     fn over(&mut self, s: &str, x: f32, y: f32, px: f32, color: u32, bold: bool) {
         for (dx, dy) in [(0.0, 1.5), (1.0, 1.0), (-1.0, 1.0), (0.0, -0.5)] {
-            self.write(s, x + dx, y + dy, px, 0xc0120b06, bold, Some(CW - 120.0));
+            self.write(s, x + dx, y + dy, px, 0xc0120b06, bold, Some(self.cw - 120.0));
         }
-        self.write(s, x, y, px, color, bold, Some(CW - 120.0));
+        self.write(s, x, y, px, color, bold, Some(self.cw - 120.0));
     }
 
     /// Cola a imagem com o canto em (x, y), em pixels, cortando os cantos: `round` diz o raio de cada
@@ -195,9 +195,11 @@ impl<T: TextRaster> Ctx<'_, T> {
 
 /// O cartaz: a partida rolando, o nome do jogo e o mapa escolhido.
 pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
-    let tall = if st.war_page == 0 { TALL } else { SHORT };
+    // o que a janela tem a mais de altura fica com o cartaz
+    let more = cx.h - H;
+    let tall = if st.war_page == 0 { TALL + more } else { SHORT };
     let (x0, y0) = (cx.d(SIDEBAR).round() as i32 + 1, cx.d(0.0).round() as i32 + 1);
-    let (x1, y1) = (cx.d(W).round() as i32 - 1, cx.d(tall).round() as i32);
+    let (x1, y1) = (cx.d(cx.w).round() as i32 - 1, cx.d(tall).round() as i32);
     let zoom = ((2.0 * cx.s).round() as i32).max(1);
     let pick = chosen(st);
     let live = SHOW.with_borrow_mut(|slot| {
@@ -219,7 +221,7 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
     let pages = [("Jogar", Act::WarPage(0), st.war_page == 0), ("Regras e nomes", Act::WarPage(1), st.war_page != 0)];
     let w = pages.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
-    cx.segments(W - 58.0 - w, 18.0, &pages);
+    cx.segments(cx.w - 58.0 - w, 18.0, &pages);
     if st.war_page != 0 {
         return;
     }
@@ -228,40 +230,41 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         WAR_DAILY => (format!("Mapa do dia: {}", live.name()), "O mesmo mapa para todo mundo, contra o robô.".to_string()),
         _ => (live.name().to_string(), pitch(live).to_string()),
     };
-    cx.over(&name, CX, 126.0, 19.0, TEXT, true);
-    cx.over(&about, CX, 151.0, 12.5, 0xffe6e3da, false);
+    cx.over(&name, CX, 126.0 + more, 19.0, TEXT, true);
+    cx.over(&about, CX, 151.0 + more, 12.5, 0xffe6e3da, false);
     // tamanho da janelinha
     let sizes: Vec<(&str, Act, bool)> = ["P", "M", "G"].iter().enumerate().map(|(i, l)| (*l, Act::WarSize(i as u8), st.war_size as usize == i)).collect();
     let w = sizes.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
     let lw = cx.measure("Janela", 12.0, true).0;
-    cx.over("Janela", CX + CW - w - lw - 8.0, 144.0, 12.0, TEXT, true);
-    cx.segments(CX + CW - w, 137.0, &sizes);
+    cx.over("Janela", CX + cx.cw - w - lw - 8.0, 144.0 + more, 12.0, TEXT, true);
+    cx.segments(CX + cx.cw - w, 137.0 + more, &sizes);
 }
 
 pub(super) fn draw<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     if st.war_page != 0 {
         return rules(cx, st);
     }
-    play(cx, st, 178.0);
-    maps(cx, st, 250.0);
-    people(cx, st, 362.0);
-    foot(cx, st, 538.0);
+    let more = cx.h - H;
+    play(cx, st, 178.0 + more);
+    maps(cx, st, 250.0 + more);
+    people(cx, st, 362.0 + more);
+    foot(cx, st, 538.0 + more);
 }
 
 /// O cartão de jogar, por cima do pé do cartaz.
 fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     let h = 58.0;
-    cx.framed(CX, y, CW, h, 14.0, CARD, if st.warring { GOLD } else { BORDER });
+    cx.framed(CX, y, cx.cw, h, 14.0, CARD, if st.warring { GOLD } else { BORDER });
     let robot = &sides(st)[1];
     if st.warring {
-        cx.label(y, h, "Guerra acontecendo", "Esc na janelinha também sai; H recolhe.", CW - 160.0);
+        cx.label(y, h, "Guerra acontecendo", "Esc na janelinha também sai; H recolhe.", cx.cw - 160.0);
         let w = cx.button_w("Sair da guerra");
-        cx.button(CX + CW - 18.0 - w, y + 13.0, "Sair da guerra", Look::Danger, Act::QuitWar, true);
+        cx.button(CX + cx.cw - 18.0 - w, y + 13.0, "Sair da guerra", Look::Danger, Act::QuitWar, true);
     } else if st.war_map == WAR_DAILY {
         let best = st.war_scores.iter().find(|r| r.me).map_or(0, |r| r.score);
         let about = if best > 0 { format!("Seu melhor hoje: {best} pontos. Dá para mais?") } else { "Vence quem fizer mais pontos até a meia-noite.".to_string() };
-        cx.label(y, h, "Desafio de hoje", &about, CW - 200.0);
-        cx.arcade((CX + CW - 152.0, y + 9.0, 140.0, 42.0), "Jogar", ACCENT, Act::WarDaily, st.can_duel, Some((robot, Skin::Bandana)));
+        cx.label(y, h, "Desafio de hoje", &about, cx.cw - 200.0);
+        cx.arcade((CX + cx.cw - 152.0, y + 9.0, 140.0, 42.0), "Jogar", ACCENT, Act::WarDaily, st.can_duel, Some((robot, Skin::Bandana)));
     } else {
         let room = 122.0;
         // quanto falta para a próxima skin que sai daqui
@@ -276,7 +279,7 @@ fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
         };
         cx.write_mid("Contra o robô", CX + 14.0, y + h / 2.0 - 9.0, 13.5, TEXT, true);
         cx.write_mid(&line, CX + 14.0, y + h / 2.0 + 9.0, 11.5, MUTED, false);
-        let w = (CW - room - 12.0 - 16.0) / 3.0;
+        let w = (cx.cw - room - 12.0 - 16.0) / 3.0;
         for (i, (label, color, skin)) in LEVELS.into_iter().enumerate() {
             cx.arcade((CX + room + i as f32 * (w + 8.0), y + 9.0, w, 42.0), label, color, Act::War(i as u8), st.can_duel, Some((robot, skin)));
         }
@@ -301,7 +304,7 @@ fn thumb<R>(map: Map, w: usize, h: usize, show: impl FnOnce(&Canvas) -> R) -> R 
 /// Os mapas, em duas fileiras; o do dia ocupa dois lugares.
 fn maps<T: TextRaster>(cx: &mut Ctx<T>, st: &State, top: f32) {
     let (cols, gap, th, strip) = (6usize, 6.0, 47.0, 15.0);
-    let one = (CW - gap * (cols - 1) as f32) / cols as f32;
+    let one = (cx.cw - gap * (cols - 1) as f32) / cols as f32;
     // a sua tela vem logo depois do sorteado
     let order = [0, WAR_DESK].into_iter().chain(1..=WAR_DAILY);
     for (place, i) in order.enumerate() {
@@ -349,8 +352,8 @@ fn maps<T: TextRaster>(cx: &mut Ctx<T>, st: &State, top: f32) {
 
 /// Colegas à esquerda, ranking (ou o placar do dia) à direita.
 fn people<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
-    let (lw, rx) = (226.0, CX + 240.0);
-    let rw = CW - 240.0;
+    let lw = (0.45 * cx.cw).round();
+    let (rx, rw) = (CX + lw + 14.0, cx.cw - lw - 14.0);
     let daily = st.war_map == WAR_DAILY;
     cx.write("Chamar um colega", CX + 2.0, y, 13.0, MUTED, true, None);
     cx.write(if daily { "Placar de hoje" } else { "Ranking" }, rx + 2.0, y, 13.0, MUTED, true, None);
@@ -405,7 +408,7 @@ fn foot<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     if st.war_map == WAR_DESK {
         // dito com todas as letras
         let line = "Só o lugar e o tamanho das suas janelas viram mapa, nunca o título nem o que tem dentro. Quem você chamar joga nesse mesmo mapa.";
-        cx.write(line, CX + 2.0, y, 12.0, MUTED, false, Some(CW));
+        cx.write(line, CX + 2.0, y, 12.0, MUTED, false, Some(cx.cw));
         return;
     }
     let mut x = CX + 2.0;
@@ -429,8 +432,8 @@ fn rules<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         // muitas opções: mais juntinhas, para o nome da regra caber numa linha
         let pad = if options.len() > 4 { 16.0 } else { 24.0 };
         let w = options.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + pad).sum::<f32>() + 6.0;
-        cx.label(y, rh, rule.name, rule.about, CW - w - 40.0);
-        cx.chips(CX + CW - 14.0 - w, y + 8.5, &options, pad);
+        cx.label(y, rh, rule.name, rule.about, cx.cw - w - 40.0);
+        cx.chips(CX + cx.cw - 14.0 - w, y + 8.5, &options, pad);
     }
     let y = top + rh * war::RULES.len() as f32 + 10.0;
     let normal = st.war_rules == Rules::default();
@@ -441,8 +444,8 @@ fn rules<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         (_, "") => "Valem contra o robô e quando você chama um colega.".to_string(),
         _ => format!("Regra {twist}."),
     };
-    cx.write(&line, CX + 2.0, y + 8.0, 12.0, MUTED, false, Some(CW - w - 20.0));
-    cx.button(CX + CW - w, y, "Voltar às normais", Look::Secondary, Act::WarRulesReset, !normal);
+    cx.write(&line, CX + 2.0, y + 8.0, 12.0, MUTED, false, Some(cx.cw - w - 20.0));
+    cx.button(CX + cx.cw - w, y, "Voltar às normais", Look::Secondary, Act::WarRulesReset, !normal);
 
     // o time, em pessoa
     let y = y + 44.0;
@@ -451,7 +454,7 @@ fn rules<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let me = &sides(st)[0];
     let w = cx.button_w("Trocar");
     let size = st.war_rules.team();
-    let each = (CW - w - 60.0) / war::MAX_TEAM as f32;
+    let each = (cx.cw - w - 60.0) / war::MAX_TEAM as f32;
     for (i, (name, old)) in st.war_names.iter().zip(war::NAMES[0]).enumerate() {
         let (name, x) = (if name.is_empty() { old } else { name }, CX + 14.0 + i as f32 * each);
         let plays = i < size;
@@ -459,6 +462,6 @@ fn rules<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         cx.pet(x, ys[0] + 6.0, each, 46.0, 2.0, me.kind, if plays { me.color } else { TRACK_OFF }, if plays { me.skin } else { Skin::None }, Action::Idle, t);
         cx.write_center(name, x + each / 2.0, ys[0] + 62.0, 12.0, if plays { TEXT } else { FAINT }, plays);
     }
-    cx.button(CX + CW - 18.0 - w, ys[0] + (h - 32.0) / 2.0, "Trocar", Look::Secondary, Act::WarNames, true);
-    cx.write("O mapa do dia é sempre com as regras normais, para o placar ser justo.", CX + 2.0, y + h + 8.0, 12.0, FAINT, false, Some(CW));
+    cx.button(CX + cx.cw - 18.0 - w, ys[0] + (h - 32.0) / 2.0, "Trocar", Look::Secondary, Act::WarNames, true);
+    cx.write("O mapa do dia é sempre com as regras normais, para o placar ser justo.", CX + 2.0, y + h + 8.0, 12.0, FAINT, false, Some(cx.cw));
 }

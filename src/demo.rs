@@ -554,7 +554,9 @@ fn panel_preview() {
     let Ok(dir) = std::env::var("CLAWD_PANEL_DIR") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let mut glyphs = Glyphs::load(&dir);
-    let scale = 1.5;
+    // `CLAWD_PANEL_SIZE=1500x900`: como fica com a janela esticada
+    let size = std::env::var("CLAWD_PANEL_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))));
+    let view = size.map_or(panel::View::normal(1.5), |(w, h)| panel::View::new(w, h));
     let st = State {
         version: "1.9".into(),
         status: "Claude Code: editando arquivos".into(),
@@ -613,7 +615,7 @@ fn panel_preview() {
         (Tab::Duel, Some(Act::Practice(3))),
         (Tab::System, None),
     ];
-    let (pw, ph) = panel::size(scale);
+    let (pw, ph) = (view.w, view.h);
     let (w, h) = (pw as usize + 48, ph as usize + 48);
     let mut shots = Vec::new();
     let (mut canvas, mut backdrop) = (Canvas::new(1, 1), Canvas::new(1, 1));
@@ -637,10 +639,10 @@ fn panel_preview() {
         // na Guerra, a partida do cartaz corre um pouco antes da foto (`CLAWD_PANEL_WAIT` quadros)
         let wait = std::env::var("CLAWD_PANEL_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
         for i in 0..if tab == Tab::War { wait } else { 0 } {
-            panel::draw(&mut canvas, &mut backdrop, scale, st, &Ui { t: i * 33, ..ui }, &mut glyphs);
+            panel::draw(&mut canvas, &mut backdrop, view, st, &Ui { t: i * 33, ..ui }, &mut glyphs);
         }
         let ui = if tab == Tab::War { Ui { t: wait * 33, ..ui } } else { ui };
-        panel::draw(&mut canvas, &mut backdrop, scale, st, &ui, &mut glyphs);
+        panel::draw(&mut canvas, &mut backdrop, view, st, &ui, &mut glyphs);
         let mut scene = Canvas::new(w, h);
         for y in 0..h {
             let q = y as f32 / h as f32;
@@ -658,7 +660,7 @@ fn panel_preview() {
     let start = std::time::Instant::now();
     for i in 0..20 {
         let ui = Ui { tab: Tab::Look, hover: None, t: i * 66 };
-        panel::draw(&mut canvas, &mut backdrop, scale, &st, &ui, &mut glyphs);
+        panel::draw(&mut canvas, &mut backdrop, view, &st, &ui, &mut glyphs);
     }
     eprintln!("quadro da aba Aparência: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
     // e a da Guerra: trocar de mapa e cada quadro da partida
@@ -666,7 +668,7 @@ fn panel_preview() {
     let mut cost: Vec<f64> = (0..300u64)
         .map(|i| {
             let start = std::time::Instant::now();
-            panel::draw(&mut canvas, &mut backdrop, scale, &snow, &Ui { tab: Tab::War, hover: None, t: 90_000 + i * 33 }, &mut glyphs);
+            panel::draw(&mut canvas, &mut backdrop, view, &snow, &Ui { tab: Tab::War, hover: None, t: 90_000 + i * 33 }, &mut glyphs);
             start.elapsed().as_secs_f64() * 1000.0
         })
         .collect();

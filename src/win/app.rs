@@ -3883,13 +3883,26 @@ impl App {
     /// Abre o painel (ou traz para a frente, se já estiver aberto).
     fn open_panel(&mut self) {
         if self.panel.is_none() {
-            let Some(p) = PanelWin::new(CLASS, self.panel_tab, self.icon) else { return };
+            let Some(p) = PanelWin::new(CLASS, self.panel_tab, self.cfg.panel_size, self.icon) else { return };
             PANEL_HWND.store(p.hwnd as isize, Ordering::Relaxed);
             self.panel = Some(p);
             self.redraw_panel(true);
         }
         if let Some(p) = &self.panel {
             p.show();
+        }
+    }
+
+    /// Guarda o tamanho do painel, para a próxima vez (`pulled`: foi puxando as bordas ou arrastando).
+    fn note_panel_size(&mut self, pulled: bool) {
+        let Some(p) = self.panel.as_mut() else { return };
+        let size = Some(p.size());
+        if size != self.cfg.panel_size {
+            if pulled {
+                p.stretched();
+            }
+            self.cfg.panel_size = size;
+            self.cfg.save();
         }
     }
 
@@ -4490,9 +4503,33 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
         WM_MOUSEACTIVATE => Some(MA_ACTIVATE as LRESULT),
         WM_NCHITTEST => {
             let (x, y) = (loword(lp), hiword(lp));
-            let grab = with_app(|a| a.panel.as_ref().is_some_and(|p| p.grab_at_screen(x, y))) == Some(true);
-            Some(if grab { HTCAPTION as LRESULT } else { HTCLIENT as LRESULT })
+            Some(with_app(|a| a.panel.as_ref().map(|p| p.part_at_screen(x, y))).flatten().unwrap_or(HTCLIENT) as LRESULT)
         }
+        WM_GETMINMAXINFO => {
+            if let Some((w, h)) = with_app(|a| a.panel.as_ref().map(|p| p.least())).flatten() {
+                (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w, y: h };
+            }
+            Some(0)
+        }
+        // mudou de tamanho: redesenha na hora
+        WM_SIZE if wp as u32 != SIZE_MINIMIZED => {
+            with_app(|a| a.redraw_panel(false));
+            Some(0)
+        }
+        WM_EXITSIZEMOVE => {
+            with_app(|a| a.note_panel_size(true));
+            Some(0)
+        }
+        WM_NCLBUTTONDBLCLK if wp as u32 == HTCAPTION => {
+            // (fora do `with_app`: mexer na janela chama a gente de novo)
+            if let Some(rc) = with_app(|a| a.panel.as_mut().map(|p| p.fill())).flatten() {
+                SetWindowPos(hwnd, null_mut(), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                with_app(|a| a.note_panel_size(false));
+            }
+            Some(0)
+        }
+        // nas bordas, as setas do Windows
+        WM_SETCURSOR if !matches!(lp as u32 & 0xffff, HTCLIENT | HTCAPTION) => Some(DefWindowProcW(hwnd, msg, wp, lp)),
         WM_SETCURSOR => {
             if (lp as u32 & 0xffff) == HTCLIENT && with_app(|a| a.panel.as_ref().is_some_and(|p| p.over_button())) == Some(true) {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));

@@ -14,15 +14,14 @@ use crate::skins::{self, Record};
 use crate::sprite::{self, Kind, Painter, Skin};
 use crate::war::{self, Rules};
 
-/// Tamanho do cartão (a janela tem ainda a sombra em volta).
+/// O menor tamanho do cartão, em pontos (a janela tem ainda a sombra em volta).
 pub const W: f32 = 780.0;
 pub const H: f32 = 584.0;
 /// Espaço da sombra em volta do cartão.
 const MARGIN: f32 = 16.0;
 const SIDEBAR: f32 = 212.0;
-/// Coluna do conteúdo.
+/// Coluna do conteúdo (a largura, `Ctx::cw`, acompanha a janela).
 const CX: f32 = SIDEBAR + 32.0;
-const CW: f32 = W - SIDEBAR - 64.0;
 /// Onde começa o conteúdo de cada aba (abaixo do título).
 const TOP: f32 = 100.0;
 /// Faixa de cima por onde dá para arrastar a janela.
@@ -390,9 +389,52 @@ pub struct Hit {
     pub act: Act,
 }
 
-/// Tamanho da janela (cartão e sombra) em pixels.
-pub fn size(scale: f32) -> (i32, i32) {
-    (((W + 2.0 * MARGIN) * scale).ceil() as i32, ((H + 2.0 * MARGIN) * scale).ceil() as i32)
+/// O tamanho da janela, em pixels, e a escala do desenho: a maior em que tudo cabe. O que sobrar de
+/// um lado vira espaço para o conteúdo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub w: i32,
+    pub h: i32,
+    pub s: f32,
+}
+
+impl View {
+    /// A janela inteira (cartão e sombra) com `w` × `h` pixels.
+    pub fn new(w: i32, h: i32) -> View {
+        let (w, h) = (w.max(200), h.max(160));
+        View { w, h, s: (w as f32 / (W + 2.0 * MARGIN)).min(h as f32 / (H + 2.0 * MARGIN)) }
+    }
+
+    /// O tamanho de sempre, na escala do monitor.
+    pub fn normal(scale: f32) -> View {
+        View { s: scale, ..View::new(((W + 2.0 * MARGIN) * scale).ceil() as i32, ((H + 2.0 * MARGIN) * scale).ceil() as i32) }
+    }
+
+    /// O menor que dá para deixar puxando as bordas.
+    pub fn least(scale: f32) -> (i32, i32) {
+        let v = View::normal(0.8 * scale);
+        (v.w, v.h)
+    }
+
+    /// Largura e altura do cartão, em pontos.
+    fn card(&self) -> (f32, f32) {
+        ((self.w as f32 / self.s - 2.0 * MARGIN).max(W), (self.h as f32 / self.s - 2.0 * MARGIN).max(H))
+    }
+
+    fn at(&self, x: i32, y: i32) -> (f32, f32) {
+        (x as f32 / self.s - MARGIN, y as f32 / self.s - MARGIN)
+    }
+
+    /// Em cima de uma borda? Para que lado ela puxa: (-1, 0) é a esquerda, (1, 1) o canto de baixo, à direita.
+    pub fn edge(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let ((lx, ly), (w, h)) = (self.at(x, y), self.card());
+        let (out, inn, corner) = (6.0, 6.0, 18.0);
+        if lx < -out || ly < -out || lx > w + out || ly > h + out || (lx > inn && ly > inn && lx < w - inn && ly < h - inn) {
+            return None;
+        }
+        let side = |v: f32, max: f32| i32::from(v > max - corner) - i32::from(v < corner);
+        Some((side(lx, w), side(ly, h)))
+    }
 }
 
 pub fn hit_at(hits: &[Hit], x: i32, y: i32) -> Option<Act> {
@@ -400,16 +442,16 @@ pub fn hit_at(hits: &[Hit], x: i32, y: i32) -> Option<Act> {
 }
 
 /// Dá para arrastar a janela por aqui? (a faixa de cima, fora dos botões)
-pub fn grab(scale: f32, hits: &[Hit], x: i32, y: i32) -> bool {
-    let (lx, ly) = (x as f32 / scale - MARGIN, y as f32 / scale - MARGIN);
-    (0.0..W).contains(&lx) && (0.0..GRAB_H).contains(&ly) && hit_at(hits, x, y).is_none()
+pub fn grab(view: View, hits: &[Hit], x: i32, y: i32) -> bool {
+    let (lx, ly) = view.at(x, y);
+    (0.0..view.card().0).contains(&lx) && (0.0..GRAB_H).contains(&ly) && hit_at(hits, x, y).is_none()
 }
 
 /// Ponto dentro do cartão (fora da sombra)?
 #[cfg(test)]
-fn inside(scale: f32, x: i32, y: i32) -> bool {
-    let (lx, ly) = (x as f32 / scale - MARGIN, y as f32 / scale - MARGIN);
-    (0.0..W).contains(&lx) && (0.0..H).contains(&ly)
+fn inside(view: View, x: i32, y: i32) -> bool {
+    let ((lx, ly), (w, h)) = (view.at(x, y), view.card());
+    (0.0..w).contains(&lx) && (0.0..h).contains(&ly)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -422,12 +464,21 @@ enum Look {
 struct Ctx<'a, T: TextRaster> {
     c: &'a mut Canvas,
     s: f32,
+    /// O cartão e a coluna do conteúdo, em pontos.
+    w: f32,
+    h: f32,
+    cw: f32,
     text: &'a mut T,
     ui: &'a Ui,
     hits: Vec<Hit>,
 }
 
-impl<T: TextRaster> Ctx<'_, T> {
+impl<'a, T: TextRaster> Ctx<'a, T> {
+    fn new(c: &'a mut Canvas, view: View, text: &'a mut T, ui: &'a Ui) -> Ctx<'a, T> {
+        let (w, h) = view.card();
+        Ctx { c, s: view.s, w, h, cw: w - SIDEBAR - 64.0, text, ui, hits: Vec::new() }
+    }
+
     /// Ponto do cartão → pixel da janela.
     fn d(&self, v: f32) -> f32 {
         (MARGIN + v) * self.s
@@ -540,12 +591,12 @@ impl<T: TextRaster> Ctx<'_, T> {
     /// Cartão com linhas; devolve o y de cada linha.
     fn card(&mut self, y: f32, rows: &[f32]) -> Vec<f32> {
         let h: f32 = rows.iter().sum();
-        self.framed(CX, y, CW, h, 12.0, CARD, BORDER);
+        self.framed(CX, y, self.cw, h, 12.0, CARD, BORDER);
         let mut out = Vec::with_capacity(rows.len());
         let mut at = y;
         for (i, rh) in rows.iter().enumerate() {
             if i > 0 {
-                self.line(CX + 16.0, at, CW - 32.0, BORDER);
+                self.line(CX + 16.0, at, self.cw - 32.0, BORDER);
             }
             out.push(at);
             at += rh;
@@ -574,11 +625,11 @@ impl<T: TextRaster> Ctx<'_, T> {
         let act = Act::Toggle(sw);
         let hover = self.hovered(act);
         if hover {
-            self.rect(CX + 4.0, y + 4.0, CW - 8.0, h - 8.0, 9.0, HOVER);
+            self.rect(CX + 4.0, y + 4.0, self.cw - 8.0, h - 8.0, 9.0, HOVER);
         }
-        self.label(y, h, title, about, CW - 100.0);
-        self.switch(CX + CW - 18.0, y + h / 2.0, on, hover);
-        self.hit(CX, y, CW, h, act);
+        self.label(y, h, title, about, self.cw - 100.0);
+        self.switch(CX + self.cw - 18.0, y + h / 2.0, on, hover);
+        self.hit(CX, y, self.cw, h, act);
     }
 
     /// Título pequeno de uma seção.
@@ -661,18 +712,18 @@ impl<T: TextRaster> Ctx<'_, T> {
 }
 
 /// Desenha o painel inteiro em `canvas` (que muda de tamanho se precisar) e devolve onde dá para
-/// clicar. `backdrop` guarda o fundo (sombra, cartão, lateral), que só muda com a escala.
-pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, ui: &Ui, text: &mut impl TextRaster) -> Vec<Hit> {
-    let (w, h) = size(scale);
+/// clicar. `backdrop` guarda o fundo (sombra, cartão, lateral), que só muda com o tamanho.
+pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, ui: &Ui, text: &mut impl TextRaster) -> Vec<Hit> {
+    let (w, h) = (view.w, view.h);
     if backdrop.w != w as usize || backdrop.h != h as usize {
         backdrop.resize(w as usize, h as usize);
-        paint_backdrop(backdrop, scale);
+        paint_backdrop(backdrop, view);
     }
     if canvas.w != w as usize || canvas.h != h as usize {
         canvas.resize(w as usize, h as usize);
     }
     canvas.px.copy_from_slice(&backdrop.px);
-    let mut cx = Ctx { c: canvas, s: scale, text, ui, hits: Vec::new() };
+    let mut cx = Ctx::new(canvas, view, text, ui);
 
     sidebar(&mut cx, st);
 
@@ -683,9 +734,9 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, 
         arena::poster(&mut cx, st);
     } else {
         cx.write(tab.name(), CX, 30.0, 22.0, TEXT, true, None);
-        cx.write(tab.about(), CX, 62.0, 13.0, MUTED, false, Some(CW));
+        cx.write(tab.about(), CX, 62.0, 13.0, MUTED, false, Some(cx.cw));
     }
-    let (bx, by, bs) = (W - 48.0, 18.0, 30.0);
+    let (bx, by, bs) = (cx.w - 48.0, 18.0, 30.0);
     let close_hover = cx.hovered(Act::Close);
     if close_hover || tab == Tab::War {
         cx.rect(bx, by, bs, bs, 8.0, if close_hover { HOVER } else { SIDE_BG });
@@ -709,7 +760,8 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, scale: f32, st: &State, 
     cx.hits
 }
 
-fn paint_backdrop(c: &mut Canvas, scale: f32) {
+fn paint_backdrop(c: &mut Canvas, view: View) {
+    let scale = view.s;
     struct NoText;
     impl TextRaster for NoText {
         fn mask(&mut self, _: &str, _: i32, _: i32) -> Mask {
@@ -717,17 +769,19 @@ fn paint_backdrop(c: &mut Canvas, scale: f32) {
         }
     }
     let ui = Ui::default();
-    let mut cx = Ctx { c, s: scale, text: &mut NoText, ui: &ui, hits: Vec::new() };
+    let mut text = NoText;
+    let mut cx = Ctx::new(c, view, &mut text, &ui);
+    let (w, h) = (cx.w, cx.h);
     // sombra suave em volta do cartão
     for i in 0..MARGIN as i32 {
         let g = MARGIN - i as f32;
-        cx.rect(-g, -g + 3.0, W + 2.0 * g, H + 2.0 * g, RADIUS + g, SHADOW);
+        cx.rect(-g, -g + 3.0, w + 2.0 * g, h + 2.0 * g, RADIUS + g, SHADOW);
     }
-    cx.framed(0.0, 0.0, W, H, RADIUS, BG, BORDER);
+    cx.framed(0.0, 0.0, w, h, RADIUS, BG, BORDER);
     // lateral: mesma borda, cantos redondos só do lado de fora
-    cx.rect(1.0 / scale, 1.0 / scale, SIDEBAR, H - 2.0 / scale, RADIUS - 1.0, SIDE_BG);
-    cx.rect(SIDEBAR - RADIUS, 1.0 / scale, RADIUS, H - 2.0 / scale, 0.0, SIDE_BG);
-    let (sx, sy0, sy1) = (cx.d(SIDEBAR).round() as i32, cx.d(0.0).round() as i32 + 1, cx.d(H).round() as i32 - 1);
+    cx.rect(1.0 / scale, 1.0 / scale, SIDEBAR, h - 2.0 / scale, RADIUS - 1.0, SIDE_BG);
+    cx.rect(SIDEBAR - RADIUS, 1.0 / scale, RADIUS, h - 2.0 / scale, 0.0, SIDE_BG);
+    let (sx, sy0, sy1) = (cx.d(SIDEBAR).round() as i32, cx.d(0.0).round() as i32 + 1, cx.d(cx.h).round() as i32 - 1);
     cx.c.fill(sx, sy0, sx + 1, sy1, BORDER);
 }
 
@@ -758,7 +812,7 @@ fn sidebar<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let (dot, line) = if st.paused { (FAINT, "Pausado (escondido)".to_string()) } else { (GREEN, st.status.clone()) };
     let m = cx.mask(&line, 12.0, false, Some(SIDEBAR - 56.0));
     let lh = m.h as f32 / cx.s;
-    let top = H - 26.0 - lh;
+    let top = cx.h - 26.0 - lh;
     cx.rect(22.0, top + 6.0, 7.0, 7.0, 3.5, dot);
     let (dx, dy) = (cx.d(36.0).round() as i32, cx.d(top).round() as i32);
     cx.c.blit_mask(dx, dy, &m, MUTED);
@@ -768,7 +822,7 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let body = st.body();
     let y = TOP;
     let ch = 196.0;
-    cx.framed(CX, y, CW, ch, 12.0, CARD, BORDER);
+    cx.framed(CX, y, cx.cw, ch, 12.0, CARD, BORDER);
     // prévia grande, se mexendo
     let (px, py, pw) = (CX + 12.0, y + 12.0, 172.0);
     cx.rect(px, py, pw, ch - 24.0, 10.0, SIDE_BG);
@@ -822,10 +876,10 @@ fn look<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         if title.is_empty() { String::new() } else { format!(" ({title})") },
         st.record.practice_wins
     );
-    cx.write(&summary, CX + 2.0, sy + 22.0, 12.0, MUTED, false, Some(CW));
+    cx.write(&summary, CX + 2.0, sy + 22.0, 12.0, MUTED, false, Some(cx.cw));
 
     let (cols, gap) = (5usize, 6.0);
-    let tw = (CW - gap * (cols as f32 - 1.0)) / cols as f32;
+    let tw = (cx.cw - gap * (cols as f32 - 1.0)) / cols as f32;
     let th = 62.0;
     let top = sy + 44.0;
     let all: Vec<Skin> = std::iter::once(Skin::None).chain(sprite::SKINS).collect();
@@ -916,7 +970,7 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let bars = [("Fome", food), ("Sono", rest), ("Alegria", joy)];
     let bw = 96.0;
     for (i, (name, v)) in bars.into_iter().enumerate() {
-        let x = CX + CW - 18.0 - (3 - i) as f32 * (bw + 14.0) + 14.0;
+        let x = CX + cx.cw - 18.0 - (3 - i) as f32 * (bw + 14.0) + 14.0;
         cx.write(name, x, ys[0] + 16.0, 12.0, MUTED, false, None);
         cx.rect(x, ys[0] + 40.0, bw, 8.0, 4.0, TRACK_OFF);
         let v = v.clamp(0.0, 1.0);
@@ -932,10 +986,10 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     if st.baskets > 0 {
         label += &format!(" · {} 🏀", st.baskets);
     }
-    cx.label(ys[1], ROW, &label, "Arraste o biscoito até ele; arremesse ele na cesta.", CW - 300.0);
+    cx.label(ys[1], ROW, &label, "Arraste o biscoito até ele; arremesse ele na cesta.", cx.cw - 300.0);
     let hoop = if st.hoop { "Tirar a cesta" } else { "Cesta de basquete" };
     let w = cx.button_w(hoop);
-    let hx = CX + CW - 18.0 - w;
+    let hx = CX + cx.cw - 18.0 - w;
     cx.button(hx, ys[1] + 14.0, hoop, Look::Secondary, Act::Hoop, true);
     let w = cx.button_w("Dar biscoito");
     cx.button(hx - 8.0 - w, ys[1] + 14.0, "Dar biscoito", Look::Primary, Act::Cookie, true);
@@ -943,7 +997,7 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     // recordes
     let y = y + 76.0 + ROW + 20.0;
     let ys = cx.card(y, &[ROW]);
-    let third = CW / 3.0;
+    let third = cx.cw / 3.0;
     cx.rect(CX + third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
     cx.rect(CX + 2.0 * third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
     let records = [
@@ -962,7 +1016,7 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 fn collection<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let items = crate::toys::ITEMS;
     let (cols, gap, ch) = (5usize, 10.0, 112.0);
-    let cw = (CW - gap * (cols - 1) as f32) / cols as f32;
+    let cw = (cx.cw - gap * (cols - 1) as f32) / cols as f32;
     for (i, (name, emoji, _)) in items.iter().enumerate() {
         let n = st.collection.get(i).copied().unwrap_or(0);
         let x = CX + (i % cols) as f32 * (cw + gap);
@@ -995,7 +1049,7 @@ fn collection<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     } else {
         format!("{found} de {} tipos achados · {} no total. O trevo e o diamante são raros!", items.len(), plural(total, "coisinha", "coisinhas"))
     };
-    cx.write(&line, CX + 2.0, y, 13.0, MUTED, false, Some(CW));
+    cx.write(&line, CX + 2.0, y, 13.0, MUTED, false, Some(cx.cw));
 }
 
 fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
@@ -1015,9 +1069,9 @@ fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         Some((false, left)) => (format!("Pausa! ☕ Volta em {}.", clock(left)), "Parar".to_string()),
     };
     let w = cx.button_w(&label);
-    cx.label(ys[3], ROW, "Modo foco (pomodoro) 🍅", &about, CW - w - 60.0);
+    cx.label(ys[3], ROW, "Modo foco (pomodoro) 🍅", &about, cx.cw - w - 60.0);
     let look = if st.focus.is_some() { Look::Secondary } else { Look::Primary };
-    cx.button(CX + CW - 18.0 - w, ys[3] + (ROW - 32.0) / 2.0, &label, look, Act::Focus, true);
+    cx.button(CX + cx.cw - 18.0 - w, ys[3] + (ROW - 32.0) / 2.0, &label, look, Act::Focus, true);
     let y = TOP + 4.0 * ROW + 26.0;
     cx.section(y, "Próximas reuniões");
     let lines: Vec<String> = if !st.meetings {
@@ -1025,7 +1079,7 @@ fn reminders<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     } else if st.cal_lines.is_empty() {
         vec!["Nenhuma reunião por enquanto.".into()]
     } else {
-        st.cal_lines.iter().take(4).cloned().collect()
+        st.cal_lines.iter().take(4 + ((cx.h - H) / 40.0) as usize).cloned().collect()
     };
     let n = lines.len();
     let ys = cx.card(y + 24.0, &vec![40.0; n]);
@@ -1040,9 +1094,9 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         let ys = cx.card(TOP, &[ROW]);
         cx.switch_row(ys[0], ROW, "Modo online", "Encontra colegas na mesma rede (porta UDP 47474).", Switch::Online, false);
         let y = TOP + ROW + 28.0;
-        cx.write("Com o modo online ligado, o seu Clawd visita a tela dos colegas, leva recados,", CX + 2.0, y, 13.0, MUTED, false, Some(CW));
-        cx.write("briga com o Clawd deles e vocês podem duelar pelo teclado.", CX + 2.0, y + 20.0, 13.0, MUTED, false, Some(CW));
-        cx.write("Nada passa pela internet: só a rede local.", CX + 2.0, y + 48.0, 13.0, FAINT, false, Some(CW));
+        cx.write("Com o modo online ligado, o seu Clawd visita a tela dos colegas, leva recados,", CX + 2.0, y, 13.0, MUTED, false, Some(cx.cw));
+        cx.write("briga com o Clawd deles e vocês podem duelar pelo teclado.", CX + 2.0, y + 20.0, 13.0, MUTED, false, Some(cx.cw));
+        cx.write("Nada passa pela internet: só a rede local.", CX + 2.0, y + 48.0, 13.0, FAINT, false, Some(cx.cw));
         if let Some(e) = &st.net_error {
             checks(cx, y + 88.0, std::slice::from_ref(e));
         }
@@ -1058,8 +1112,8 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
     let w = cx.button_w("Mudar");
     let me = if st.my_ip.is_empty() { st.name.clone() } else { format!("{} · seu IP: {}", st.name, st.my_ip) };
-    cx.label(ys[1], rh, "Seu nome", &me, CW - w - 60.0);
-    cx.button(CX + CW - 18.0 - w, ys[1] + (rh - 32.0) / 2.0, "Mudar", Look::Secondary, Act::Name, true);
+    cx.label(ys[1], rh, "Seu nome", &me, cx.cw - w - 60.0);
+    cx.button(CX + cx.cw - 18.0 - w, ys[1] + (rh - 32.0) / 2.0, "Mudar", Look::Secondary, Act::Name, true);
 
     cx.switch_row(ys[2], rh, "Visitar colegas sozinho", "A cada 10 a 20 minutos, sem agente trabalhando.", Switch::AutoVisit, st.auto_visit);
     cx.switch_row(ys[3], rh, "Modo batalha", "Às vezes brigam quando se encontram.", Switch::Battle, st.battle);
@@ -1067,11 +1121,12 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let y = TOP + 4.0 * rh + 22.0;
     cx.section(y + 6.0, "Colegas");
     let w = cx.button_w("Conectar por IP");
-    cx.button(CX + CW - w, y, "Conectar por IP", Look::Secondary, Act::AddIp, true);
+    cx.button(CX + cx.cw - w, y, "Conectar por IP", Look::Secondary, Act::AddIp, true);
     let wt = cx.button_w("Testar conexão");
-    cx.button(CX + CW - w - 8.0 - wt, y, "Testar conexão", if st.people.is_empty() { Look::Primary } else { Look::Secondary }, Act::NetTest, true);
+    cx.button(CX + cx.cw - w - 8.0 - wt, y, "Testar conexão", if st.people.is_empty() { Look::Primary } else { Look::Secondary }, Act::NetTest, true);
     let y = y + 14.0;
-    let shown = 3;
+    // (numa janela mais alta cabem mais)
+    let shown = 3 + ((cx.h - H) / 48.0) as usize;
     if st.people.is_empty() {
         let ys = cx.card(y + 28.0, &[44.0]);
         cx.write_mid("Ninguém online ainda.", CX + 18.0, ys[0] + 22.0, 13.0, MUTED, false);
@@ -1082,12 +1137,12 @@ fn online<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let ys = cx.card(y + 28.0, &vec![48.0; n]);
     for (p, ry) in st.people.iter().take(shown).zip(&ys) {
         let ry = *ry;
-        cx.write(&p.name, CX + 18.0, ry + 7.0, 14.0, if p.id.is_some() { TEXT } else { MUTED }, true, Some(CW - 220.0));
-        cx.write(&p.detail, CX + 18.0, ry + 26.0, 11.5, MUTED, false, Some(CW - 220.0));
+        cx.write(&p.name, CX + 18.0, ry + 7.0, 14.0, if p.id.is_some() { TEXT } else { MUTED }, true, Some(cx.cw - 220.0));
+        cx.write(&p.detail, CX + 18.0, ry + 26.0, 11.5, MUTED, false, Some(cx.cw - 220.0));
         if let Some(id) = p.id {
             let wd = cx.button_w("Duelo");
             let wv = cx.button_w("Visitar");
-            let bx = CX + CW - 18.0 - wd;
+            let bx = CX + cx.cw - 18.0 - wd;
             cx.button(bx, ry + 8.0, "Duelo", Look::Primary, Act::Duel(id), st.can_duel);
             cx.button(bx - 8.0 - wv, ry + 8.0, "Visitar", Look::Secondary, Act::Visit(id), true);
         }
@@ -1112,7 +1167,7 @@ fn net_test<T: TextRaster>(cx: &mut Ctx<T>, test: &NetTest) {
     let y = TOP + 48.0;
     if test.busy {
         let ys = cx.card(y, &[ROW]);
-        cx.label(ys[0], ROW, "Testando…", "Firewall, ping e procurando Clawds na rede. Leva uns segundos.", CW - 40.0);
+        cx.label(ys[0], ROW, "Testando…", "Firewall, ping e procurando Clawds na rede. Leva uns segundos.", cx.cw - 40.0);
     } else {
         checks(cx, y, &test.checks);
     }
@@ -1120,8 +1175,8 @@ fn net_test<T: TextRaster>(cx: &mut Ctx<T>, test: &NetTest) {
 
 /// Lista de resultados a partir de `y`; o que não couber fica para o relatório copiado.
 fn checks<T: TextRaster>(cx: &mut Ctx<T>, y: f32, list: &[Check]) {
-    let room = Some(CW - 58.0);
-    let bottom = H - 44.0;
+    let room = Some(cx.cw - 58.0);
+    let bottom = cx.h - 44.0;
     let mut rows = Vec::new();
     let mut at = y;
     for c in list {
@@ -1158,7 +1213,7 @@ fn checks<T: TextRaster>(cx: &mut Ctx<T>, y: f32, list: &[Check]) {
     }
     let left = list.len() - rows.len();
     if left > 0 {
-        cx.write(&format!("+{left} no relatório: clique em Copiar"), CX + 2.0, at + 8.0, 12.0, MUTED, false, Some(CW));
+        cx.write(&format!("+{left} no relatório: clique em Copiar"), CX + 2.0, at + 8.0, 12.0, MUTED, false, Some(cx.cw));
     }
 }
 
@@ -1166,7 +1221,7 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let r = &st.record;
     let stats = [(r.wins, "vitórias"), (r.losses, "derrotas"), (r.streak, "seguidas agora"), (r.best_streak, "melhor sequência")];
     let gap = 10.0;
-    let tw = (CW - 3.0 * gap) / 4.0;
+    let tw = (cx.cw - 3.0 * gap) / 4.0;
     for (i, (n, what)) in stats.iter().enumerate() {
         let x = CX + i as f32 * (tw + gap);
         cx.framed(x, TOP, tw, 74.0, 12.0, CARD, BORDER);
@@ -1179,15 +1234,15 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     } else {
         format!("Título: {title} · {} no treino", plural(r.practice_wins, "vitória", "vitórias"))
     };
-    cx.write(&line, CX + 2.0, TOP + 86.0, 12.0, MUTED, false, Some(CW));
+    cx.write(&line, CX + 2.0, TOP + 86.0, 12.0, MUTED, false, Some(cx.cw));
 
     let y = TOP + 116.0;
     let ys = cx.card(y, &[96.0]);
     if st.dueling {
-        cx.label(ys[0], 52.0, "Duelo acontecendo", "Esc no ringue também sai.", CW - 40.0);
+        cx.label(ys[0], 52.0, "Duelo acontecendo", "Esc no ringue também sai.", cx.cw - 40.0);
         cx.button(CX + 18.0, ys[0] + 50.0, "Sair do duelo", Look::Danger, Act::QuitDuel, true);
     } else {
-        cx.label(ys[0], 52.0, "Treinar contra o computador", "Vencer 5 treinos libera a Faixa de lutador.", CW - 40.0);
+        cx.label(ys[0], 52.0, "Treinar contra o computador", "Vencer 5 treinos libera a Faixa de lutador.", cx.cw - 40.0);
         let mut x = CX + 18.0;
         for (label, n) in [("Luta única", 1u8), ("Melhor de 3", 3), ("Melhor de 5", 5)] {
             x += cx.button(x, ys[0] + 50.0, label, if n == 1 { Look::Primary } else { Look::Secondary }, Act::Practice(n), st.can_duel) + 8.0;
@@ -1199,13 +1254,13 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let ys = cx.card(y, &[56.0]);
     if st.tourney_on {
         let w = cx.button_w("Sair");
-        cx.label(ys[0], 56.0, "Torneio 🏆", &st.tourney, CW - w - 60.0);
-        cx.button(CX + CW - 18.0 - w, ys[0] + 12.0, "Sair", Look::Secondary, Act::Tourney(0), true);
+        cx.label(ys[0], 56.0, "Torneio 🏆", &st.tourney, cx.cw - w - 60.0);
+        cx.button(CX + cx.cw - 18.0 - w, ys[0] + 12.0, "Sair", Look::Secondary, Act::Tourney(0), true);
     } else {
         let about = if st.tourney.is_empty() { "Mata-mata com os colegas. Quem vence ganha skin.".to_string() } else { st.tourney.clone() };
         let (w4, w8) = (cx.button_w("4 lutadores"), cx.button_w("8 lutadores"));
-        cx.label(ys[0], 56.0, "Torneio 🏆", &about, CW - w4 - w8 - 68.0);
-        let bx = CX + CW - 18.0 - w8;
+        cx.label(ys[0], 56.0, "Torneio 🏆", &about, cx.cw - w4 - w8 - 68.0);
+        let bx = CX + cx.cw - 18.0 - w8;
         cx.button(bx, ys[0] + 12.0, "8 lutadores", Look::Secondary, Act::Tourney(8), st.can_duel);
         cx.button(bx - 8.0 - w4, ys[0] + 12.0, "4 lutadores", Look::Primary, Act::Tourney(4), st.can_duel);
     }
@@ -1214,7 +1269,7 @@ fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.section(y, "Controles");
     let ys = cx.card(y + 24.0, &[148.0]);
     let top = ys[0] + 18.0;
-    let col = CW / 2.0;
+    let col = cx.cw / 2.0;
     let left: [(&[&str], &str); 5] = [
         (&["A", "D"], "andar · para trás defende"),
         (&["S"], "agachar"),
@@ -1246,8 +1301,8 @@ fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let ys = cx.card(TOP, &[rh; 4]);
 
     let (wc, wd) = (cx.button_w("Conectar"), cx.button_w("Desconectar"));
-    cx.label(ys[0], rh, "Agentes de IA", "Claude Code, Cursor e Codex (Windows e WSL).", CW - wc - wd - 64.0);
-    let bx = CX + CW - 18.0 - wd;
+    cx.label(ys[0], rh, "Agentes de IA", "Claude Code, Cursor e Codex (Windows e WSL).", cx.cw - wc - wd - 64.0);
+    let bx = CX + cx.cw - 18.0 - wd;
     let by = ys[0] + (rh - 32.0) / 2.0;
     cx.button(bx, by, "Desconectar", Look::Secondary, Act::Disconnect, !st.agents_busy);
     cx.button(bx - 8.0 - wc, by, "Conectar", Look::Primary, Act::Connect, !st.agents_busy);
@@ -1264,44 +1319,44 @@ fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         None => format!("Você está na versão {}.", st.version),
     };
     let w = cx.button_w(&label);
-    cx.label(ys[2], rh, "Atualização", &about, CW - w - 60.0);
-    cx.button(CX + CW - 18.0 - w, ys[2] + (rh - 32.0) / 2.0, &label, look, Act::Update, !st.update_busy);
+    cx.label(ys[2], rh, "Atualização", &about, cx.cw - w - 60.0);
+    cx.button(CX + cx.cw - 18.0 - w, ys[2] + (rh - 32.0) / 2.0, &label, look, Act::Update, !st.update_busy);
 
     let w = cx.button_w("Fechar");
-    cx.label(ys[3], rh, "Fechar o Clawd", "Sai do app (ele volta quando você abrir de novo).", CW - w - 60.0);
-    cx.button(CX + CW - 18.0 - w, ys[3] + (rh - 32.0) / 2.0, "Fechar", Look::Danger, Act::Quit, true);
+    cx.label(ys[3], rh, "Fechar o Clawd", "Sai do app (ele volta quando você abrir de novo).", cx.cw - w - 60.0);
+    cx.button(CX + cx.cw - 18.0 - w, ys[3] + (rh - 32.0) / 2.0, "Fechar", Look::Danger, Act::Quit, true);
 
     let mut y = TOP + 4.0 * rh + 24.0;
     if !st.agent_line.is_empty() {
-        cx.write(&st.agent_line, CX + 2.0, y, 13.0, TEXT, false, Some(CW));
+        cx.write(&st.agent_line, CX + 2.0, y, 13.0, TEXT, false, Some(cx.cw));
         y += 30.0;
     }
-    cx.write("Dica: clique no ícone do Clawd perto do relógio para abrir este painel; com o botão", CX + 2.0, y, 12.0, FAINT, false, Some(CW));
-    cx.write("direito sai o menu rápido (pausar, treinar, colegas).", CX + 2.0, y + 18.0, 12.0, FAINT, false, Some(CW));
+    cx.write("Dica: clique no ícone do Clawd perto do relógio para abrir este painel; com o botão", CX + 2.0, y, 12.0, FAINT, false, Some(cx.cw));
+    cx.write("direito sai o menu rápido (pausar, treinar, colegas).", CX + 2.0, y + 18.0, 12.0, FAINT, false, Some(cx.cw));
 }
 
 fn team<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     if !st.online {
-        cx.write("Ligue o modo online (aba Online) para ver o placar dos colegas.", CX + 2.0, TOP, 13.0, MUTED, false, Some(CW));
+        cx.write("Ligue o modo online (aba Online) para ver o placar dos colegas.", CX + 2.0, TOP, 13.0, MUTED, false, Some(cx.cw));
         return;
     }
     if st.watching {
         let ys = cx.card(TOP, &[ROW]);
         let w = cx.button_w("Parar de assistir");
-        cx.label(ys[0], ROW, "Assistindo a um duelo 🍿", "Ele pega a pipoca e vocês torcem juntos.", CW - w - 60.0);
-        cx.button(CX + CW - 18.0 - w, ys[0] + (ROW - 32.0) / 2.0, "Parar de assistir", Look::Secondary, Act::Watch(0), true);
+        cx.label(ys[0], ROW, "Assistindo a um duelo 🍿", "Ele pega a pipoca e vocês torcem juntos.", cx.cw - w - 60.0);
+        cx.button(CX + cx.cw - 18.0 - w, ys[0] + (ROW - 32.0) / 2.0, "Parar de assistir", Look::Secondary, Act::Watch(0), true);
     }
     let top = if st.watching { TOP + ROW + 16.0 } else { TOP };
     // cabeçalho das colunas
-    let cols = [("vitórias", CX + CW - 250.0), ("embaixadinhas", CX + CW - 180.0), ("cestas", CX + CW - 80.0)];
+    let cols = [("vitórias", CX + cx.cw - 250.0), ("embaixadinhas", CX + cx.cw - 180.0), ("cestas", CX + cx.cw - 80.0)];
     for (label, x) in cols {
         cx.write(label, x, top, 11.5, FAINT, false, None);
     }
     let rh = 46.0;
-    let max = if st.watching { 6 } else { 7 };
+    let max = if st.watching { 6 } else { 7 } + ((cx.h - H) / rh) as usize;
     let rows: Vec<&TeamRow> = st.team.iter().take(max).collect();
     if rows.len() <= 1 {
-        cx.write("Ninguém na rede ainda. Quando um colega abrir o Clawd, ele aparece aqui.", CX + 2.0, top + 24.0, 13.0, MUTED, false, Some(CW));
+        cx.write("Ninguém na rede ainda. Quando um colega abrir o Clawd, ele aparece aqui.", CX + 2.0, top + 24.0, 13.0, MUTED, false, Some(cx.cw));
     }
     let ys = cx.card(top + 22.0, &vec![rh; rows.len()]);
     for (i, (row, y)) in rows.iter().zip(ys).enumerate() {
@@ -1335,7 +1390,7 @@ fn team<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 fn medals<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let all = &crate::achievements::ALL;
     let (cols, gap, ch) = (3usize, 7.0, 54.0);
-    let cw = (CW - gap * (cols - 1) as f32) / cols as f32;
+    let cw = (cx.cw - gap * (cols - 1) as f32) / cols as f32;
     for (i, a) in all.iter().enumerate() {
         let got = st.achieved.iter().any(|id| id == a.id);
         let x = CX + (i % cols) as f32 * (cw + gap);
@@ -1348,7 +1403,7 @@ fn medals<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     }
     let n = all.iter().filter(|a| st.achieved.iter().any(|id| id == a.id)).count();
     let y = TOP + (all.len().div_ceil(cols)) as f32 * (ch + gap) + 6.0;
-    cx.write(&format!("{n} de {} conquistas", all.len()), CX + 2.0, y, 13.0, MUTED, false, Some(CW));
+    cx.write(&format!("{n} de {} conquistas", all.len()), CX + 2.0, y, 13.0, MUTED, false, Some(cx.cw));
 }
 
 #[cfg(test)]
@@ -1395,26 +1450,29 @@ mod tests {
 
     fn render(st: &State, ui: &Ui, scale: f32) -> (Canvas, Vec<Hit>) {
         let mut c = Canvas::new(1, 1);
-        let hits = draw(&mut c, &mut Canvas::new(1, 1), scale, st, ui, &mut Blocks);
+        let hits = draw(&mut c, &mut Canvas::new(1, 1), View::normal(scale), st, ui, &mut Blocks);
         (c, hits)
     }
 
     #[test]
     fn every_tab_draws_and_its_hits_stay_on_the_card() {
-        for scale in [1.0, 1.25, 1.5, 2.0] {
+        let (least, base) = (View::least(1.0), View::normal(1.0));
+        let odd = [View::new(least.0, least.1), View::new(base.w + 500, base.h), View::new(base.w, base.h + 420), View::new(1920, 1040)];
+        for view in [1.0, 1.25, 1.5, 2.0].map(View::normal).into_iter().chain(odd) {
             let page = |war_map, war_page| State { war_map, war_page, ..busy_state() };
             for st in [State::default(), busy_state(), page(WAR_DAILY, 0), page(WAR_DESK, 0), page(0, 1)] {
                 // essas duas só mudam a aba Guerra
                 let only = st.war_map >= WAR_DAILY || st.war_page > 0;
                 for tab in TABS.into_iter().filter(|t| !only || *t == Tab::War) {
                     let ui = Ui { tab, hover: None, t: 1234 };
-                    let (c, hits) = render(&st, &ui, scale);
-                    assert_eq!((c.w as i32, c.h as i32), size(scale));
+                    let mut c = Canvas::new(1, 1);
+                    let hits = draw(&mut c, &mut Canvas::new(1, 1), view, &st, &ui, &mut Blocks);
+                    assert_eq!((c.w as i32, c.h as i32), (view.w, view.h));
                     assert!(!hits.is_empty());
                     for h in &hits {
                         assert!(h.x0 < h.x1 && h.y0 < h.y1, "{h:?}");
                         let (mx, my) = ((h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2);
-                        assert!(inside(scale, h.x0, h.y0) && inside(scale, h.x1 - 1, h.y1 - 1), "{tab:?} {h:?} fora do cartão");
+                        assert!(inside(view, h.x0, h.y0) && inside(view, h.x1 - 1, h.y1 - 1), "{tab:?} {h:?} fora do cartão");
                         assert_eq!(hit_at(&hits, mx, my), Some(h.act), "{tab:?}: {h:?} coberto por outro");
                     }
                     // as abas da lateral sempre dão para clicar (menos a aberta)
@@ -1428,9 +1486,39 @@ mod tests {
     }
 
     #[test]
+    fn a_stretched_window_shows_everything_bigger_or_wider() {
+        let base = View::normal(1.0);
+        // só mais larga ou só mais alta: o mesmo desenho, com mais espaço
+        let (wide, high) = (View::new(base.w + 400, base.h), View::new(base.w, base.h + 300));
+        assert!((wide.s - 1.0).abs() < 0.01 && (wide.card().0 - W - 400.0).abs() < 2.0);
+        assert!((high.s - 1.0).abs() < 0.01 && (high.card().1 - H - 300.0).abs() < 2.0);
+        // as duas: tudo maior
+        assert!(View::new(base.w * 3 / 2, base.h * 3 / 2).s > 1.45);
+        assert_eq!(View::normal(1.5).card(), (W, H));
+        let st = State { people: (0..9).map(|i| Peer { name: "Ana".into(), detail: String::new(), id: Some(i) }).collect(), ..busy_state() };
+        let people = |view: View| draw(&mut Canvas::new(1, 1), &mut Canvas::new(1, 1), view, &st, &Ui { tab: Tab::Online, hover: None, t: 0 }, &mut Blocks).iter().filter(|h| matches!(h.act, Act::Visit(_))).count();
+        assert!(people(high) > people(base), "mais alta, mais colegas");
+    }
+
+    #[test]
+    fn the_edges_pull_and_the_middle_does_not() {
+        for v in [View::normal(1.0), View::normal(2.0), View::new(1500, 700)] {
+            let px = |p: f32| ((MARGIN + p) * v.s) as i32;
+            let (w, h) = v.card();
+            assert_eq!(v.edge(px(-3.0), px(h / 2.0)), Some((-1, 0)));
+            assert_eq!(v.edge(px(w - 2.0), px(h / 2.0)), Some((1, 0)));
+            assert_eq!(v.edge(px(w / 2.0), px(2.0)), Some((0, -1)));
+            assert_eq!(v.edge(px(w - 4.0), px(h - 4.0)), Some((1, 1)));
+            assert_eq!(v.edge(px(4.0), px(h - 1.0)), Some((-1, 1)));
+            assert_eq!(v.edge(px(w / 2.0), px(h / 2.0)), None);
+            assert_eq!(v.edge(0, 0), None, "a sombra não puxa");
+        }
+    }
+
+    #[test]
     fn the_window_fits_small_screens() {
         // 1366 × 768 com a barra de tarefas, a 100%
-        let (w, h) = size(1.0);
+        let View { w, h, .. } = View::normal(1.0);
         assert!(w <= 1366 && h <= 720, "{w} × {h}");
     }
 
@@ -1526,7 +1614,7 @@ mod tests {
         }
         assert!(!has(&st, Act::AddIp));
         for h in acts(&st) {
-            assert!(inside(1.5, h.x0, h.y0) && inside(1.5, h.x1 - 1, h.y1 - 1), "{h:?}");
+            assert!(inside(View::normal(1.5), h.x0, h.y0) && inside(View::normal(1.5), h.x1 - 1, h.y1 - 1), "{h:?}");
         }
         let busy = State { net_test: Some(NetTest { busy: true, ..NetTest::default() }), ..busy_state() };
         assert!(has(&busy, Act::NetBack) && !has(&busy, Act::NetTest) && !has(&busy, Act::NetFix));
@@ -1554,10 +1642,10 @@ mod tests {
         let st = busy_state();
         let (_, hits) = render(&st, &Ui::default(), 1.5);
         let px = |v: f32| ((MARGIN + v) * 1.5) as i32;
-        assert!(grab(1.5, &hits, px(W / 2.0), px(20.0)));
-        assert!(!grab(1.5, &hits, px(W - 33.0), px(33.0)), "o X fecha, não arrasta");
-        assert!(!grab(1.5, &hits, px(W / 2.0), px(GRAB_H + 20.0)));
-        assert!(!grab(1.5, &hits, 2, 2), "a sombra não arrasta");
+        assert!(grab(View::normal(1.5), &hits, px(W / 2.0), px(20.0)));
+        assert!(!grab(View::normal(1.5), &hits, px(W - 33.0), px(33.0)), "o X fecha, não arrasta");
+        assert!(!grab(View::normal(1.5), &hits, px(W / 2.0), px(GRAB_H + 20.0)));
+        assert!(!grab(View::normal(1.5), &hits, 2, 2), "a sombra não arrasta");
     }
 
     #[test]
