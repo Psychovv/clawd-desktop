@@ -687,6 +687,7 @@ impl Field {
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
         frozen(c, war, s, text);
         pads(c, war, s);
+        falls(c, war, cam, s);
         idol::temple(c, war, s);
         self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
@@ -1059,6 +1060,22 @@ fn pads(c: &mut Canvas, war: &War, s: i32) {
                 dot(c, x + 5.0, y - 3.5, 2.4, 0xfff5c542, s);
                 dot(c, x, y - 3.5, 2.0, 0xff94a3b8, s);
             }
+            (_, Map::Jungle) => {
+                // cogumelo que joga para o alto: respira, e afunda com alguém em cima
+                let low = if under.is_some_and(|u| (u.1, u.2) == (p.1, p.2)) { 2.0 } else { ((t * 2.2 + x).sin() * 0.5 + 0.5).round() };
+                for dy in 0..5 {
+                    dot_row(c, x, y - 1.0 - dy as f32, if dy == 0 { 3.0 } else { 2.0 }, if dy == 4 { 0xffc9b48a } else { 0xfff3e6c4 }, s);
+                }
+                for (dy, half) in [(0, 8.0), (1, 9.0), (2, 9.0), (3, 8.0), (4, 7.0), (5, 5.0), (6, 3.0)] {
+                    let up = y - 5.0 + low - dy as f32;
+                    dot_row(c, x, up, half + 1.0, 0xff3a0d14, s);
+                    dot_row(c, x, up, half, [0xff9b1c2b, 0xffc42a35, 0xffd93a3f, 0xffe5484a, 0xffe5484a, 0xfff0686a, 0xfff0686a][dy as usize], s);
+                }
+                dot_row(c, x, y - 12.0 + low, 3.0, 0xff3a0d14, s);
+                for (dx, dy, size) in [(-5.0, 7.5, 2.0), (0.5, 9.0, 3.0), (5.5, 7.5, 2.0)] {
+                    dot(c, x + dx, y - dy + low, size, 0xfffff4dc, s);
+                }
+            }
             (_, map) => {
                 // a boca do respiro e o vapor subindo
                 dot_row(c, x, y - 1.0, 6.0, mix(theme(map).top[0], 0xff000000, 0.45), s);
@@ -1248,6 +1265,24 @@ fn rope(c: &mut Canvas, war: &War, s: i32) {
     }
     dot(c, r.x, r.y, 3.0, OUTLINE, s);
     dot(c, r.x, r.y, 2.0, 0xffcbd5e1, s);
+}
+
+/// Riscos de espuma descendo pelas cachoeiras.
+fn falls(c: &mut Canvas, war: &War, cam: &Cam, s: i32) {
+    if war.map != Map::Jungle {
+        return;
+    }
+    const GAP: i32 = 46;
+    let (land, sea) = (&war.world.land, war.world.sea as i32);
+    let down = (war.now % 1_000_000) as i32 / 7;
+    for x in cam.x as i32..cam.x as i32 + cam.vw {
+        let from = (speck(x, 3) as i32 % GAP + down * (6 + x % 3) / 6) % GAP;
+        for y in (from..sea).step_by(GAP as usize).filter(|&y| land.mat(x, y) == warmap::FALLS) {
+            let long = 4 + x % 5;
+            let end = (y..y + long).take_while(|&y| y < sea && land.mat(x, y) == warmap::FALLS).count() as i32;
+            c.fill(x * s, y * s, (x + 1) * s, (y + end) * s, 0xc0f2fdff);
+        }
+    }
 }
 
 /// A janela que travou fica esbranquiçada, piscando devagar.
