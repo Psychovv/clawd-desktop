@@ -634,6 +634,12 @@ fn panel_preview() {
     let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
     for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
+        // na Guerra, a partida do cartaz corre um pouco antes da foto (`CLAWD_PANEL_WAIT` quadros)
+        let wait = std::env::var("CLAWD_PANEL_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+        for i in 0..if tab == Tab::War { wait } else { 0 } {
+            panel::draw(&mut canvas, &mut backdrop, scale, st, &Ui { t: i * 33, ..ui }, &mut glyphs);
+        }
+        let ui = if tab == Tab::War { Ui { t: wait * 33, ..ui } } else { ui };
         panel::draw(&mut canvas, &mut backdrop, scale, st, &ui, &mut glyphs);
         let mut scene = Canvas::new(w, h);
         for y in 0..h {
@@ -655,6 +661,18 @@ fn panel_preview() {
         panel::draw(&mut canvas, &mut backdrop, scale, &st, &ui, &mut glyphs);
     }
     eprintln!("quadro da aba Aparência: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    // e a da Guerra: trocar de mapa e cada quadro da partida
+    let snow = State { war_map: 3, ..st.clone() };
+    let mut cost: Vec<f64> = (0..300u64)
+        .map(|i| {
+            let start = std::time::Instant::now();
+            panel::draw(&mut canvas, &mut backdrop, scale, &snow, &Ui { tab: Tab::War, hover: None, t: 90_000 + i * 33 }, &mut glyphs);
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    let first = cost.remove(0);
+    cost.sort_by(f64::total_cmp);
+    eprintln!("aba Guerra: mapa novo {first:.0} ms, quadro {:.1} ms, o pior {:.0} ms", cost[cost.len() / 2], cost[cost.len() - 1]);
 
     let wanted: Vec<_> = glyphs.wanted.iter().map(|(t, p)| serde_json::json!([t, p])).collect();
     std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&wanted).unwrap()).unwrap();

@@ -3511,6 +3511,7 @@ impl App {
             war_page: self.war_page,
             war_rules: self.cfg.war_rules,
             war_names: self.cfg.war_names.clone(),
+            reduced: self.cfg.reduced,
             war_today: war::daily::pick(local_now().day).0.code(),
             war_scores: self.daily_rows(),
             agents_busy: self.setup_running,

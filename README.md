@@ -74,7 +74,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Equipe** | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
 | **Duelo** | seu placar, o título, o treino contra o computador, o torneio e os controles |
-| **Guerra** | os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha e o ranking |
+| **Guerra** | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
 
 ![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
@@ -355,6 +355,8 @@ acumulam).
 Inspirada em Worms: dois times de um a quatro Clawds num mapa que quebra, uma vez de cada. Roda numa **janelinha** no canto da
 tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guerra**, escolha o mapa e clique em
 **Fácil**, **Normal** ou **Difícil**, ou em **Chamar** ao lado de um colega. O menu rápido também tem **Guerra de Clawds**.
+O cartaz da aba é uma partida de verdade, robô contra robô, com o seu Clawd e os nomes do seu time, no mapa e com as
+regras que você escolheu. Ela para quando você abre outra janela ou começa a jogar.
 
 ![Guerra de Clawds: a câmera segue os tiros pelo mapa de queijo](docs/guerra.gif)
 
@@ -425,6 +427,8 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
 
 - Um toque em A ou D só vira o Clawd; segurando, ele pega o passo. Ladeira é mais devagar.
 - Encostado num degrau, o pulo guarda o embalo e sobe.
+- Caiu de um pulo ou de um mortal, ele leva **meio segundo para se ajeitar** (dá para virar, mirar e atirar). Para ir
+  longe depressa, use a corda, o jato ou o teleporte.
 - Depois do tiro você tem **3 segundos para fugir** (se ficar parado, a vez passa logo). Quem se machucou não foge.
 - Na mira ficam marcados o ângulo e a força do último tiro daquele Clawd, para corrigir em cima dele.
 

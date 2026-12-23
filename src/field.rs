@@ -5,13 +5,14 @@
 pub mod ending;
 mod juice;
 mod scene;
+pub mod show;
 
 use crate::behavior::{Action, CROUCH_MS};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
 use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
-use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
+use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, REST_MS, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
@@ -194,6 +195,8 @@ pub struct Cam {
     pub vh: i32,
     x: f32,
     y: f32,
+    /// Quanto dá para descer além do fundo do mapa (na vitrine do painel, que tem botões embaixo).
+    under: i32,
     /// Você arrastou o mapa: fica ali até mexer no jogo.
     pub free: bool,
 }
@@ -221,7 +224,7 @@ impl Cam {
     /// `size`: posição em `SIZES`; `s`: pixels de tela por pixel do sprite.
     pub fn new(size: usize, s: i32) -> Cam {
         let (vw, vh) = SIZES[size.min(SIZES.len() - 1)];
-        Cam { s, vw, vh, x: (warmap::W - vw) as f32 / 2.0, y: 60.0, free: false }
+        Cam { s, vw, vh, x: (warmap::W - vw) as f32 / 2.0, y: 60.0, under: 0, free: false }
     }
 
     /// A janela que melhor preenche `w` × `h` pixels com esta escala.
@@ -287,7 +290,7 @@ impl Cam {
 
     fn place(&mut self, x: f32, y: f32) {
         self.x = x.clamp(0.0, (warmap::W - self.vw) as f32);
-        self.y = y.clamp(-SKY_ROOM as f32, (warmap::H - self.vh) as f32);
+        self.y = y.clamp(-SKY_ROOM as f32, (warmap::H + self.under - self.vh) as f32);
     }
 
     /// Onde a ação está: o tiro, a explosão, quem caiu ou quem joga.
@@ -423,6 +426,19 @@ pub struct Side {
     pub color: u32,
     pub kind: Kind,
     pub skin: Skin,
+}
+
+impl Side {
+    /// O seu lado: a skin dourada pinta o corpo todo.
+    pub fn new(name: String, body: u32, kind: Kind, skin: Skin) -> Side {
+        Side { name, color: if skin == Skin::Gold { 0xffe8b923 } else { body }, kind, skin }
+    }
+
+    /// O robô que joga contra este lado: outro bicho, de outra cor.
+    pub fn robot(&self) -> Side {
+        let color = sprite::PALETTE.iter().copied().find(|&c| c != self.color).unwrap_or(sprite::PALETTE[0]);
+        Side { name: "Robô".into(), color, kind: if self.kind == Kind::Cat { Kind::Clawd } else { Kind::Cat }, skin: Skin::None }
+    }
 }
 
 pub struct Info<'a> {
@@ -562,6 +578,29 @@ impl Field {
 
     /// Desenha a janela inteira em `c`.
     pub fn draw(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
+        self.stage(c, war, info, cam, text);
+        self.minimap(c, war, info, cam);
+        top_bar(c, war, info, cam, text);
+        weapons(c, war, cam, text);
+        if let Some(line) = info.replay {
+            ending::ribbon(c, line, war.now, cam, text);
+        } else if let Some(card) = info.card {
+            card.draw(c, info.sides, cam, info.mouse, text);
+        } else {
+            feed(c, war, cam, text);
+            banner(c, war, info, cam, text);
+        }
+        if info.menu {
+            menu(c, war, info, cam, text);
+        }
+        if let Some((what, how)) = info.ask {
+            ask(c, cam, what, how, text);
+        }
+        grip(c, cam.s);
+    }
+
+    /// Só o campo, sem as barras nem os avisos (o lugar das barras fica como estava).
+    fn stage(&mut self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl TextRaster) {
         let (w, h) = cam.size();
         if (c.w as i32, c.h as i32) != (w, h) {
             c.resize(w as usize, h as usize);
@@ -570,7 +609,6 @@ impl Field {
         self.scene.tick(war);
         self.juice.tick(war, info.calm);
         // a tremida só mexe no desenho
-        let still = cam;
         let mut cam = *cam;
         let (jx, jy) = self.juice.jolt();
         cam.shift(jx, jy);
@@ -616,25 +654,6 @@ impl Field {
         }
         (c.ox, c.oy) = (0, 0);
         weather(c, war, cam);
-        let cam = still;
-        self.minimap(c, war, info, cam);
-        top_bar(c, war, info, cam, text);
-        weapons(c, war, cam, text);
-        if let Some(line) = info.replay {
-            ending::ribbon(c, line, war.now, cam, text);
-        } else if let Some(card) = info.card {
-            card.draw(c, info.sides, cam, info.mouse, text);
-        } else {
-            feed(c, war, cam, text);
-            banner(c, war, info, cam, text);
-        }
-        if info.menu {
-            menu(c, war, info, cam, text);
-        }
-        if let Some((what, how)) = info.ask {
-            ask(c, cam, what, how, text);
-        }
-        grip(c, s);
     }
 
     fn minimap(&self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam) {
@@ -849,6 +868,9 @@ fn pose(war: &War, i: usize, f: &Fighter) -> (Action, u64) {
     } else if !f.grounded {
         // subindo, de pernas recolhidas
         (if f.vy < 0.0 { Action::Leap } else { Action::Fall }, CROUCH_MS + war.now)
+    } else if i == war.active && war.resting() {
+        // o agachadinho dura a pausa toda
+        (Action::Land, (war.now - f.landed_at) * LAND_MS / REST_MS)
     } else if !f.walking && f.landed_at > 0 && war.now < f.landed_at + LAND_MS {
         (Action::Land, war.now - f.landed_at)
     } else if f.walking {
