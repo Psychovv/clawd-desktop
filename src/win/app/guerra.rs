@@ -175,9 +175,8 @@ impl App {
         if self.cfg.war_map == panel::WAR_DESK {
             return warmap::Map::Desktop;
         }
-        let pick = self.cfg.war_map as u64;
-        let any = (seed ^ seed >> 17) % warmap::MAPS.len() as u64;
-        warmap::Map::from_code(pick.checked_sub(1).unwrap_or(any)).unwrap_or(warmap::Map::Isles)
+        let any = (seed ^ seed >> 17) as usize % warmap::MAPS.len();
+        warmap::MAPS[usize::from(self.cfg.war_map).checked_sub(1).unwrap_or(any)]
     }
 
     /// As janelas abertas no monitor do Clawd, de cima para baixo: só o lugar e o tamanho.
