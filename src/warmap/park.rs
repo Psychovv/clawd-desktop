@@ -107,11 +107,13 @@ pub fn build(land: &mut Land, d: &mut Dice) {
         let (ride, tall) = rides.remove(d.int(0, rides.len() as i32 - 1) as usize);
         (x, y, ride, tall)
     });
+    let end_ride = [castle, carousel][d.int(0, 1) as usize];
 
     tunnels(&mut p, d, [entry, one, two, three, end]);
     gate(&mut p, 146, entry);
     wheel(&mut p, 412, entry);
     tower(&mut p, 2060, end, d.int(380, 430));
+    end_ride(&mut p, 2226, end);
     plots.iter().for_each(|&(x, y, ride, _)| ride(&mut p, x, y));
     // a ponte de tábuas por cima do vão
     let (a, z) = (GAP.0 - 14, GAP.1 + 14);
@@ -400,5 +402,46 @@ fn galleon(p: &mut Pen, x: i32, y: i32) {
     p.rect(x - 86, y - 90, 3, 3, DARK);
     for k in 0..6 {
         p.rect(x + if k % 2 == 0 { -14 } else { 3 }, y - 62 - 18 * k, 11, 3, METAL);
+    }
+}
+
+/// O castelo inflável: no meio dele, uma cama elástica.
+fn castle(p: &mut Pen, x: i32, y: i32) {
+    for s in [-1, 1] {
+        // o muro, com o portão embaixo
+        for k in 0..5 {
+            let wx = x + s * (20 + k * 8) - 4;
+            p.rect(wx, y - if k % 2 == 0 { 48 } else { 42 }, 8, if k % 2 == 0 { 24 } else { 18 }, if k % 2 == 0 { YELLOW } else { ORANGE });
+        }
+        p.back(x + s * 36 - 20, y - 24, 40, 24, TENT);
+        let t = x + s * 67;
+        p.rect(t - 12, y - 72, 25, 46, PINK);
+        p.back(t - 12, y - 26, 25, 26, TENT);
+        for k in 0..3 {
+            p.rect(t - 12 + k * 9, y - 78, 7, 6, PURPLE);
+        }
+        p.window(t - 4, y - 62, 9, 12, PANE);
+        p.back(t, y - 100, 1, 22, STEEL);
+        p.back(if s < 0 { t - 12 } else { t + 1 }, y - 100, 12, 7, LAMP);
+    }
+    p.rect(x - 15, y - 6, 31, 6, PURPLE);
+    p.spot(Spot::Spring, x, y - 20);
+}
+
+fn carousel(p: &mut Pen, x: i32, y: i32) {
+    p.rect(x - 64, y - 8, 129, 8, YELLOW);
+    p.rect(x - 70, y - 4, 6, 4, WOOD);
+    p.rect(x + 65, y - 4, 6, 4, WOOD);
+    p.rect(x - 70, y - 54, 141, 5, PAPER);
+    p.peak(x, y - 82, 72, 28, PINK);
+    p.oval(x, y - 84, 4, 4, YELLOW);
+    p.back(x - 4, y - 49, 9, 41, LAMP);
+    for (dx, up, m) in [(-46, 26, PAPER), (-24, 32, ORANGE), (22, 32, TEAL), (44, 26, PAPER)] {
+        p.back(x + dx, y - 49, 2, 41, STEEL);
+        p.rect(x + dx - 7, y - up, 15, 7, m);
+        p.rect(x + dx + 5, y - up - 5, 4, 6, m);
+    }
+    for k in 0..12 {
+        p.back(x - 66 + k * 12, y - 49, 2, 3, LAMP);
     }
 }
