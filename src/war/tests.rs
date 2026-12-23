@@ -2,6 +2,7 @@
 
 use super::arms::AMMO;
 use super::body::step_along;
+use super::bot::land_at;
 use super::things::MAX_CRATES;
 use super::*;
 use crate::warmap::PLACES as MAPS;
