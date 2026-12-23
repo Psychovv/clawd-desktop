@@ -826,6 +826,9 @@ impl War {
         if self.turn > 1 && self.crates.len() < MAX_CRATES && self.rng.chance(CRATE_CHANCE) {
             self.drop_crate();
         }
+        if self.crates.len() < MAX_CRATES {
+            self.bait();
+        }
     }
 
     /// Uma caixa desce onde tem chão.

@@ -1,7 +1,7 @@
 //! O trem fantasma do Parque. O palhaço do fundo conta as vezes; no zero, o trem sai do túnel, corre a
 //! montanha-russa inteira e atropela quem estiver no trilho. (Trilho quebrado não segura fantasma.)
 
-use super::{Phase, Shell, Thing, War, Weapon, HALF, STEP_MS, TALL};
+use super::{Crate, Fx, Phase, Shell, Thing, War, Weapon, HALF, STEP_MS, TALL};
 use crate::warmap::{Car, Map};
 
 /// De quantas em quantas vezes ele passa.
@@ -13,6 +13,8 @@ const TOSS: (f32, f32) = (150.0, 165.0);
 /// Vagões, contando a locomotiva, e a distância de um ao outro, em pontos do trilho.
 const CARS: i32 = 5;
 const LINK: i32 = 12;
+/// Com quantas vezes faltando cai a isca.
+const BAIT: u32 = 3;
 /// Do meio do vagão até a ponta, e a altura dele.
 const LONG: f32 = 12.0;
 const HIGH: f32 = 17.0;
@@ -33,6 +35,24 @@ impl War {
         let rail = &self.world.land.rail;
         let head = rail.at(train.age) as i32;
         (0..CARS).filter_map(|n| Some(Car { n, ..rail.car(head - n * LINK)? })).collect()
+    }
+
+    /// Faltando três vezes, o palhaço deixa um presente bem no alto do trilho. Quem vai buscar?
+    pub(super) fn bait(&mut self) {
+        if self.train_in() != Some(BAIT) {
+            return;
+        }
+        let rail = &self.world.land.rail;
+        let sunk = self.world.sea - 200.0;
+        // (em cima do looping não: ali ele passa por dentro, de cabeça para baixo)
+        let flat = |c: &Car| c.uy < -0.93 && c.y < sunk && self.world.land.at(c.x as i32, c.y as i32 + 1);
+        let tops: Vec<(i32, i32)> = (0..rail.dots.len()).filter(|&i| rail.car(i as i32).as_ref().is_some_and(flat)).map(|i| rail.dots[i]).collect();
+        if tops.is_empty() {
+            return;
+        }
+        let (x, y) = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
+        let loot = self.loot();
+        self.crates.push(Crate { x: x as f32, y: (y - 60) as f32, loot, grounded: false });
     }
 
     pub(super) fn depart(&mut self) -> bool {
@@ -73,6 +93,11 @@ impl War {
                 (f.vx, f.vy) = (car.dx * TOSS.0, car.dy * 50.0 - TOSS.1);
                 (f.grounded, f.walking) = (false, false);
                 self.hurt(k, HIT);
+            }
+            // presente que ninguém buscou, ele leva
+            while let Some(k) = self.crates.iter().position(|k| on(k.x, k.y - 4.0, 2.0)) {
+                let k = self.crates.remove(k);
+                self.effect(Fx::Puff, k.x, k.y - 5.0);
             }
             // barril e mina no caminho vão junto
             while let Some(p) = self.props.iter().position(|p| matches!(p.thing, Thing::Barrel | Thing::Mine) && on(p.x, p.y - 4.0, 2.0)) {
@@ -123,6 +148,23 @@ mod tests {
             assert_eq!(war.train_in(), Some([1, 5, 4, 3, 2][turn as usize % 5]));
             assert_eq!(war.warning().is_some(), turn % 5 == 0);
             assert_eq!(skip_to(&mut war, turn + 1), usize::from(turn % 5 == 0), "{turn}");
+        }
+    }
+
+    /// O presente cai no trilho com três vezes de antecedência; se ninguém pega, o trem leva.
+    #[test]
+    fn the_bait_waits_on_the_track_until_the_train_takes_it() {
+        for seed in 0..8 {
+            let mut war = War::new(Map::Park, seed);
+            skip_to(&mut war, 3);
+            // (é a última que caiu; o paraquedas leva uns segundos)
+            let x = war.crates.last().unwrap().x;
+            (0..400).for_each(|_| war.step(Input::default()));
+            let bait = |w: &War| w.crates.iter().find(|c| c.x == x).map(|c| (c.y, c.grounded));
+            let (y, down) = bait(&war).unwrap();
+            assert!(down && war.world.land.rail.dots.iter().any(|d| (d.0 as f32 - x).abs() < 3.0 && (d.1 as f32 - y).abs() < 6.0), "semente {seed}: {x},{y}");
+            skip_to(&mut war, 6);
+            assert_eq!(bait(&war), None, "semente {seed}");
         }
     }
 
