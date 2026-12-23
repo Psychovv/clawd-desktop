@@ -22,6 +22,36 @@ const HAZE: u32 = 0xff4a2a6e;
 const NIGHT: u32 = 0xff14081a;
 const BLOOD: u32 = 0xff9c1626;
 
+/// Algarismos de 5 × 7, uma linha por byte.
+fn glyph(c: char) -> [u8; 7] {
+    match c {
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+
+
+        _ => [0; 7],
+    }
+}
+
+/// Escreve com o meio em (x, y), com contorno escuro.
+fn write(c: &mut Canvas, line: &str, x: i32, y: i32, px: i32, color: u32) {
+    let left = x - (line.chars().count() as i32 * 6 - 1) * px / 2;
+    let top = y - 7 * px / 2;
+    for (grow, color) in [(1.max(px / 2), NIGHT), (0, color)] {
+        for (n, ch) in line.chars().enumerate() {
+            for (row, bits) in glyph(ch).into_iter().enumerate() {
+                for b in (0..5).filter(|b| bits >> (4 - b) & 1 == 1) {
+                    let (x0, y0) = (left + (n as i32 * 6 + b) * px, top + row as i32 * px);
+                    c.fill(x0 - grow, y0 - grow, x0 + px + grow, y0 + px + grow, color);
+                }
+            }
+        }
+    }
+}
+
 /// O que muda no desenho dele de um quadro para o outro.
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Pose {
@@ -124,6 +154,10 @@ fn paint(pose: &Pose, size: f32) -> Canvas {
             };
             c.px[(y * w + x) as usize] = if glow { color } else { mix(color, HAZE, haze) };
         }
+    }
+    let at = |u: f32, v: f32| (((u + ROOM.0) * r) as i32, ((v + ROOM.2) * r) as i32);
+    if pose.left > 0 {
+        balloon(&mut c, at(-1.42, -0.55), at(-1.2, 0.98), r, haze, pose.left);
     }
     c
 }
@@ -232,6 +266,34 @@ fn body(u: f32, v: f32, grain: f32) -> Option<(u32, bool)> {
     let half = 0.55 + ((v - 1.0) * 1.6).min(0.62) + (v - 1.0) * 0.1;
     let button = [1.42, 1.78].iter().any(|y| oval(u, v, 0.0, *y, 0.1, 0.1));
     (side < half).then(|| (if button { 0xfff0a53a } else if (u * 3.0).floor() as i32 % 2 == 0 { 0xff4a2470 } else { 0xff331552 }, false))
+}
+
+/// O balão com o número, preso na luva.
+fn balloon(c: &mut Canvas, (x, y): (i32, i32), hand: (i32, i32), r: f32, haze: f32, left: u32) {
+    // por menor que ele esteja, o número dá para ler
+    let (rx, ry) = ((r * 0.4).max(11.0), (r * 0.47).max(13.0));
+    let y = y - (ry - r * 0.47) as i32;
+    let foot = y + ry as i32;
+    let n = (hand.1 - foot).max(1);
+    for k in 0..=n {
+        let t = k as f32 / n as f32;
+        let sway = (t * 6.0).sin() * r * 0.04;
+        let sx = (x as f32 + (hand.0 - x) as f32 * t + sway) as i32;
+        c.fill(sx, foot + k, sx + 1.max((r / 60.0) as i32), foot + k + 1, mix(0xffd9d2e6, HAZE, haze));
+    }
+    for dy in -(ry as i32)..=ry as i32 + 2 {
+        let k = dy as f32 / ry;
+        // redondo em cima, mais fino embaixo, e o nó
+        let half = if dy > ry as i32 { (dy - ry as i32 + 1) as f32 } else { (1.0 - k * k).max(0.0).sqrt() * rx * if k > 0.0 { 1.0 - 0.14 * k } else { 1.0 } };
+        for dx in -(half as i32)..=half as i32 {
+            let (a, grain) = (dx as f32 / rx, bayer(x + dx + 64, y + dy + 64));
+            let shine = oval(a, k, -0.45, -0.5, 0.16, 0.2);
+            let dark = a + k + grain * 0.4 > 0.95;
+            let color = if shine { 0xffffa79a } else if dark { 0xff8e1420 } else { 0xffd3242f };
+            c.fill(x + dx, y + dy, x + dx + 1, y + dy + 1, mix(color, HAZE, haze * 0.5));
+        }
+    }
+    write(c, &left.to_string(), x, y, ((r * 0.085) as i32).max(2), 0xffffffff);
 }
 
 /// Um trem inteiro, do último vagão até a locomotiva, meio transparente nas pontas do trilho.
