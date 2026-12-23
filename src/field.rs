@@ -626,7 +626,7 @@ impl Field {
             c.resize(w as usize, h as usize);
         }
         let s = cam.s;
-        self.scene.tick(war);
+        self.scene.tick(war, cam);
         self.juice.tick(war, info.calm);
         // a tremida só mexe no desenho
         let mut cam = *cam;
