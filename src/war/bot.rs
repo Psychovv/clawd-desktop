@@ -4,10 +4,10 @@
 use super::blast::{blast_on, in_reach};
 use super::shell::{bombs, fly, shot, Flight};
 use super::stunt::Stunt;
-use super::{guns, moves, route, Fighter, Input, Phase, Shell, Thing, War, Weapon, AIM_MAX, AIM_MIN, FUSES, STEP_MS, TALL};
+use super::{guns, idol, moves, route, Fighter, Input, Phase, Shell, Thing, War, Weapon, AIM_MAX, AIM_MIN, FUSES, STEP_MS, TALL};
 use crate::geom::clamp;
 use crate::rng::Rng;
-use crate::warmap;
+use crate::warmap::{self, Map};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -216,10 +216,20 @@ impl Bot {
     /// A água vem aí: o caminho para cima, se tiver.
     fn climb(&mut self, war: &War) {
         let me = war.acting();
+        if self.climbs < 3 && self.level != Level::Easy {
+            // pegou o ídolo: sai da frente da pedra, para onde der
+            let path = war.roll_path();
+            if idol::crushed(&path, me.x, me.y) {
+                self.climbs += 1;
+                self.route = route::Route::new(war, 4_000, |x, y| !idol::crushed(&path, x, y));
+                return;
+            }
+        }
         if self.climbs < 3 && self.level != Level::Easy && war.on_the_line(me.x, me.y) {
-            // o trem passa por aqui no fim desta vez
+            // o trem (ou a cobra) passa por aqui no fim desta vez; das grutas, a saída é mais longe
             self.climbs += 1;
-            self.route = route::Route::new(war, 5_000, |x, y| (x - me.x).abs() < 160.0 && !war.on_the_line(x, y));
+            let (max, far) = if war.map == Map::Jungle { (11_000, 420.0) } else { (5_000, 160.0) };
+            self.route = route::Route::new(war, max, |x, y| (x - me.x).abs() < far && !war.on_the_line(x, y));
             return;
         }
         let Some(line) = war.tide_mark().filter(|line| war.acting().y >= *line) else { return };
@@ -238,6 +248,8 @@ impl Bot {
         };
         let line = war.tide_mark().unwrap_or(war.world.sea);
         let loot: Vec<(f32, f32)> = war.crates.iter().filter(|c| c.grounded && c.y < line).map(|c| (c.x, c.y)).collect();
+        let idol = war.props.iter().filter(|p| p.thing == Thing::Idol).map(|p| (p.x, p.y));
+        let loot: Vec<(f32, f32)> = loot.into_iter().chain(idol).collect();
         if self.route.is_none() && !loot.is_empty() {
             let max = max.min(war.rules.turn_ms() as u32 / 3);
             self.route = route::Route::new(war, max, |x, y| loot.iter().any(|c| (c.0 - x).abs() <= 7.0 && (c.1 - y).abs() <= 8.0));
@@ -260,7 +272,7 @@ impl Bot {
     /// Depois do tiro: mergulha o passarinho na hora certa e foge da dinamite.
     fn follow(&self, war: &War) -> Input {
         let mut input = Input::default();
-        let (Some(s), Some(plan)) = (war.shells.first(), self.plan) else { return input };
+        let (Some(s), Some(plan)) = (war.shells.iter().find(|s| s.weapon != Weapon::Boulder), self.plan) else { return input };
         match s.weapon {
             Weapon::Bird => input.fire = plan.dive.is_some_and(|at| s.age + STEP_MS >= at),
             Weapon::Dynamite | Weapon::Grenade => {

@@ -278,6 +278,27 @@ mod tests {
         }
     }
 
+    /// O computador vai buscar, e depois sai da frente.
+    #[test]
+    fn the_robot_steals_it_and_gets_away() {
+        use crate::war::{Bot, Level};
+        let mut safe = 0;
+        for seed in 0..6 {
+            let mut war = thief(seed);
+            let me = war.active;
+            war.fighters[me].x += war.slope() * 60.0;
+            war.fighters[me].y += 14.0;
+            let mut bot = Bot::new(Level::Normal, seed);
+            while war.turn == 1 && (!war.awake() || war.boulder().is_some()) {
+                let input = bot.input(&war);
+                war.step(input);
+            }
+            assert!(war.awake(), "semente {seed}");
+            safe += i32::from(war.fighters[me].hp == war.rules.hp());
+        }
+        assert!(safe >= 5, "{safe} de 6");
+    }
+
     /// O outro PC vê o ídolo, a pedra e o templo acordado.
     #[test]
     fn the_guest_sees_the_temple_wake_up() {

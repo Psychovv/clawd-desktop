@@ -221,6 +221,30 @@ mod tests {
         });
     }
 
+    /// O computador, na vez em que ela vem, sai da gruta.
+    #[test]
+    fn the_robot_leaves_the_caves_in_time() {
+        use crate::war::{Bot, Level};
+        let mut safe = 0;
+        for (seed, at) in [(0, 45), (1, 45), (2, 80), (3, 14), (4, 80), (5, 14), (6, 45), (7, 80)] {
+            let mut war = waiting(seed, &[at]);
+            war.crates.clear();
+            // é a vez dele
+            (war.fighters[0].x, war.fighters[war.active].x) = (war.fighters[war.active].x, war.fighters[0].x);
+            (war.fighters[0].y, war.fighters[war.active].y) = (war.fighters[war.active].y, war.fighters[0].y);
+            let me = war.active;
+            let mut bot = Bot::new(Level::Normal, seed);
+            let mut eaten = false;
+            while war.turn == 5 && war.finished().is_none() {
+                let input = bot.input(&war);
+                war.step(input);
+                eaten |= war.fighters[me].swallowed();
+            }
+            safe += i32::from(!eaten);
+        }
+        assert!(safe >= 5, "{safe} de 8");
+    }
+
     /// Com a maré cobrindo as margens, ninguém fica preso na barriga.
     #[test]
     fn nobody_stays_inside_even_with_the_shores_under_water() {
