@@ -63,7 +63,7 @@ impl Map {
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
-            Map::Park => "a montanha-russa passa por cima de tudo",
+            Map::Park => "o palhaço está contando… no zero, o trem passa!",
         }
     }
 }
@@ -158,6 +158,7 @@ impl War {
             Map::Volcano if self.turn.is_multiple_of(ERUPTION) => self.erupt(),
             Map::Office if self.turn.is_multiple_of(PRINT) => self.print(),
             Map::Desktop => self.crash(),
+            Map::Park if self.train_in() == Some(1) => self.depart(),
             _ => false,
         };
         if done {
