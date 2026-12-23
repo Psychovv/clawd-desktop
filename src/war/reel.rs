@@ -256,7 +256,8 @@ mod tests {
             assert_eq!((a.stats.best, a.stats.worst), (b.stats.best, b.stats.worst));
             let s = &a.stats;
             let winner = if host.alive(0) > 0 { 0 } else { 1 };
-            assert!(s.kills[winner] <= 3 && s.dealt[winner] <= 300 && s.dealt[winner] > 100, "{s:?}");
+            // (mais de 300 só com vida de caixa)
+            assert!(s.kills[winner] <= 3 && s.dealt[winner] <= 400 && s.dealt[winner] > 100, "{s:?}");
             assert!(s.hits.iter().zip(&s.shots).all(|(h, n)| h <= n) && s.shots[0] > 2);
             let best = s.best.unwrap();
             for reel in [&a, &b] {

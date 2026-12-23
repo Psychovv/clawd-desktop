@@ -64,7 +64,7 @@ impl War {
             self.barrels = BARRELS;
         }
         self.barrels -= 1;
-        self.tally.fired = true;
+        self.wind_up();
         let (dir, aim) = (self.acting().dir, self.acting().aim);
         let hit = self.trace(dir, aim);
         self.effect(Fx::Trace, hit.x, hit.y);
@@ -74,7 +74,7 @@ impl War {
             f.vx += dx * 75.0;
             f.vy += dy * 60.0 - 50.0;
             f.grounded = false;
-            self.hurt(i, PELLETS);
+            self.hurt(i, PELLETS * self.power(Weapon::Shotgun) as i32);
         }
         let q = |v: f32| (v * 10.0).round() / 10.0;
         if hit.who.is_some() || self.world.land.at(hit.x.round() as i32, hit.y.round() as i32) {

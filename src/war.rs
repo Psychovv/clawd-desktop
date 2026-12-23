@@ -8,6 +8,7 @@
 //! Medidas em pixels do sprite e segundos (y cresce para baixo). A posição de cada Clawd é o meio
 //! dos pés.
 
+mod boost;
 pub mod daily;
 mod guns;
 mod moves;
@@ -19,6 +20,7 @@ mod stunt;
 mod tools;
 mod wild;
 
+pub use boost::{Boost, BOOSTS, SHIELD};
 pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
@@ -72,7 +74,7 @@ const DYNAMITE_MS: u64 = 4000;
 /// Mergulho do passarinho.
 const DIVE: f32 = 330.0;
 /// Caixas: chance por turno, quantas ao mesmo tempo, descida e quanto cura.
-const CRATE_CHANCE: f32 = 0.65;
+const CRATE_CHANCE: f32 = 0.75;
 const MAX_CRATES: usize = 3;
 const PARACHUTE: f32 = 48.0;
 pub const HEAL: i32 = 30;
@@ -365,6 +367,10 @@ pub struct Fighter {
     pub landed_at: u64,
     /// O último tiro dele, para acertar o próximo.
     pub mark: Option<Mark>,
+    /// Pegou o dano em dobro e ainda não usou.
+    pub double: bool,
+    /// Quanto o escudo ainda aguenta.
+    pub shield: i32,
 }
 
 impl Fighter {
@@ -433,6 +439,7 @@ pub struct Prop {
 pub enum Loot {
     Health,
     Weapon(Weapon),
+    Boost(Boost),
 }
 
 /// Caixa que cai de paraquedas: quem encosta leva; se explodirem, ela explode junto.
@@ -484,6 +491,8 @@ pub enum Fx {
     Dust,
     /// Tiro de espingarda, que acabou ali.
     Trace,
+    /// O escudo segurou isto.
+    Block(i32),
     /// Vida que voltou (o vampiro).
     Heal(i32),
 }
@@ -573,6 +582,10 @@ pub struct War {
     pub now: u64,
     /// Quem joga na próxima vez de cada time.
     next: [usize; 2],
+    /// Este time joga outra vez depois desta.
+    again: [bool; 2],
+    /// O ataque desta vez vale o dobro.
+    strong: bool,
     prev: Input,
     /// Só vale atirar depois de soltar a tecla do turno passado.
     armed: bool,
@@ -647,6 +660,8 @@ impl War {
             ammo: [rules.ammo(); 2],
             now: 0,
             next: [0; 2],
+            again: [false; 2],
+            strong: false,
             prev: Input::default(),
             armed: false,
             rng: Rng::new(seed),
@@ -707,6 +722,8 @@ impl War {
                 hurt_until: 0,
                 flip_at: None,
                 landed_at: 0,
+                double: false,
+                shield: 0,
             });
         }
     }
@@ -787,6 +804,7 @@ impl War {
         self.charge = None;
         (self.fuse, self.barrels) = (guns::FUSE, 0);
         self.armed = false;
+        self.strong = false;
         self.phase = Phase::Turn { until: self.now + self.rules.turn_ms() };
         self.raise_tide();
         if self.turn > 1 && self.crates.len() < MAX_CRATES && self.rng.chance(CRATE_CHANCE) {
@@ -797,8 +815,8 @@ impl War {
     /// Uma caixa desce onde tem chão.
     fn drop_crate(&mut self) {
         let scarce: Vec<Weapon> = WEAPONS.into_iter().filter(|w| AMMO[w.slot()] != ENDLESS && self.rules.allows(*w) && self.works(*w)).collect();
-        let loot = if self.rng.chance(0.35) || scarce.is_empty() {
-            Loot::Health
+        let loot = if self.rng.chance(0.5) || scarce.is_empty() {
+            self.treat()
         } else {
             let total: f32 = scarce.iter().map(|w| f32::from(LOOT[w.slot()])).sum();
             let mut left = self.rng.next() * total;
@@ -839,13 +857,15 @@ impl War {
                 continue;
             }
             let near = |f: &Fighter| f.alive && f.hp > 0 && (f.x - c.x).abs() <= 9.0 && (f.y - c.y).abs() <= 10.0;
-            if let Some(f) = self.fighters.iter_mut().find(|f| near(f)) {
+            if let Some(who) = self.fighters.iter().position(near) {
+                let f = &mut self.fighters[who];
                 match c.loot {
                     Loot::Health => f.hp = (f.hp + HEAL).min(self.rules.hp()),
                     Loot::Weapon(w) => {
                         let n = &mut self.ammo[f.team][w.slot()];
                         *n = n.saturating_add(1).min(9);
                     }
+                    Loot::Boost(b) => self.boost(who, b),
                 }
                 self.crates.remove(i);
                 self.effect(Fx::Got(c.loot), c.x, c.y - 16.0);
@@ -927,7 +947,7 @@ impl War {
             self.phase = Phase::Over { winner, at: self.now };
             return;
         }
-        let team = 1 - self.fighters[self.active].team;
+        let team = self.next_team();
         let size = self.rules.team();
         let pick = (0..size).map(|i| (self.next[team] + i) % size).find(|&i| self.fighters[team * size + i].alive).unwrap_or(0);
         self.next[team] = (pick + 1) % size;
@@ -1048,7 +1068,9 @@ impl War {
             return;
         }
         self.spend();
-        self.tally.fired |= matches!(self.weapon, Weapon::Strike | Weapon::Statue);
+        if matches!(self.weapon, Weapon::Strike | Weapon::Statue) {
+            self.wind_up();
+        }
         match self.weapon {
             Weapon::Wall => self.build(x, y),
             Weapon::Undo => self.undo(x, y),
@@ -1141,7 +1163,7 @@ impl War {
             return;
         }
         if self.weapon == Weapon::Shove {
-            self.tally.fired = true;
+            self.wind_up();
             self.shove(i);
             self.start_retreat();
             return;
@@ -1160,7 +1182,7 @@ impl War {
                 self.blow(power);
                 return;
             }
-            _ => self.tally.fired = true,
+            _ => self.wind_up(),
         }
         if self.weapon.charges() {
             self.remember(power);
@@ -1188,12 +1210,16 @@ impl War {
             f.vx = dx * 90.0 + me.dir * 90.0;
             f.vy = (dy * 130.0 - 60.0).min(-70.0);
             f.grounded = false;
-            self.hurt(j, Weapon::Shove.blast().1 as i32);
+            self.hurt(j, (Weapon::Shove.blast().1 * self.power(Weapon::Shove)) as i32);
         }
     }
 
     fn hurt(&mut self, i: usize, dmg: i32) {
         if dmg <= 0 || !self.fighters[i].alive {
+            return;
+        }
+        let dmg = self.block(i, dmg);
+        if dmg == 0 {
             return;
         }
         let f = &mut self.fighters[i];
@@ -1404,7 +1430,7 @@ impl War {
                         continue;
                     }
                     let (r, dmg) = s.weapon.blast();
-                    self.explode(s.x, s.y, r, dmg);
+                    self.explode(s.x, s.y, r, dmg * self.power(s.weapon));
                     if s.weapon == Weapon::Statue && s.hits < STATUE_HITS {
                         // pula e cai de novo, cada vez mais fundo
                         s.hits += 1;

@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, JET_FUEL, WEAPONS};
+use crate::war::{Boost, Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -74,16 +74,21 @@ pub fn order_from(v: &Value) -> Option<Order> {
     })
 }
 
+/// Daqui para cima, a caixa é de efeito.
+const BOOST: u8 = 200;
+
 fn loot_code(l: Loot) -> u8 {
     match l {
         Loot::Health => 0,
         Loot::Weapon(w) => w.code() + 1,
+        Loot::Boost(b) => BOOST + BOOSTS.iter().position(|k| *k == b).unwrap_or(0) as u8,
     }
 }
 
 fn loot_from(n: u64) -> Loot {
     match n {
         0 => Loot::Health,
+        n if n >= BOOST as u64 => Loot::Boost(BOOSTS.get(n as usize - BOOST as usize).copied().unwrap_or(Boost::Shield)),
         n => Loot::Weapon(Weapon::from_code(n - 1)),
     }
 }
@@ -95,8 +100,8 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .fighters
         .iter()
         .map(|f| {
-            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5;
-            json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now)])
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6;
+            json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now), f.shield])
         })
         .collect();
     let shells: Vec<Value> =
@@ -123,6 +128,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Dust => (7, 0),
                 Fx::Trace => (8, 0),
                 Fx::Heal(n) => (9, n),
+                Fx::Block(n) => (10, n),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -193,6 +199,8 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             walking: flags & 4 != 0,
             dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
             hurt_until: now + f.u(5, 700)?,
+            double: flags & 64 != 0,
+            shield: f.u(6, SHIELD as u64)? as i32,
             ..old.clone()
         });
     }
@@ -227,7 +235,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
         let e = Nums(e.as_array()?);
-        let fx = match e.u(0, 9)? {
+        let fx = match e.u(0, 10)? {
             0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
@@ -237,6 +245,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             7 => Fx::Dust,
             8 => Fx::Trace,
             9 => Fx::Heal(e.u(4, 999)? as i32),
+            10 => Fx::Block(e.u(4, 999)? as i32),
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };
         effects.push(Effect { fx, x: e.f(1, x0, x1)?, y: e.f(2, y0, y1)?, at: ago(e.u(3, 5000)?) });
@@ -393,6 +402,19 @@ mod tests {
         let loose = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
         let seen = both(Map::Volcano, |w| w.shells = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper].map(|k| Shell::new(k, 300.0, 0)).to_vec());
         assert!(seen.shells.iter().map(|s| s.weapon).eq(loose));
+    }
+
+    /// Escudo, dano em dobro e as caixas deles também.
+    #[test]
+    fn the_boosts_travel() {
+        let (mut host, mut guest) = (start(), start());
+        (host.fighters[1].shield, host.fighters[2].double) = (25, true);
+        host.crates = [Loot::Health, Loot::Weapon(Weapon::Undo)].into_iter().chain(BOOSTS.map(Loot::Boost)).map(|loot| Crate { x: 90.0, y: 50.0, loot, grounded: false }).collect();
+        host.effects.push(Effect { fx: Fx::Block(15), x: 10.0, y: 10.0, at: host.now });
+        apply(&mut guest, &serde_json::from_str(&state_json(&host, 0).to_string()).unwrap()).unwrap();
+        assert!(guest.fighters[1].shield == 25 && guest.fighters[2].double && !guest.fighters[1].double);
+        assert!(host.crates.iter().map(|c| c.loot).eq(guest.crates.iter().map(|c| c.loot)));
+        assert!(guest.effects.iter().any(|e| e.fx == Fx::Block(15)));
     }
 
     /// Parede, corda, furadeira e a notícia chegam do outro lado.

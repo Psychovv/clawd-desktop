@@ -11,11 +11,12 @@ use crate::behavior::{Action, CROUCH_MS};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
-use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, REST_MS, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
+use crate::war::{Boost, Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
+use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, REST_MS, SHIELD, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
+const SHIELD_BLUE: u32 = 0xff60a5fa;
 const SKY: u32 = 0xff8ec5ff;
 const PANEL_EDGE: u32 = 0xff3a3550;
 const SLOT: u32 = 0xff2a2540;
@@ -626,6 +627,7 @@ impl Field {
         }
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             fighter(c, war, i, f, &info.sides[f.team], s);
+            bubble(c, war, f, s);
         }
         juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
         rope(c, war, s);
@@ -666,7 +668,7 @@ impl Field {
         c.fill(x, sy.max(y), x + w, y + h, theme(war.map).sea);
         for k in &war.crates {
             let (px, py) = at(k.x, k.y);
-            c.fill(px - 1, py - 2, px + 1, py, WHITE);
+            c.fill(px - 1, py - 2, px + 1, py, if matches!(k.loot, Loot::Boost(_)) { YELLOW } else { WHITE });
         }
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             let (px, py) = at(f.x, f.y);
@@ -880,6 +882,20 @@ fn pose(war: &War, i: usize, f: &Fighter) -> (Action, u64) {
     }
 }
 
+/// A bolha do escudo em volta do Clawd: quanto menos aguenta, mais falhada.
+fn bubble(c: &mut Canvas, war: &War, f: &Fighter, s: i32) {
+    if f.shield <= 0 {
+        return;
+    }
+    let (cx, cy) = f.center();
+    let n = 28;
+    for i in (0..n).filter(|i| i * 7 % n < 8 + 20 * f.shield / SHIELD) {
+        let a = i as f32 * std::f32::consts::TAU / n as f32 + war.now as f32 / 1500.0;
+        let shine = if a.sin() < -0.5 { 0xe0ffffff } else { 0xc060a5fa };
+        dot(c, cx + a.cos() * 11.0, cy + a.sin() * 9.5, 1.8, shine, s);
+    }
+}
+
 fn fighter(c: &mut Canvas, war: &War, i: usize, f: &Fighter, side: &Side, s: i32) {
     let (action, t) = pose(war, i, f);
     let sc = s as f32;
@@ -1084,7 +1100,7 @@ fn prop_at(c: &mut Canvas, war: &War, p: &Prop, s: i32) {
     }
 }
 
-/// A caixa (branca com cruz: vida; de madeira: arma) e o paraquedas enquanto desce.
+/// A caixa (branca com cruz: vida; de madeira: arma; colorida: efeito) e o paraquedas enquanto desce.
 fn crate_at(c: &mut Canvas, war: &War, k: &Crate, s: i32) {
     let sway = if k.grounded { 0.0 } else { (war.now as f32 / 350.0).sin().round() };
     let mut r = |x: f32, y: f32, w: f32, h: f32, color: u32| {
@@ -1114,6 +1130,21 @@ fn crate_at(c: &mut Canvas, war: &War, k: &Crate, s: i32) {
             r(-4.0, -6.0, 8.0, 1.0, 0xff8a5a3c);
             r(-4.0, -3.0, 8.0, 1.0, 0xff8a5a3c);
             r(-1.0, -6.0, 2.0, 3.0, YELLOW);
+        }
+        Loot::Boost(b) => {
+            // brilha para chamar a atenção: cada efeito com a sua cor e o seu desenho
+            let glow = 0.18 + 0.18 * (war.now as f32 / 260.0).sin();
+            let (color, art): (u32, [u8; 5]) = match b {
+                Boost::Double => (0xffb91c1c, [0b000110, 0b001100, 0b011110, 0b001100, 0b011000]),
+                Boost::Shield => (0xff1d4ed8, [0b011110, 0b011110, 0b011110, 0b001100, 0b001100]),
+                Boost::Again => (0xffb7791f, [0b000001, 0b010011, 0b111001, 0b010001, 0b000001]),
+            };
+            r(-4.0, -8.0, 8.0, 7.0, mix(color, WHITE, glow));
+            for (j, row) in art.into_iter().enumerate() {
+                for i in (0..6).filter(|i| row >> (5 - i) & 1 == 1) {
+                    r(i as f32 - 3.0, j as f32 - 7.0, 1.0, 1.0, if b == Boost::Double { YELLOW } else { WHITE });
+                }
+            }
         }
     }
 }
@@ -1244,12 +1275,14 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
             }
+            Fx::Block(n) => outlined(c, text, &format!("escudo -{n}"), 5 * s, px(e.x, s), px(e.y - 6.0 - 14.0 * k, s), SHIELD_BLUE),
             Fx::Heal(n) => outlined(c, text, &format!("+{n}"), 6 * s, px(e.x, s), px(e.y - 6.0 - 14.0 * k, s), 0xff4ade80),
             Fx::Got(loot) => {
                 let y = e.y - 14.0 * k;
                 let line = match loot {
                     Loot::Health => format!("+{HEAL} vida"),
                     Loot::Weapon(w) => format!("+1 {}", w.name()),
+                    Loot::Boost(b) => format!("{}!", b.name()),
                 };
                 outlined(c, text, &line, 5 * s, px(e.x, s), px(y - 8.0, s), YELLOW);
             }
@@ -1319,6 +1352,16 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, tex
     c.fill(cx - half - 1, top - 1, cx + half + 1, top + 2 * s + 1, DARK);
     let w = 2 * half * f.hp / war.rules.hp();
     c.fill(cx - half, top, cx - half + w, top + 2 * s, color);
+    if f.shield > 0 {
+        // o escudo: outra barrinha, azul, em cima da vida
+        let w = 2 * half * f.shield / SHIELD;
+        c.fill(cx - half - 1, top - s - 1, cx + half + 1, top, DARK);
+        c.fill(cx - half, top - s, cx - half + w, top, SHIELD_BLUE);
+    }
+    if f.double {
+        let bob = if (war.now / 250).is_multiple_of(2) { YELLOW } else { ORANGE };
+        outlined(c, text, "2x", (5 * s).max(11), cx + half + 6 * s, top - 2 * s, bob);
+    }
     let size = (4 * s).max(11);
     outlined(c, text, &f.name, size, cx, top - size - size / 3 - 1, WHITE);
     if war.king(f.team) == Some(i) {

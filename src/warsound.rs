@@ -347,6 +347,7 @@ impl Ear {
                 Fx::Warp => out.push(Cue::Warp),
                 Fx::Plane => out.push(Cue::Plane),
                 Fx::Trace => out.push(Cue::Fire(Weapon::Shotgun)),
+                Fx::Block(_) => out.push(Cue::Stone),
                 Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
             }
         }

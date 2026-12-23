@@ -485,7 +485,16 @@ dobro da vida que sobrou no time e um bônus por acabar rápido. Pode tentar qua
 **Placar de hoje** mostra você e os colegas que apareceram online hoje.
 
 **Caixas de paraquedas** 📦 caem quase toda vez: a branca dá 30 de vida, a de madeira dá uma arma. **Gatinho-bomba,
-Ataque aéreo, Reverter e Estátua só vêm nelas**, então vale correr atrás (o robô corre). É só encostar. Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
+Ataque aéreo, Reverter e Estátua só vêm nelas**, então vale correr atrás (o robô corre). É só encostar.
+As **coloridas dão um efeito na hora** para quem pegou:
+
+| Caixa | Efeito |
+| --- | --- |
+| Vermelha, com raio | **Dano em dobro** no próximo ataque daquele Clawd (o "2x" fica do lado dele até usar) |
+| Azul, com escudo | **Escudo**: 40 de vida azul, que acaba antes da outra. Se segurar o golpe todo, nem encerra a vez |
+| Dourada, com +1 | **Vez extra**: o time joga outra vez quando esta acabar. É a mais rara |
+
+Se uma explosão pegar a caixa, ela explode junto. Pelo mapa também tem **minas** (apitam e
 explodem quando alguém chega perto) e **barris** (explodem com qualquer explosão).
 
 - Cada vez dura 30 segundos e o vento muda sempre. Cair na água ou sair do mapa elimina; cair de muito alto
