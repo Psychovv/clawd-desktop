@@ -1,7 +1,7 @@
 //! O trem fantasma do Parque. O palhaço do fundo conta as vezes; no zero, o trem sai do túnel, corre a
 //! montanha-russa inteira e atropela quem estiver no trilho. (Trilho quebrado não segura fantasma.)
 
-use super::{Shell, War, Weapon, HALF, STEP_MS, TALL};
+use super::{Shell, Thing, War, Weapon, HALF, STEP_MS, TALL};
 use crate::warmap::{Car, Map};
 
 /// De quantas em quantas vezes ele passa.
@@ -73,6 +73,12 @@ impl War {
                 (f.vx, f.vy) = (car.dx * TOSS.0, car.dy * 50.0 - TOSS.1);
                 (f.grounded, f.walking) = (false, false);
                 self.hurt(k, HIT);
+            }
+            // barril e mina no caminho vão junto
+            while let Some(p) = self.props.iter().position(|p| matches!(p.thing, Thing::Barrel | Thing::Mine) && on(p.x, p.y - 4.0, 2.0)) {
+                let p = self.props.remove(p);
+                let (r, dmg) = p.thing.blast();
+                self.explode(p.x, p.y - 3.0, r, dmg);
             }
         }
         true

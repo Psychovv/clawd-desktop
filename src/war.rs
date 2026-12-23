@@ -429,6 +429,13 @@ pub enum Thing {
     Rocket,
 }
 
+impl Thing {
+    /// Raio e dano de quem explode sozinho.
+    fn blast(self) -> (f32, f32) {
+        if self == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prop {
     pub thing: Thing,
@@ -1299,7 +1306,7 @@ impl War {
     fn chain(&mut self, x: f32, y: f32, r: f32) {
         while let Some(i) = self.props.iter().position(|p| matches!(p.thing, Thing::Barrel | Thing::Mine) && (p.x - x).hypot(p.y - 4.0 - y) < r + 5.0) {
             let p = self.props.remove(i);
-            let (r, dmg) = if p.thing == Thing::Barrel { (22.0, 48.0) } else { (17.0, 42.0) };
+            let (r, dmg) = p.thing.blast();
             self.explode(p.x, p.y - 3.0, r, dmg);
         }
         while let Some(i) = self.crates.iter().position(|c| (c.x - x).hypot(c.y - 4.0 - y) < r + 4.0) {
