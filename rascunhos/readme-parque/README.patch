@@ -1,0 +1,76 @@
+diff --git a/README.md b/README.md
+index 30d6462..4309784 100644
+--- a/README.md
++++ b/README.md
+@@ -379,7 +379,7 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a
+ 
+ ![A arma na mão, a explosão, a lápide, a mira da corda e a lava](docs/guerra-visual.png)
+ 
+-**Oito mapas**, com terreno novo a cada jogo:
++**Nove mapas**, com terreno novo a cada jogo. Oito deles:
+ 
+ ![Os oito mapas: ilhas, caverna, neve, deserto, lua, queijo, escritório e vulcão](docs/guerra-mapas.png)
+ 
+@@ -392,15 +392,28 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a
+ | **Lua** | metade da gravidade e nenhum vento. De um lado, uma **base** com estufa e quartos, ou um cânion com jipe e arco de pedra; do outro, um **disco voador** caído (dá para entrar) ou uma gruta de cristal. **Pule no buraco de minhoca** da gruta e saia no alto do asteroide. O **foguete** decola se levar uma explosão, e cai explodindo |
+ | **Queijo** | um **queijo inteiro** faltando uma fatia, ou um bloco de furos vazados; do outro lado uma fatia gigante, a **casa do rato** ou um ralador que se sobe por dentro. Uma faca serve de ponte por cima do molho, e lá no alto passa um **espeto de azeitonas**. Pule na **ratoeira** e ela joga você longe |
+ | **Escritório** | mesas, gavetas abertas e estantes, com café embaixo; a cada 3 vezes a **impressora cospe uma folha** que vira degrau |
+-| **Vulcão** | **o maior de todos**: um cone (ou uma caldeira) com a câmara de magma por dentro, túneis que saem em alturas diferentes e, do outro lado da lava, um templo, uma garra de pedra ou o esqueleto de um bicho enorme. **Pule em cima do vapor** e ele joga você lá no alto, sem machucar na queda. **Entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
++| **Vulcão** | um cone enorme (ou uma caldeira) com a câmara de magma por dentro, túneis que saem em alturas diferentes e, do outro lado da lava, um templo, uma garra de pedra ou o esqueleto de um bicho enorme. **Pule em cima do vapor** e ele joga você lá no alto, sem machucar na queda. **Entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
++| **Parque** | **o maior de todos**, um parque de diversões abandonado: roda-gigante, circo, casa mal-assombrada, casa dos espelhos ou barco pirata, uma ponte de tábuas no meio e um túnel que passa por baixo de tudo. Por cima corre a montanha-russa, e a cada 5 vezes passa nela o **trem fantasma** |
+ 
+ ![Erupção, avalanche, estalactite, foguete, folha da impressora e barco](docs/guerra-surpresas.png)
+ 
+-Os mapas grandes, inteiros (cada jogo sorteia as peças de novo, e o lado delas):
++**O Parque e o trem fantasma** 🎪
++
++![O Parque inteiro: circo, casa mal-assombrada, roda-gigante e a montanha-russa por cima](docs/guerra-parque.png)
++
++- No fundo tem um **palhaço** segurando um balão com o número de vezes que faltam. A cada vez ele chega mais perto e fica
++  maior. O aviso embaixo do minimapa diz a mesma coisa.
++- Quando o balão mostra **1**, o trilho acende: o trem passa no fim daquela vez. Quem estiver no trilho perde **25 de vida**
++  e sai voando. O palhaço ri enquanto o trem passa, vai embora, e a conta recomeça do 5.
++- Faltando 3 vezes cai um **presente em cima do trilho**. Se ninguém buscar, o trem leva.
++
++![O trem fantasma passando na montanha-russa, com o palhaço rindo no fundo](docs/guerra-trem.gif)
++
++Os outros mapas grandes, inteiros (cada jogo sorteia as peças de novo, e o lado delas):
+ 
+ ![O vulcão com a caldeira e o esqueleto, a neve com a vila, a lua com o disco voador e o cânion, e o queijo com a fatia gigante](docs/guerra-mapas-grandes.png)
+ 
+-**E um nono: a sua tela** 🪟. Escolha **Sua tela** e o mapa nasce das janelas que você tem abertas: cada uma vira uma
++**E um décimo: a sua tela** 🪟. Escolha **Sua tela** e o mapa nasce das janelas que você tem abertas: cada uma vira uma
+ plataforma do mesmo formato e no mesmo lugar, com a barra de tarefas embaixo e a tela azul no lugar do mar. A cada 4 vezes
+ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o que estiver dentro.
+ 
+@@ -413,9 +426,9 @@ uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o
+ 
+ - Ninguém nasce preso, e os dois times começam mais ou menos na mesma altura.
+ - Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Em **Ilhas**, **Caverna**,
+-  **Neve**, **Lua**, **Queijo** e **Vulcão**, quem cai acha o caminho de volta: todo pico tem um lado por onde se sobe. Nos
++  **Neve**, **Lua**, **Queijo**, **Vulcão** e **Parque**, quem cai acha o caminho de volta: todo pico tem um lado por onde se sobe. Nos
+   outros, degraus em zigue-zague levam a algumas das prateleiras; para as demais, corda, mochila ou teleporte.
+-- Neve, Lua e Queijo são bem maiores que os outros, e o Vulcão é o maior de todos: quase o dobro da largura. Em cima de um
++- Neve, Lua e Queijo são bem maiores que os outros, e o Vulcão e o Parque são os maiores: quase o dobro da largura. Em cima de um
+   **respiro de vapor, gêiser, ratoeira ou portal** aparece uma seta: é só pular (Enter).
+ 
+ | Tecla | O quê |
+@@ -769,14 +782,14 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
+ | `src/win/mixer.rs` | Toca vários sons ao mesmo tempo |
+ | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
+ | `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
+-| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
++| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o trem fantasma (`train`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
+ | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
+-| `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
+-| `src/warmap/volcano.rs`, `snow.rs`, `moon.rs`, `cheese.rs` | Os mapas grandes, um por arquivo |
++| `src/warmap.rs` | Os nove mapas da guerra: gera o terreno e diz o que muda em cada um |
++| `src/warmap/park.rs`, `volcano.rs`, `snow.rs`, `moon.rs`, `cheese.rs` | Os mapas grandes, um por arquivo |
+ | `src/warmap/desk.rs` | O mapa "Sua tela": janelas abertas virando plataformas, só pelo lugar e tamanho |
+ | `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
+ | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
+-| `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz), o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão) e o fim (`ending`: resumo, botões e a faixa do replay) |
++| `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz), o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão), o palhaço e o trem do Parque (`ghost`) e o fim (`ending`: resumo, botões e a faixa do replay) |
+ | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
+ | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
+ | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
