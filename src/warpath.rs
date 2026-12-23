@@ -83,7 +83,7 @@ impl Paths {
             free: Vec::new(),
         };
         p.stand(HALF + 2..p.solid.w - HALF - 2);
-        p.cells = (0..p.spots.len()).map(|i| p.moves(i)).collect();
+        p.cells = p.each(|i| p.moves(i));
         p.link();
         p
     }
@@ -110,13 +110,11 @@ impl Paths {
         // o pulo mais longo e o mais alto que dá para sair de um lugar
         let (wide, tall) = if self.gravity < GRAVITY { (125, 130) } else { (75, 72) };
         let near = |x: i32, y: i32| x > x0 - wide && x < x1 + wide && y > y0 - 200 && y < y1 + tall;
-        p.cells = (0..p.spots.len())
-            .map(|i| {
-                let (x, y) = p.spots[i];
-                let old = self.id(x, y);
-                if old == NONE || near(x, y) { p.moves(i) } else { self.cells[old as usize] }
-            })
-            .collect();
+        p.cells = p.each(|i| {
+            let (x, y) = p.spots[i];
+            let old = self.id(x, y);
+            if old == NONE || near(x, y) { p.moves(i) } else { self.cells[old as usize] }
+        });
         p.link();
         p
     }
@@ -135,6 +133,17 @@ impl Paths {
     fn add(&mut self, (x, y): (i32, i32)) {
         self.ids[(y * self.solid.w + x) as usize] = self.spots.len() as u32;
         self.spots.push((x, y));
+    }
+
+    /// Uma conta para cada lugar, em pedaços: mapa grande tem dez mil deles.
+    fn each(&self, of: impl Fn(usize) -> [u32; 6] + Sync) -> Vec<[u32; 6]> {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+        let n = self.spots.len();
+        let (part, of) = (n.div_ceil(cores).max(1), &of);
+        std::thread::scope(|sc| {
+            let all: Vec<_> = (0..n).step_by(part).map(|a| sc.spawn(move || (a..(a + part).min(n)).map(of).collect::<Vec<_>>())).collect();
+            all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+        })
     }
 
     fn link(&mut self) {
