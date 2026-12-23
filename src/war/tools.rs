@@ -1,6 +1,6 @@
 //! As ferramentas: parede, furadeira, ventilador e corda. Nenhuma machuca nem acaba com a vez.
 
-use super::{Fx, Input, War, DT};
+use super::{Fighter, Fx, Input, Twist, War, DT, HALF, TALL};
 use crate::geom::clamp;
 use crate::warmap::{WALL_H, WALL_W};
 
@@ -22,6 +22,16 @@ const SWING_MAX: f32 = 240.0;
 /// Quantas vezes dá para lançar com uma corda só, na mesma vez.
 const THROWS: u8 = 5;
 
+/// Reverter: o raio e até onde alcança.
+pub const UNDO_R: f32 = 26.0;
+pub const UNDO_REACH: f32 = 140.0;
+/// Guarda-chuva: a descida, o empurrão do vento, o que dá para manobrar e o máximo para os lados.
+const FLOAT_VY: f32 = 36.0;
+const FLOAT_WIND: f32 = 130.0;
+const FLOAT_MAX: f32 = 105.0;
+/// Quanto do dano o vampiro leva para ele.
+const DRAIN: f32 = 0.8;
+
 /// Presa em (x, y), com `len` de comprimento.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rope {
@@ -35,7 +45,64 @@ fn q(v: f32) -> f32 {
     (v * 10.0).round() / 10.0
 }
 
+impl Fighter {
+    /// De guarda-chuva aberto: cai devagar e vai com o vento.
+    pub(super) fn float(&mut self, gust: f32) {
+        if self.vy > 0.0 {
+            self.vy = self.vy.min((self.vy * 0.9).max(FLOAT_VY));
+            self.vx = clamp(self.vx + gust * FLOAT_WIND * DT, -FLOAT_MAX, FLOAT_MAX);
+        }
+    }
+}
+
 impl War {
+    /// O vampiro: quem joga se cura com o que tirou do outro time.
+    pub(super) fn drain(&mut self, team: usize, lost: i32) {
+        let max = self.rules.hp();
+        let f = &mut self.fighters[self.active];
+        if self.rules.twist() != Twist::Vampire || f.team == team || !f.alive || f.hp <= 0 {
+            return;
+        }
+        let gain = ((lost as f32 * DRAIN) as i32).min(max - f.hp);
+        if gain > 0 {
+            f.hp += gain;
+            let (x, y) = (f.x, f.y - 16.0);
+            self.effect(Fx::Heal(gain), x, y);
+        }
+    }
+
+    /// Dá para reverter em volta de (x, y)? Só perto, onde mudou alguma coisa, e sem se enterrar.
+    pub fn can_undo(&self, x: f32, y: f32) -> bool {
+        let (me, land) = (self.acting(), &self.world.land);
+        let ((cx, cy), r) = (me.center(), UNDO_R as i32);
+        if (x - cx).hypot(y - cy) > UNDO_REACH || y >= self.world.sea {
+            return false;
+        }
+        let mut changed = 0;
+        for py in y as i32 - r..=y as i32 + r {
+            for px in x as i32 - r..=x as i32 + r {
+                if land.returns(&self.origin, x as i32, y as i32, r, px, py) {
+                    let (dx, dy) = (px as f32 - me.x, me.y - py as f32);
+                    if self.origin.at(px, py) && dx.abs() <= HALF as f32 + 0.5 && (0.5..TALL as f32 + 0.5).contains(&dy) {
+                        return false;
+                    }
+                    changed += 1;
+                }
+            }
+        }
+        changed > 12
+    }
+
+    /// Volta alguma coisa neste pixel, com o círculo em (x, y)? (Para mostrar antes de usar.)
+    pub fn undoes(&self, (x, y): (f32, f32), px: i32, py: i32) -> bool {
+        self.origin.at(px, py) && self.world.land.returns(&self.origin, x as i32, y as i32, UNDO_R as i32, px, py)
+    }
+
+    pub(super) fn undo(&mut self, x: f32, y: f32) {
+        self.dig(x.trunc(), y.trunc(), super::wild::UNDO);
+        self.effect(Fx::Warp, x, y + 8.0);
+    }
+
     /// Solta a corda, a furadeira e a mochila.
     pub(super) fn drop_tools(&mut self) {
         self.jet = None;

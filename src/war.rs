@@ -12,6 +12,7 @@ pub mod daily;
 mod guns;
 mod moves;
 mod news;
+pub mod reel;
 mod route;
 mod rules;
 mod stunt;
@@ -21,15 +22,17 @@ mod wild;
 pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY};
 pub use news::{News, Talk};
-pub use rules::{Rules, RULES};
-pub use tools::{Rope, BUILD_REACH};
+pub use rules::{Rules, Twist, RULES};
+pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
+pub use wild::{CLOSE, UNDO};
 
 use news::Tally;
 use stunt::Stunt;
 
 use crate::geom::clamp;
 use crate::rng::Rng;
-use crate::warmap::{self, Land, Map};
+use crate::warmap::{self, Land, Map, Pane};
+use std::sync::Arc;
 
 /// Passo fixo da simulação (ms).
 pub const STEP_MS: u64 = 16;
@@ -38,8 +41,8 @@ pub(crate) const DT: f32 = STEP_MS as f32 / 1000.0;
 pub const MAX_TEAM: usize = 4;
 /// Quanto a faixa do começo do turno fica na tela.
 pub const BANNER_MS: u64 = 1600;
-/// Resultado na tela antes de acabar.
-const END_MS: u64 = 5000;
+/// Resultado na tela antes do replay e do resumo.
+const END_MS: u64 = 2200;
 /// Depois de tudo parar, quanto espera até o próximo turno.
 const CALM_MS: u64 = 700;
 /// E um pouco mais quando alguém tem algo a dizer.
@@ -120,6 +123,10 @@ pub enum Weapon {
     Rope,
     /// Espingarda: tiro reto, sem vento nem curva. Dois por vez.
     Shotgun,
+    /// Guarda-chuva: até o fim da vez, desce devagar e o vento carrega.
+    Umbrella,
+    /// Reverter: a terra volta a ser o que era num círculo. A vez continua.
+    Undo,
     /// Pedaço da bomba tripla (não se escolhe).
     Shard,
     /// Bomba do ataque aéreo (não se escolhe).
@@ -132,7 +139,7 @@ pub enum Weapon {
 }
 
 /// As que dá para escolher, na ordem das teclas.
-pub const WEAPONS: [Weapon; 16] = [
+pub const WEAPONS: [Weapon; 18] = [
     Weapon::Bazooka,
     Weapon::Grenade,
     Weapon::Shove,
@@ -149,13 +156,15 @@ pub const WEAPONS: [Weapon; 16] = [
     Weapon::Fan,
     Weapon::Rope,
     Weapon::Shotgun,
+    Weapon::Umbrella,
+    Weapon::Undo,
 ];
 /// As que não se escolhem; na rede, os números continuam daqui.
 const EXTRAS: [Weapon; 6] = [Weapon::Shard, Weapon::Bomb, Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper];
 /// Munição que não acaba.
 pub const ENDLESS: u8 = u8::MAX;
 /// Com quanto de cada arma um time começa.
-const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1, 1, 2, 2, 0, 2, 2, 1, 3, 2];
+const AMMO: [u8; WEAPONS.len()] = [ENDLESS, ENDLESS, ENDLESS, 1, 2, 1, 1, 1, 2, 2, 0, 2, 2, 1, 3, 2, 2, 1];
 
 impl Weapon {
     pub fn name(self) -> &'static str {
@@ -176,6 +185,8 @@ impl Weapon {
             Weapon::Fan => "Ventilador",
             Weapon::Rope => "Corda",
             Weapon::Shotgun => "Espingarda",
+            Weapon::Umbrella => "Guarda-chuva",
+            Weapon::Undo => "Reverter",
             Weapon::Ember => "Vulcão",
             Weapon::Snow => "Avalanche",
             Weapon::Rocket => "Foguete",
@@ -202,6 +213,8 @@ impl Weapon {
             Weapon::Fan => "segure: escolhe o vento de 3 vezes",
             Weapon::Rope => "prende e balança; Espaço ou Enter solta",
             Weapon::Shotgun => "tiro reto, sem vento; são dois por vez",
+            Weapon::Umbrella => "desça devagar, com o vento, até o fim da vez",
+            Weapon::Undo => "clique: a terra dali volta a ser como era",
             Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper => "",
         }
     }
@@ -222,7 +235,7 @@ impl Weapon {
             Weapon::Ember => (10.0, 20.0),
             Weapon::Snow => (9.0, 16.0),
             Weapon::Rocket => (26.0, 60.0),
-            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Paper => (0.0, 0.0),
+            Weapon::Teleport | Weapon::Jet | Weapon::Wall | Weapon::Drill | Weapon::Fan | Weapon::Rope | Weapon::Shotgun | Weapon::Umbrella | Weapon::Undo | Weapon::Paper => (0.0, 0.0),
         }
     }
 
@@ -242,7 +255,7 @@ impl Weapon {
 
     /// Precisa de um lugar no mapa (o do mouse).
     pub fn targets(self) -> bool {
-        matches!(self, Weapon::Strike | Weapon::Teleport | Weapon::Statue | Weapon::Wall)
+        matches!(self, Weapon::Strike | Weapon::Teleport | Weapon::Statue | Weapon::Wall | Weapon::Undo)
     }
 
     /// Explode no que encostar.
@@ -305,6 +318,16 @@ impl World {
     fn support(&self, x: f32, y: f32) -> bool {
         let (xi, yi) = (x.round() as i32, y.round() as i32);
         (xi - HALF..=xi + HALF).any(|cx| self.land.at(cx, yi))
+    }
+
+    /// Quanto da gravidade normal.
+    pub fn lift(&self) -> f32 {
+        self.gravity / GRAVITY
+    }
+
+    /// Aqui venta?
+    pub fn windy(&self) -> bool {
+        self.gust > 0.0
     }
 
     fn outside(&self, x: f32, y: f32) -> bool {
@@ -454,6 +477,8 @@ pub enum Fx {
     Dust,
     /// Tiro de espingarda, que acabou ali.
     Trace,
+    /// Vida que voltou (o vampiro).
+    Heal(i32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -485,7 +510,11 @@ pub type Dirty = (i32, i32, i32, i32);
 pub struct War {
     pub map: Map,
     pub rules: Rules,
+    /// Qual partida é esta (sai da semente): na rede, pacote de outra não vale.
+    pub id: u32,
     pub world: World,
+    /// A terra como era no começo.
+    origin: Arc<Land>,
     pub fighters: Vec<Fighter>,
     pub shells: Vec<Shell>,
     pub crates: Vec<Crate>,
@@ -495,6 +524,8 @@ pub struct War {
     /// Furadeira ligada: quanto ainda anda (pixels).
     pub drill: Option<f32>,
     pub rope: Option<Rope>,
+    /// Guarda-chuva aberto.
+    pub glide: bool,
     /// Quantas vezes ainda dá para lançar a corda que já foi gasta nesta vez.
     pub throws: u8,
     /// O que aconteceu na última vez.
@@ -554,13 +585,29 @@ impl War {
 
     /// Guerra nova no mapa. Mesma semente e regras, mesmo jogo (é assim que os dois PCs começam iguais).
     pub fn with_rules(map: Map, seed: u64, rules: Rules) -> War {
-        let land = warmap::generate(map, seed);
+        War::on_land(map, warmap::generate(map, seed), seed, rules)
+    }
+
+    /// O mesmo, com as janelas `panes` se o mapa for a sua tela.
+    pub fn on_desk(map: Map, panes: &[Pane], seed: u64, rules: Rules) -> War {
+        if map != Map::Desktop {
+            return War::with_rules(map, seed, rules);
+        }
+        War::on_land(map, warmap::desk_land(seed, panes), seed, rules)
+    }
+
+    fn on_land(map: Map, land: Land, seed: u64, rules: Rules) -> War {
         let h = land.h;
-        let world = World { land, sea: h as f32 - SEA, gravity: GRAVITY * map.gravity(), gust: map.wind() };
+        let lift = if rules.twist() == Twist::Light { (map.gravity() * 0.55).max(0.35) } else { map.gravity() };
+        let gust = if rules.twist() == Twist::Gale { map.wind().max(0.6) * 1.5 } else { map.wind() };
+        let origin = Arc::new(land.clone());
+        let world = World { land, sea: h as f32 - SEA, gravity: GRAVITY * lift, gust };
         let mut war = War {
             map,
             rules,
+            id: (seed ^ seed >> 32) as u32,
             world,
+            origin,
             fighters: Vec::new(),
             shells: Vec::new(),
             crates: Vec::new(),
@@ -568,6 +615,7 @@ impl War {
             jet: None,
             drill: None,
             rope: None,
+            glide: false,
             throws: 0,
             news: None,
             tally: Tally::default(),
@@ -575,7 +623,7 @@ impl War {
             effects: Vec::new(),
             dirty: Vec::new(),
             holes: Vec::new(),
-            force: SHOT * map.gravity().sqrt(),
+            force: SHOT * lift.sqrt(),
             phase: Phase::Flying,
             retreat: 0,
             gait: moves::Gait::default(),
@@ -685,6 +733,11 @@ impl War {
             .collect()
     }
 
+    /// O rei deste time, se a regra vale.
+    pub fn king(&self, team: usize) -> Option<usize> {
+        (self.rules.twist() == Twist::King).then(|| team * self.rules.team())
+    }
+
     pub fn alive(&self, team: usize) -> usize {
         self.fighters.iter().filter(|f| f.team == team && f.alive).count()
     }
@@ -720,6 +773,7 @@ impl War {
         }
         self.throws = 0;
         self.drop_tools();
+        self.glide = false;
         self.tally = Tally::start(self);
         self.weapon = Weapon::Bazooka;
         self.charge = None;
@@ -798,7 +852,7 @@ impl War {
     fn works(&self, w: Weapon) -> bool {
         match w {
             Weapon::Strike => !self.map.roofed(),
-            Weapon::Fan => self.map.wind() > 0.0,
+            Weapon::Fan => self.world.windy(),
             _ => true,
         }
     }
@@ -851,7 +905,7 @@ impl War {
 
     /// Passa a vez para o próximo vivo do outro time, ou acaba.
     fn next_turn(&mut self) {
-        let left = [self.alive(0), self.alive(1)];
+        let left = [0, 1].map(|t| if self.king(t).is_some_and(|k| !self.fighters[k].alive) { 0 } else { self.alive(t) });
         if left.contains(&0) {
             let winner = match left {
                 [0, 0] => None,
@@ -873,6 +927,7 @@ impl War {
         self.charge = None;
         self.barrels = 0;
         self.drop_tools();
+        self.glide = false;
         self.fighters[self.active].walking = false;
         self.phase = Phase::Settle { since: self.now, calm: self.now };
     }
@@ -962,7 +1017,7 @@ impl War {
         } else if pressed && self.weapon == Weapon::Rope && self.throws > 0 {
             // no ar também vale: solta de um lado e prende do outro
             self.throw_rope();
-        } else if pressed && (self.fighters[self.active].grounded || self.can_drop()) && self.has(self.fighters[self.active].team, self.weapon) {
+        } else if pressed && (self.fighters[self.active].grounded || self.can_drop() || self.weapon == Weapon::Umbrella) && self.has(self.fighters[self.active].team, self.weapon) {
             if self.weapon.charges() {
                 self.charge = Some(0.0);
             } else if self.weapon.targets() {
@@ -984,6 +1039,7 @@ impl War {
         self.tally.fired |= matches!(self.weapon, Weapon::Strike | Weapon::Statue);
         match self.weapon {
             Weapon::Wall => self.build(x, y),
+            Weapon::Undo => self.undo(x, y),
             Weapon::Teleport => {
                 let (ox, oy) = (self.fighters[i].x, self.fighters[i].y);
                 self.effect(Fx::Warp, ox, oy);
@@ -1010,6 +1066,7 @@ impl War {
         match self.weapon {
             Weapon::Teleport => self.can_warp(x, y),
             Weapon::Wall => self.can_build(x, y),
+            Weapon::Undo => self.can_undo(x, y),
             _ => true,
         }
     }
@@ -1057,6 +1114,14 @@ impl War {
         let f = self.fighters[i].clone();
         if self.weapon == Weapon::Rope {
             self.throw_rope();
+            return;
+        }
+        if self.weapon == Weapon::Umbrella {
+            if !self.glide {
+                self.spend();
+                self.glide = true;
+                self.effect(Fx::Puff, f.x, f.y - 14.0);
+            }
             return;
         }
         if self.weapon == Weapon::Shotgun {
@@ -1120,15 +1185,25 @@ impl War {
             return;
         }
         let f = &mut self.fighters[i];
+        let (team, lost) = (f.team, dmg.min(f.hp));
         f.hp = (f.hp - dmg).max(0);
         f.hurt_until = self.now + 700;
         let (x, y) = (f.x, f.y - 16.0);
         self.effect(Fx::Damage(dmg), x, y);
+        self.drain(team, lost);
     }
 
     /// Abre um buraco na terra (raio negativo: parede, folha de papel ou o barco subindo; ver `wild`).
     pub fn dig(&mut self, x: f32, y: f32, r: f32) {
-        let e = if r <= wild::FLOAT {
+        let e = if r <= wild::CLOSE {
+            let far = self.world.land.panes.iter().find(|p| (p[0], p[1]) == (x as i32, y as i32)).map_or(0, |p| p[2].max(p[3]));
+            self.world.land.close(x as i32, y as i32);
+            self.wild.done = self.turn;
+            far
+        } else if r <= wild::UNDO {
+            self.world.land.restore(&self.origin, x as i32, y as i32, tools::UNDO_R as i32);
+            tools::UNDO_R as i32 + 2
+        } else if r <= wild::FLOAT {
             self.world.land.float(x as i32, y as i32);
             warmap::BOAT_REACH
         } else if r <= wild::SHEET {
@@ -1218,6 +1293,12 @@ impl War {
             f.vy = 0.0;
         }
         f.vy = (f.vy + self.world.gravity * DT).min(520.0);
+        if self.rules.twist() == Twist::Gale {
+            f.vx = clamp(f.vx + self.wind * self.world.gust * 80.0 * DT, -260.0, 260.0);
+        }
+        if self.glide && i == self.active {
+            f.float(self.wind * self.world.gust);
+        }
         let steps = ((f.vx.abs().max(f.vy.abs()) * DT).ceil() as i32).max(1);
         let (sx, sy) = (f.vx * DT / steps as f32, f.vy * DT / steps as f32);
         let mut crash = 0.0;
@@ -1864,6 +1945,10 @@ impl Bot {
             if wet && force > 0.3 {
                 v += 30.0;
             }
+            // sem o rei acaba o jogo
+            if war.king(f.team) == Some(i) {
+                v *= 1.6;
+            }
             score += match (f.team == team, i == war.active) {
                 (true, true) => -2.0 * v,
                 (true, false) => -1.4 * v,
@@ -2067,7 +2152,7 @@ fn bombs(x: f32, dir: f32, owner: usize) -> [Shell; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::warmap::MAPS;
+    use crate::warmap::PLACES as MAPS;
 
     const MAX_HP: i32 = 100;
     const W: i32 = 640;
@@ -2127,7 +2212,7 @@ mod tests {
 
     #[test]
     fn everyone_starts_on_solid_ground_in_every_map() {
-        for map in MAPS {
+        let check = |map: Map| {
             for seed in 0..40 {
                 let mut war = War::new(map, seed);
                 run(&mut war, 60, none());
@@ -2137,7 +2222,8 @@ mod tests {
                 assert!(war.props.len() >= 5, "{map:?} semente {seed}: {}", war.props.len());
                 assert!(war.props.iter().all(|p| p.fuse.is_none()), "ninguém nasce em cima de mina");
             }
-        }
+        };
+        std::thread::scope(|s| MAPS.iter().for_each(|&map| drop(s.spawn(move || check(map)))));
     }
 
     #[test]
@@ -2791,6 +2877,181 @@ mod tests {
         until_next_turn(&mut war);
         assert_ne!(war.wind, -1.0);
         assert!(!War::new(Map::Moon, 1).has(0, Weapon::Fan), "na lua não venta");
+    }
+
+    /// Campo liso com estas opções na regra maluca.
+    fn twisted(n: u64) -> War {
+        let mut war = flat();
+        war.rules = Rules::from_picks([2, 1, 1, 1, 1, n]);
+        war
+    }
+
+    /// De uma torre, com e sem guarda-chuva: devagar, sem se machucar, e para onde o vento vai.
+    #[test]
+    fn the_umbrella_falls_slowly_and_follows_the_wind() {
+        let drop = |open: bool, wind: f32| {
+            let mut war = flat();
+            (war.wind, war.fighters[0].x) = (wind, 300.0);
+            for f in war.fighters.iter_mut().skip(1) {
+                f.x += if f.x > 200.0 { 100.0 } else { 0.0 };
+            }
+            // (aberto no chão, vale a vez toda)
+            if open {
+                run(&mut war, 2, none());
+                run(&mut war, 1, Input { weapon: Some(Weapon::Umbrella), ..none() });
+                run(&mut war, 1, Input { fire: true, ..none() });
+                assert!(war.glide && matches!(war.phase, Phase::Turn { .. }));
+            }
+            let f = &mut war.fighters[0];
+            (f.y, f.vy, f.grounded) = (60.0, 0.0, false);
+            let mut n = 0;
+            while !war.fighters[0].grounded && n < 600 {
+                war.step(none());
+                n += 1;
+            }
+            (n, war.fighters[0].x, war.fighters[0].hp, war.ammo[0][Weapon::Umbrella.slot()])
+        };
+        let (fast, _, hurt, _) = drop(false, 0.0);
+        let (slow, x, hp, left) = drop(true, 0.0);
+        assert!(slow > 3 * fast && hurt < MAX_HP && hp == MAX_HP && left == 1, "{fast} {slow} {hurt}");
+        assert_eq!(x, 300.0);
+        let ((_, right, hp, _), (_, west, ..)) = (drop(true, 1.0), drop(true, -1.0));
+        assert!(right > 420.0 && west < 180.0 && hp == MAX_HP, "{west} {right}");
+        // na vez do outro ele já fechou
+        let mut war = flat();
+        war.glide = true;
+        until_next_turn(&mut war);
+        assert!(!war.glide);
+    }
+
+    /// Reverter tapa o buraco igual ao que era, não enterra quem usa, e quem fica embaixo sai pulando.
+    #[test]
+    fn undo_brings_the_ground_back_and_can_bury_the_neighbour() {
+        let mut war = flat();
+        war.origin = Arc::new(war.world.land.clone());
+        let whole = war.world.land.clone();
+        war.dig(150.0, 205.0, 20.0);
+        (war.fighters[0].x, war.fighters[1].x, war.fighters[1].y) = (90.0, 150.0, 225.0);
+        run(&mut war, 2, none());
+        run(&mut war, 1, Input { weapon: Some(Weapon::Undo), ..none() });
+        assert!(!war.can_undo(400.0, 205.0), "longe demais");
+        assert!(!war.can_undo(60.0, 230.0), "nada mudou ali");
+        assert!(war.can_undo(150.0, 207.0) && war.undoes((150.0, 207.0), 150, 203));
+        run(&mut war, 1, Input { fire: true, target: Some((150.0, 207.0)), ..none() });
+        assert!(war.world.land == whole && matches!(war.phase, Phase::Turn { .. }));
+        assert_eq!(war.ammo[0][Weapon::Undo.slot()], 0);
+        // no próprio pé, não
+        war.ammo[0][Weapon::Undo.slot()] = 1;
+        war.dig(90.0, 200.0, 16.0);
+        war.fighters[0].y = 216.0;
+        assert!(!war.can_undo(90.0, 204.0));
+        // o enterrado sai pulando
+        assert!(war.world.blocked(war.fighters[1].x, war.fighters[1].y));
+        war.active = 1;
+        war.phase = Phase::Turn { until: war.now + 60_000 };
+        for _ in 0..8 {
+            run(&mut war, 60, none());
+            run(&mut war, 2, Input { hop: true, ..none() });
+        }
+        run(&mut war, 90, none());
+        assert_eq!(war.fighters[1].y, 200.0);
+        assert!(war.fighters[1].alive && war.fighters[1].hp == MAX_HP);
+    }
+
+    #[test]
+    fn the_vampire_heals_with_what_it_takes() {
+        let mut war = twisted(1);
+        war.fighters[0].hp = 40;
+        war.hurt(3, 50);
+        assert_eq!((war.fighters[0].hp, war.fighters[3].hp), (80, 50));
+        // nem de amigo, nem mais do que tem, nem passa do cheio
+        war.hurt(1, 50);
+        assert_eq!(war.fighters[0].hp, 80);
+        war.hurt(3, 999);
+        assert_eq!(war.fighters[0].hp, MAX_HP);
+        let mut plain = flat();
+        plain.fighters[0].hp = 40;
+        plain.hurt(3, 50);
+        assert_eq!(plain.fighters[0].hp, 40);
+    }
+
+    #[test]
+    fn without_the_king_the_team_is_out() {
+        let mut war = twisted(2);
+        assert_eq!((war.king(0), war.king(1), flat().king(1)), (Some(0), Some(3), None));
+        // um plebeu: segue o jogo
+        war.fighters[4].hp = 0;
+        war.settle();
+        until_next_turn(&mut war);
+        assert!(matches!(war.phase, Phase::Turn { .. }));
+        war.fighters[3].hp = 0;
+        run(&mut war, 4000, none());
+        assert!(matches!(war.phase, Phase::Over { winner: Some(0), .. }), "{:?}", war.phase);
+        assert_eq!(war.alive(1), 1);
+    }
+
+    #[test]
+    fn light_and_gale_change_the_air() {
+        let light = War::with_rules(Map::Isles, 7, Rules::from_picks([2, 1, 1, 1, 1, 3]));
+        assert!((light.world.lift() - 0.55).abs() < 0.01 && War::new(Map::Isles, 7).world.lift() == 1.0);
+        // na lua passa a ventar, e o ventilador serve
+        let mut gale = War::with_rules(Map::Moon, 7, Rules::from_picks([2, 1, 1, 1, 1, 4]));
+        gale.turn = 3;
+        assert!(gale.has(0, Weapon::Fan) && !War::new(Map::Moon, 7).world.windy());
+        let far = |n: u64| {
+            let mut war = twisted(n);
+            war.wind = 1.0;
+            run(&mut war, 2, Input { hop: true, ..none() });
+            run(&mut war, 90, none());
+            war.fighters[0].x
+        };
+        assert!(far(4) > far(0) + 15.0, "{} {}", far(4), far(0));
+    }
+
+    /// Toda regra maluca, em todo mapa: a guerra anda e acaba.
+    #[test]
+    fn wars_with_crazy_rules_end() {
+        std::thread::scope(|s| {
+            for n in 1..5u64 {
+                s.spawn(move || {
+                    for k in 0..2 {
+                        let map = MAPS[(n as usize * 2 + k * 5) % MAPS.len()];
+                        let mut war = War::with_rules(map, n + 40, Rules::from_picks([1, 0, 0, 0, 1, n]));
+                        let mut bot = Bot::new(Level::Normal, n);
+                        while war.finished().is_none() {
+                            let input = bot.input(&war);
+                            war.step(input);
+                            assert!(war.now < 1_200_000, "{map:?} {n}: não acaba");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /// Na sua tela, de quatro em quatro vezes uma janela trava, avisa e fecha.
+    #[test]
+    fn a_stuck_window_closes_at_the_end_of_the_turn() {
+        let list = [[100, 100, 260, 120], [420, 90, 240, 150], [700, 140, 200, 120]];
+        let mut war = War::on_desk(Map::Desktop, &list, 5, Rules::default());
+        assert_eq!(war.world.land.panes, list);
+        let mut closed = 0;
+        while war.turn < 13 && !matches!(war.phase, Phase::Over { .. }) {
+            let (turn, panes, stuck) = (war.turn, war.world.land.panes.clone(), war.stuck_pane());
+            assert_eq!(stuck.is_some(), turn % 4 == 0 && panes.len() > 1);
+            assert_eq!(war.warning().is_some(), stuck.is_some());
+            war.settle();
+            until_next_turn(&mut war);
+            if let Some(i) = stuck {
+                closed += 1;
+                assert!(!war.world.land.panes.contains(&panes[i]) && war.world.land.panes.len() + 1 == panes.len());
+            } else {
+                assert_eq!(war.world.land.panes, panes);
+            }
+        }
+        assert_eq!(closed, 2, "a última nunca fecha");
+        // Reverter traz de volta
+        assert!(war.origin.at(110, 102));
     }
 
     #[test]

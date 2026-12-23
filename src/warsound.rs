@@ -2,7 +2,7 @@
 //! recebe a partida pela rede ouve o mesmo que quem roda ela, sem nada a mais nos pacotes.
 
 use crate::rng::Rng;
-use crate::war::{Fx, Phase, Shell, War, Weapon};
+use crate::war::{Fx, Phase, Shell, War, Weapon, CLOSE, UNDO};
 use std::f32::consts::TAU;
 
 pub const RATE: u32 = 22_050;
@@ -40,6 +40,9 @@ pub enum Cue {
     Rumble,
     /// Pedra: a parede subindo, a estalactite quebrando.
     Stone,
+    /// A janela que fecha, e a terra que volta.
+    Shut,
+    Undo,
     Win,
     Lose,
 }
@@ -186,6 +189,10 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
                 t.hiss(0.0, 1300.0, (400.0, 2600.0), 0.55, 0.8);
                 t.tone(0.0, 1200.0, (70.0, 130.0), Saw, 0.2, 0.8);
             }
+            Weapon::Umbrella => {
+                t.hiss(0.0, 60.0, (900.0, 4000.0), 0.5, 0.5);
+                t.tone(45.0, 120.0, (300.0 * odd, 170.0), Sine, 0.4, 1.6);
+            }
             Weapon::Paper => {
                 for i in 0..6 {
                     t.hiss(i as f32 * 75.0, 60.0, (3000.0, 6000.0), 0.18, 1.0);
@@ -273,6 +280,17 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
             t.hiss(0.0, 170.0, (1500.0 * odd, 300.0), 0.6, 1.6);
             t.tone(0.0, 110.0, (120.0, 55.0), Sine, 0.5, 1.5);
         }
+        Cue::Shut => {
+            for (i, f) in [880.0, 659.0, 440.0].into_iter().enumerate() {
+                t.tone(i as f32 * 110.0, 170.0, (f, f * 0.97), Sine, 0.32, 1.4);
+            }
+            t.hiss(330.0, 160.0, (2400.0, 400.0), 0.3, 1.4);
+        }
+        Cue::Undo => {
+            // a explosão, de trás para a frente
+            t.put(0.0, 420.0, 0.5, 0.05, |k, rng| (rng.next() * 2.0 - 1.0) * k * k * 0.5);
+            t.tone(0.0, 420.0, (70.0, 620.0 * odd), Sine, 0.45, 0.3);
+        }
         Cue::Win => {
             for (at, ms, f) in [(0.0, 130.0, 523.0), (120.0, 130.0, 659.0), (240.0, 130.0, 784.0), (360.0, 240.0, 1047.0), (560.0, 120.0, 784.0), (680.0, 620.0, 1047.0)] {
                 t.tone(at, ms, (f, f), Square, 0.2, 1.1);
@@ -306,6 +324,7 @@ pub struct Ear {
     news: u64,
     wind: f32,
     rope: bool,
+    glide: bool,
     /// Até quando o barulho contínuo que está tocando dura.
     loops: u64,
     beep: u64,
@@ -328,7 +347,7 @@ impl Ear {
                 Fx::Warp => out.push(Cue::Warp),
                 Fx::Plane => out.push(Cue::Plane),
                 Fx::Trace => out.push(Cue::Fire(Weapon::Shotgun)),
-                Fx::Damage(_) | Fx::Puff | Fx::Dust => {}
+                Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
             }
         }
         self.seen = effects;
@@ -380,8 +399,11 @@ impl Ear {
 
         for h in war.holes.get(self.holes..).unwrap_or_default().iter() {
             // só a parede: os buracos já fizeram barulho
-            if h.2 == -1.0 {
-                out.push(Cue::Stone);
+            match h.2 {
+                -1.0 => out.push(Cue::Stone),
+                UNDO => out.push(Cue::Undo),
+                CLOSE => out.push(Cue::Shut),
+                _ => {}
             }
         }
         self.holes = war.holes.len();
@@ -389,6 +411,10 @@ impl Ear {
             out.push(Cue::Fire(Weapon::Rope));
         }
         self.rope = war.rope.is_some();
+        if war.glide && !self.glide {
+            out.push(Cue::Fire(Weapon::Umbrella));
+        }
+        self.glide = war.glide;
         if turning && self.turn == war.turn && (war.wind - self.wind).abs() > 0.01 {
             out.push(Cue::Fire(Weapon::Fan));
         }

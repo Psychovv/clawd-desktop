@@ -157,7 +157,7 @@ impl Config {
                 c
             },
             achieved: v["achieved"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
-            war_map: v["war_map"].as_u64().unwrap_or(0).min(crate::panel::WAR_DAILY as u64) as u8,
+            war_map: v["war_map"].as_u64().unwrap_or(0).min(crate::panel::WAR_DESK as u64) as u8,
             war_volume: v["war_volume"].as_u64().map(|n| n.min(3) as u8),
             war_size: v["war_size"].as_u64().unwrap_or(1).min(WAR_CUSTOM as u64) as u8,
             war_view: [(0, 620, 100_000), (1, 414, 100_000), (2, 2, 8)].map(|(i, or, max)| v["war"]["view"][i].as_i64().unwrap_or(or).clamp(1, max) as i32),

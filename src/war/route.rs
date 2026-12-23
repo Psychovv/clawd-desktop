@@ -24,7 +24,7 @@ pub(super) struct Route {
 impl Route {
     /// Caminho de quem joga até onde `goal` vale, se der para chegar em `max` milésimos.
     pub(super) fn new(war: &War, max: u32, goal: impl Fn(f32, f32) -> bool) -> Option<Route> {
-        let paths = Paths::new(&war.world.land, war.world.sea as i32, war.map.gravity());
+        let paths = Paths::new(&war.world.land, war.world.sea as i32, war.world.lift());
         let mines: Vec<(f32, f32)> = war.props.iter().filter(|p| p.thing == Thing::Mine).map(|p| (p.x, p.y)).collect();
         let scary = |i: usize| {
             let (x, y) = (paths.spots[i].0 as f32, paths.spots[i].1 as f32);

@@ -391,6 +391,17 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 
 ![Erupção, avalanche, estalactite, foguete, folha da impressora e barco](docs/guerra-surpresas.png)
 
+**E um nono: a sua tela** 🪟. Escolha **Sua tela** e o mapa nasce das janelas que você tem abertas: cada uma vira uma
+plataforma do mesmo formato e no mesmo lugar, com a barra de tarefas embaixo e a tela azul no lugar do mar. A cada 4 vezes
+uma delas **para de responder** (o jogo avisa) e fecha no fim da vez, com tudo o que estiver dentro.
+
+![Uma área de trabalho virando campo de batalha](docs/guerra-sua-tela.png)
+
+- **Só o lugar e o tamanho das janelas são usados**, nunca o título nem o que tem dentro: as linhas de texto são de mentira.
+  Quando você chama um colega, ele joga nesse mesmo mapa e vê o arranjo das suas janelas.
+- Valem as janelas do monitor onde o Clawd está, até 7. As maximizadas entram em cascata, e se tiver poucas abertas ele
+  completa com outras.
+
 - Ninguém nasce preso, e os dois times começam mais ou menos na mesma altura.
 - Dá para atravessar quase o mapa todo a pé e pulando (no Deserto, nem sempre). Degraus em zigue-zague levam a algumas das
   ilhotas e prateleiras; para as outras, corda, mochila ou teleporte.
@@ -404,7 +415,7 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **Backspace** | pulo reto, para cima |
 | **Espaço** | segurar dá força, soltar atira |
 | **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
-| **1 a 9, 0, -, =, F, V, C e E** (ou clique na barra) | trocar de arma |
+| **1 a 9, 0, -, =, F, V, C, E, G e Z** (ou clique na barra) | trocar de arma |
 | **roda do mouse** (ou **2** de novo) | com a granada na mão: pavio de 1 a 5 segundos |
 | **Tab** | ver onde está cada Clawd |
 | **P** (duas vezes) | passar a vez |
@@ -434,12 +445,29 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **V. Ventilador** | segure Espaço para dar força: ele sopra para onde o Clawd olha, e o vento fica assim por 3 vezes. A vez continua. Começa com 1 |
 | **C. Corda** | prende onde a mira aponta (o ponto verde mostra onde; vermelho não alcança): A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
 | **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 2 |
+| **G. Guarda-chuva** | até o fim da vez ele desce devagar, sem se machucar, e o vento carrega (A/D manobram; junto com o Ventilador vai longe). Abre no chão ou no meio da queda, e dá para soltar granada e dinamite lá de cima. A vez continua. Começa com 2 |
+| **Z. Reverter** | clique perto dele: num círculo, a terra **volta a ser como era** no começo. Tapa buraco, refaz ponte e enterra o vizinho (que sai pulando). A mira mostra o que volta. A vez continua. Começa com 1 |
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
 
 **Regras da partida**: na aba **Guerra**, em **Regras e nomes**, você escolhe quantos Clawds por time (1 a 4), a vida, o
 tempo da vez, quando a maré começa a subir e as armas (só as que não acabam, o normal ou fartura). Valem contra o robô e
 quando é você que chama o colega: o convite já diz as regras.
+
+E tem uma **regra maluca** por partida, se você quiser:
+
+| Regra | O que muda |
+| --- | --- |
+| **Vampiro** | quem machuca o outro time se cura com 80% do que tirou |
+| **Rei** | um Clawd de cada time usa coroa: perdeu ele, perdeu o jogo. Partida curta |
+| **Leveza** | gravidade baixa: todo mundo pula mais alto e cai mais devagar |
+| **Ventania** | o vento é mais forte e carrega até quem está no ar (na Lua também) |
+
+![Janela que travou, Reverter, guarda-chuva, a regra do Rei, o replay e o resumo](docs/guerra-diferenciais.png)
+
+**Replay, resumo e revanche**: quando acaba, o melhor lance passa de novo em câmera lenta (qualquer tecla pula). Depois vem
+o resumo: dano, eliminados, tiros certos, o melhor lance e o pior. **Revanche** (ou **R**) começa outra na hora; contra um
+colega, ele vê o pedido no cartão e aceita ali mesmo. **V** repete o replay e **Esc** fecha.
 
 **Nomes e falas**: no mesmo lugar dá para batizar os Clawds do seu time. O jogo conta o que cada um fez ("Ana acertou o
 próprio pé") e eles comentam.
@@ -466,7 +494,7 @@ explodem quando alguém chega perto) e **barris** (explodem com qualquer explos�
 - Aqui o jogo **não pausa**: recolhida, a tirinha conta quanto falta da sua vez.
 - Sair no meio (Esc duas vezes, pausar o Clawd) conta como derrota e dá a vitória para o outro. Seis segundos sem conexão e a
   guerra acaba sem contar.
-- Os dois precisam estar com a versão nova do Clawd.
+- Os dois precisam estar com a mesma versão do Clawd.
 
 **Ranking e skins**: a aba **Guerra** mostra as vitórias e derrotas de todo mundo que está online, e as vitórias liberam
 [seis skins](#skins-).
@@ -718,12 +746,13 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/win/mixer.rs` | Toca vários sons ao mesmo tempo |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
-| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`) e o mapa do dia (`daily`) |
+| `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
+| `src/warmap/desk.rs` | O mapa "Sua tela": janelas abertas virando plataformas, só pelo lugar e tamanho |
 | `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
-| `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz) e o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão) |
+| `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz), o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão) e o fim (`ending`: resumo, botões e a faixa do replay) |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |

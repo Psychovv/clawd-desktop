@@ -2,6 +2,7 @@
 //! armas embaixo e o minimapa. Recolhida, vira uma tirinha com de quem é a vez. Só desenho e onde
 //! cada clique cai: a regra do jogo fica em `war`.
 
+pub mod ending;
 mod juice;
 mod scene;
 
@@ -9,7 +10,8 @@ use crate::behavior::{Action, CROUCH_MS};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, WEAPONS};
+use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
+use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
@@ -136,13 +138,25 @@ fn theme(map: Map) -> &'static Theme {
             rope: 0xff6a4a3a,
             cloud: 0xff4a2430,
         },
+        Map::Desktop => &Theme {
+            sky: [0xff123a4a, 0xff7fd0b4],
+            far: [0xff2f8f86, 0xff25766f],
+            dirt: [0xff3a4358, 0xff333b4f, 0xff434d64],
+            deep: 0xff15304a,
+            top: [0xff8f9bb5, 0xff6f7b96],
+            // a tela azul
+            sea: 0xf00a63c9,
+            foam: 0xf0dbeafe,
+            rope: 0xff59647e,
+            cloud: 0xffa9dfcd,
+        },
     }
 }
 
 pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular (2× mortal para trás) · Backspace pulo reto · Espaço (segurar) atira · botão direito ou M: armas · Tab: ver cada Clawd · P passa a vez · H recolhe · Esc sai";
 
 /// Tecla de cada arma, na ordem de `WEAPONS`.
-pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E"];
+pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E", "G", "Z"];
 
 /// Quanto a notícia e a fala ficam na tela.
 const FEED_MS: u64 = 3800;
@@ -158,15 +172,17 @@ const MENU_PAD: i32 = 4;
 const MENU_FOOT: i32 = 17;
 
 /// Tamanhos da janela: quanto do mapa aparece (em pixels do sprite).
-pub const SIZES: [(i32, i32); 3] = [(230, 132), (310, 180), (430, 246)];
+pub const SIZES: [(i32, i32); 3] = [(240, 136), (310, 180), (430, 246)];
 /// O menor e o maior pedaço do mapa que a janela mostra: cabem as armas, e nunca passa do mapa.
-const VIEW_MIN: (i32, i32) = (230, 110);
+const VIEW_MIN: (i32, i32) = (240, 110);
 const VIEW_MAX: (i32, i32) = (warmap::W, warmap::H + SKY_ROOM);
 /// Quanto de céu dá para ver em cima do mapa.
 const SKY_ROOM: i32 = 40;
 /// As duas barras, em pixels do sprite.
 const TOP_BAR: i32 = 13;
 const LOW_BAR: i32 = 14;
+/// De uma arma até a outra, na barra de baixo.
+const SLOT_WIDE: i32 = 11;
 /// Escalas que o zoom deixa escolher.
 const ZOOMS: std::ops::RangeInclusive<i32> = 2..=8;
 
@@ -341,7 +357,7 @@ impl Cam {
 
     /// Canto do quadradinho da arma `i`.
     fn slot(&self, i: usize) -> (i32, i32) {
-        (3 * self.s + i as i32 * 12 * self.s, self.top() + self.vh * self.s + 3 * self.s / 2)
+        (3 * self.s + i as i32 * SLOT_WIDE * self.s, self.top() + self.vh * self.s + 2 * self.s)
     }
 
     /// Canto e tamanho do menu de armas, em pixels.
@@ -388,7 +404,7 @@ impl Cam {
             };
         }
         if y >= h - LOW_BAR * s {
-            let i = (0..WEAPONS.len()).find(|&i| (-s / 2..12 * s - s / 2).contains(&(x - self.slot(i).0)));
+            let i = (0..WEAPONS.len()).find(|&i| (-s / 2..SLOT_WIDE * s - s / 2).contains(&(x - self.slot(i).0)));
             return i.map_or(Spot::Bar, |i| Spot::Weapon(WEAPONS[i]));
         }
         let (mx, my, mw, mh) = self.mini();
@@ -430,6 +446,10 @@ pub struct Info<'a> {
     pub mouse: Option<(i32, i32)>,
     /// Pergunta antes de sair ou de passar a vez: o que é e como responder.
     pub ask: Option<(&'a str, &'a str)>,
+    /// Passando o replay: que lance é.
+    pub replay: Option<&'a str>,
+    /// Acabou: o resumo.
+    pub card: Option<&'a ending::Card>,
 }
 
 /// O mapa inteiro já pintado: só o que explodiu é refeito.
@@ -496,7 +516,21 @@ impl Field {
     /// A borda das crateras novas fica queimada.
     fn scorch(&mut self, war: &War) {
         let (w, h) = (self.land.w as i32, self.land.h as i32);
-        for &(x, y, r) in war.holes.get(self.holes..).unwrap_or_default().iter().filter(|h| h.2 > 9.5) {
+        for &(x, y, r) in war.holes.get(self.holes..).unwrap_or_default() {
+            if r == UNDO {
+                // voltou a ser como era: nem queimado fica
+                let far = UNDO_R as i32;
+                for py in (y as i32 - far).max(0)..(y as i32 + far).min(h) {
+                    for px in (x as i32 - far).max(0)..(x as i32 + far).min(w) {
+                        if (px - x as i32).pow(2) + (py - y as i32).pow(2) <= far * far {
+                            self.burnt[(py * w + px) as usize] = 0;
+                        }
+                    }
+                }
+            }
+            if r <= 9.5 {
+                continue;
+            }
             let far = r as i32 + 5;
             for py in (y as i32 - far).max(0)..(y as i32 + far).min(h) {
                 for px in (x as i32 - far).max(0)..(x as i32 + far).min(w) {
@@ -544,6 +578,7 @@ impl Field {
         let (cx, cy) = (cam.x.round() as i32, cam.y.round() as i32);
         self.scene.draw(c, &self.land, war, cam, &self.juice.lights(war));
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
+        frozen(c, war, s, text);
         self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
             prop_at(c, war, p, s);
@@ -556,6 +591,7 @@ impl Field {
         }
         juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
         rope(c, war, s);
+        umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
@@ -584,8 +620,14 @@ impl Field {
         self.minimap(c, war, info, cam);
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
-        feed(c, war, cam, text);
-        banner(c, war, info, cam, text);
+        if let Some(line) = info.replay {
+            ending::ribbon(c, line, war.now, cam, text);
+        } else if let Some(card) = info.card {
+            card.draw(c, info.sides, cam, info.mouse, text);
+        } else {
+            feed(c, war, cam, text);
+            banner(c, war, info, cam, text);
+        }
         if info.menu {
             menu(c, war, info, cam, text);
         }
@@ -892,6 +934,57 @@ fn rope(c: &mut Canvas, war: &War, s: i32) {
     dot(c, r.x, r.y, 2.0, 0xffcbd5e1, s);
 }
 
+/// A janela que travou fica esbranquiçada, piscando devagar.
+fn frozen(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
+    let Some(i) = war.stuck_pane() else { return };
+    let panes = &war.world.land.panes;
+    let [x, y, w, h] = panes[i];
+    let a = 0x58 + (0x20 as f32 * (war.now as f32 / 260.0).sin()) as u32;
+    // (só o que não está atrás de outra janela; o aviso vai no trecho mais largo)
+    let (mut wide, mut at) = (0, (x + w / 2, y + 12));
+    for py in y..y + h {
+        let mut from = x;
+        while from < x + w {
+            let hidden = panes[..i].iter().filter(|p| warmap::desk::inside(p, from, py)).map(|p| p[0] + p[2]).max();
+            if let Some(end) = hidden {
+                from = end;
+                continue;
+            }
+            let to = panes[..i].iter().filter(|p| (p[1]..p[1] + p[3]).contains(&py) && p[0] > from).map(|p| p[0]).min().unwrap_or(x + w).min(x + w);
+            c.fill(from * s, py * s, to * s, (py + 1) * s, a << 24 | 0xffffff);
+            if to - from > wide {
+                (wide, at) = (to - from, ((from + to) / 2, (py + 12).min(y + h - 8)));
+            }
+            from = to;
+        }
+    }
+    outlined(c, text, "(Não está respondendo)", (4 * s).max(11), at.0 * s, at.1 * s, WHITE);
+}
+
+/// O guarda-chuva de quem joga: aberto no ar, fechado na mão no chão.
+fn umbrella(c: &mut Canvas, war: &War, s: i32) {
+    let f = war.acting();
+    if !war.glide || !f.alive || war.rope.is_some() || war.jet.is_some() {
+        return;
+    }
+    if f.grounded {
+        for i in 0..9 {
+            dot(c, f.x - f.dir * 6.5, f.y - 3.0 - i as f32, if i < 2 { 1.0 } else { 2.6 - i as f32 * 0.2 }, if i < 2 { 0xffcbd5e1 } else { RED }, s);
+        }
+        return;
+    }
+    let (x, y) = (f.x, f.y - 15.0);
+    c.fill(px(x - 0.5, s), px(y - 8.0, s), px(x + 0.5, s), px(y + 7.0, s), 0xffcbd5e1);
+    for i in -9..=9 {
+        // gomos vermelhos e brancos
+        let up = (81 - i * i) as f32 / 81.0 * 7.0;
+        let color = if (i + 9) / 4 % 2 == 0 { RED } else { WHITE };
+        let (x0, top) = (px(x + i as f32 - 0.5, s), px(y - 7.0 - up, s));
+        c.fill(x0, top - s, x0 + s, px(y - 6.0, s), OUTLINE);
+        c.fill(x0, top, x0 + s, px(y - 7.0, s) + i32::from(i % 4 != 0) * s, color);
+    }
+}
+
 /// O que alguém tem a dizer sobre a última jogada, num balão.
 fn speech(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
     let Some((i, line)) = war.news.filter(|n| war.now < n.at + SPEECH_MS).and_then(|n| n.speech(war)) else { return };
@@ -1006,6 +1099,8 @@ fn crate_at(c: &mut Canvas, war: &War, k: &Crate, s: i32) {
 #[allow(clippy::too_many_arguments)]
 fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, vy): (f32, f32), age: u64, side: &Side, s: i32) {
     match weapon {
+        // nenhuma das duas sai voando
+        Weapon::Umbrella | Weapon::Undo => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1127,6 +1222,7 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
             }
+            Fx::Heal(n) => outlined(c, text, &format!("+{n}"), 6 * s, px(e.x, s), px(e.y - 6.0 - 14.0 * k, s), 0xff4ade80),
             Fx::Got(loot) => {
                 let y = e.y - 14.0 * k;
                 let line = match loot {
@@ -1203,6 +1299,16 @@ fn tag(c: &mut Canvas, war: &War, i: usize, f: &Fighter, color: u32, s: i32, tex
     c.fill(cx - half, top, cx - half + w, top + 2 * s, color);
     let size = (4 * s).max(11);
     outlined(c, text, &f.name, size, cx, top - size - size / 3 - 1, WHITE);
+    if war.king(f.team) == Some(i) {
+        // a coroa, do lado da barrinha
+        let (x, y) = (cx - half - 8 * s, top - 3 * s);
+        c.fill(x - s, y - s, x + 7 * s, y + 6 * s, OUTLINE);
+        c.fill(x, y + 3 * s, x + 6 * s, y + 5 * s, YELLOW);
+        for k in [0, 5] {
+            c.fill(x + k * s, y, x + (k + 1) * s, y + 3 * s, YELLOW);
+        }
+        c.fill(x + 2 * s, y, x + 4 * s, y + 3 * s, YELLOW);
+    }
     let mine = i == war.active && matches!(war.phase, Phase::Turn { .. });
     if mine && (war.now < war.turn_at + 4000) {
         let bob = ((war.now as f32 / 180.0).sin() * 2.0).round() as i32;
@@ -1230,13 +1336,28 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
             let (hw, hh) = (warmap::WALL_W as f32 / 2.0, warmap::WALL_H as f32 / 2.0);
             c.fill(px(x - hw, s), px(y - hh, s), px(x + hw, s), px(y + hh, s), 0x90000000 | (if good { 0x8b8fa3 } else { 0xef4444 }));
         }
+        if war.weapon == Weapon::Undo {
+            // até onde alcança, o círculo e o que volta
+            let (cx, cy) = f.center();
+            for i in 0..56 {
+                let a = (i as f32 + (war.now as f32 / 400.0).fract()) * std::f32::consts::TAU / 56.0;
+                dot(c, cx + a.cos() * UNDO_REACH, cy + a.sin() * UNDO_REACH, 1.2, 0xa0ffffff, s);
+                dot(c, x + a.cos() * UNDO_R, y + a.sin() * UNDO_R, 1.4, color, s);
+            }
+            let r = UNDO_R as i32;
+            for py in y as i32 - r..=y as i32 + r {
+                for px in (x as i32 - r..=x as i32 + r).filter(|px| (px + py) % 2 == 0 && war.undoes((x, y), *px, py)) {
+                    c.fill(px * s, py * s, (px + 1) * s, (py + 1) * s, 0xb0a7f3d0);
+                }
+            }
+        }
         for (dx, dy, w, h) in [(-9.0, -0.5, 6.0, 1.0), (3.0, -0.5, 6.0, 1.0), (-0.5, -9.0, 1.0, 6.0), (-0.5, 3.0, 1.0, 6.0)] {
             c.fill(px(x + dx, s) - 1, px(y + dy, s) - 1, px(x + dx + w, s) + 1, px(y + dy + h, s) + 1, OUTLINE);
             c.fill(px(x + dx, s), px(y + dy, s), px(x + dx + w, s), px(y + dy + h, s), color);
         }
         return;
     }
-    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite | Weapon::Jet) {
+    if matches!(war.weapon, Weapon::Cat | Weapon::Dynamite | Weapon::Jet | Weapon::Umbrella) {
         return;
     }
     let (cx, cy) = f.center();
@@ -1406,6 +1527,23 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(1, 0, 3, 1, 0xffc68a4e);
             r(-1, 1, 1, 1, 0xffcbd5e1);
         }
+        Weapon::Umbrella => {
+            r(-2, -5, 4, 1, RED);
+            r(-4, -4, 8, 1, RED);
+            r(-5, -3, 10, 2, RED);
+            r(-2, -4, 4, 3, WHITE);
+            r(0, -1, 1, 5, 0xffcbd5e1);
+            r(-2, 3, 2, 1, 0xffcbd5e1);
+        }
+        Weapon::Undo => {
+            // a setinha que volta
+            r(-2, -4, 5, 2, 0xff4ade80);
+            r(3, -3, 2, 5, 0xff4ade80);
+            r(-1, 2, 5, 2, 0xff4ade80);
+            r(-3, -5, 1, 4, 0xff4ade80);
+            r(-4, -4, 1, 2, 0xff4ade80);
+            r(-5, -3, 1, 1, 0xff4ade80);
+        }
         Weapon::Rope => {
             r(-4, 0, 6, 1, 0xffd6a868);
             r(-4, 4, 6, 1, 0xffd6a868);
@@ -1499,7 +1637,7 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     let team = war.acting().team;
     c.fill(0, h - 14 * s, w, h, PANEL);
     c.fill(0, h - 14 * s, w, h - 14 * s + 1, PANEL_EDGE);
-    let slot = 11 * s;
+    let slot = (SLOT_WIDE - 1) * s;
     let tiny = (3 * s).max(9);
     for (i, k) in WEAPONS.iter().enumerate() {
         let (x, y) = cam.slot(i);
@@ -1547,7 +1685,7 @@ fn weapons(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     if from < wind_x {
         c.blit_mask(wind_x, y - label.h as i32 / 2, &label, HINT);
     }
-    let gust = if war.map.wind() == 0.0 { 0 } else { (war.wind * reach as f32) as i32 };
+    let gust = if !war.world.windy() { 0 } else { (war.wind * reach as f32) as i32 };
     c.fill(wx - reach, y - 2 * s, wx + reach, y + 2 * s, DARK);
     c.fill(wx.min(wx + gust), y - 2 * s, wx.max(wx + gust), y + 2 * s, if war.wind.abs() > 0.66 { ORANGE } else { SKY });
     c.fill(wx - s / 2, y - 3 * s, wx + (s / 2).max(1), y + 3 * s, WHITE);
@@ -1656,14 +1794,16 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
         } else if let Some(line) = war.warning() {
             outlined(c, text, line, small, cx, y + big * 3 / 2, ORANGE);
         } else if war.turn <= 2 {
-            outlined(c, text, war.map.tip(), small, cx, y + big * 3 / 2, WHITE);
+            let twist = war.rules.twist();
+            let tip = if war.turn == 1 && twist != Twist::None { twist.about() } else { war.map.tip() };
+            outlined(c, text, tip, small, cx, y + big * 3 / 2, WHITE);
         } else if war.tide_mark().is_some() {
             outlined(c, text, "suba! a linha mostra até onde vai alagar", small, cx, y + big * 3 / 2, ORANGE);
         }
     } else if escape(war).is_some() && war.acting().team == info.me {
         outlined(c, text, "corra!", small, cx, y, SKY);
     } else if war.weapon.targets() && war.acting().team == info.me && matches!(war.phase, Phase::Turn { .. }) {
-        outlined(c, text, if war.weapon == Weapon::Wall { "clique perto do seu Clawd" } else { "clique no mapa" }, small, cx, c.h as i32 - 24 * s, HINT);
+        outlined(c, text, if matches!(war.weapon, Weapon::Wall | Weapon::Undo) { "clique perto do seu Clawd" } else { "clique no mapa" }, small, cx, c.h as i32 - 24 * s, HINT);
     }
 }
 
@@ -1692,7 +1832,7 @@ mod tests {
     use super::*;
     use crate::canvas::Mask;
     use crate::war::{Bot, Level};
-    use crate::warmap::MAPS;
+    use crate::warmap::PLACES as MAPS;
 
     struct Blocks;
     impl TextRaster for Blocks {
@@ -1708,7 +1848,7 @@ mod tests {
     }
 
     fn info(sides: &[Side; 2]) -> Info<'_> {
-        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)), calm: false, volume: 2, menu: false, mouse: None, ask: None }
+        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)), calm: false, volume: 2, menu: false, mouse: None, ask: None, replay: None, card: None }
     }
 
     /// Um jogo inteiro desenhado em cada mapa, do começo ao resultado; a câmera nunca sai do mapa.
@@ -1863,7 +2003,7 @@ mod tests {
         let sides = sides();
         for (name, s, w, h) in [("M", 2, 620, 414), ("G", 2, 860, 546), ("Full HD", 2, 1920, 1080), ("4K", 4, 3840, 2160)] {
             let mut line = format!("{name:<8}");
-            for map in [Map::Isles, Map::Snow, Map::Office, Map::Volcano] {
+            for map in [Map::Isles, Map::Snow, Map::Office, Map::Volcano, Map::Desktop] {
                 let mut war = War::new(map, 5);
                 war.world.sea -= 90.0;
                 war.sea_goal = war.world.sea;
