@@ -13,6 +13,7 @@ const CEILING: i32 = 24;
 pub const NONE: u32 = u32::MAX;
 
 /// Somas acumuladas: responde "tem algo neste retângulo?" na hora.
+#[derive(Clone)]
 struct Sums {
     w: i32,
     h: i32,
@@ -22,16 +23,21 @@ struct Sums {
 impl Sums {
     fn new(land: &Land, pick: impl Fn(u8) -> bool) -> Sums {
         let (w, h) = (land.w, land.h);
+        Sums { w, h, sum: vec![0; (w as usize + 1) * (h as usize + 1)] }.below(land, pick, 0)
+    }
+
+    /// As contas de novo, só da linha `from` para baixo.
+    fn below(mut self, land: &Land, pick: impl Fn(u8) -> bool, from: i32) -> Sums {
+        let (w, h, sum) = (self.w, self.h, &mut self.sum);
         let row = w as usize + 1;
-        let mut sum = vec![0; row * (h as usize + 1)];
-        for y in 0..h as usize {
+        for y in from.clamp(0, h) as usize..h as usize {
             let mut line = 0;
             for x in 0..w as usize {
                 line += u32::from(pick(land.mat(x as i32, y as i32)));
                 sum[(y + 1) * row + x + 1] = sum[y * row + x + 1] + line;
             }
         }
-        Sums { w, h, sum }
+        self
     }
 
     /// Alguma coisa em [x0, x1) × [y0, y1)?
@@ -76,7 +82,7 @@ impl Paths {
             cells: Vec::new(),
             free: Vec::new(),
         };
-        p.stand();
+        p.stand(HALF + 2..p.solid.w - HALF - 2);
         p.cells = (0..p.spots.len()).map(|i| p.moves(i)).collect();
         p.link();
         p
@@ -85,7 +91,7 @@ impl Paths {
     /// O mesmo terreno com alguma coisa nova no retângulo (x0, y0, x1, y1): só refaz as contas dali.
     pub fn after(&self, land: &Land, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Paths {
         let mut p = Paths {
-            solid: Sums::new(land, crate::warmap::solid),
+            solid: self.solid.clone().below(land, crate::warmap::solid, y0 - 20),
             thorns: land.has(THORN).then(|| Sums::new(land, |m| m == THORN)),
             sea: self.sea,
             gravity: self.gravity,
@@ -95,7 +101,12 @@ impl Paths {
             cells: Vec::new(),
             free: Vec::new(),
         };
-        p.stand();
+        // longe dali, os lugares são os mesmos
+        let (left, right) = ((x0 - 20).max(HALF + 2), (x1 + 20).min(p.solid.w - HALF - 2));
+        let (a, b) = (self.spots.partition_point(|s| s.0 < left), self.spots.partition_point(|s| s.0 < right));
+        self.spots[..a].iter().for_each(|s| p.add(*s));
+        p.stand(left..right);
+        self.spots[b..].iter().for_each(|s| p.add(*s));
         // o pulo mais longo e o mais alto que dá para sair de um lugar
         let (wide, tall) = if self.gravity < GRAVITY { (125, 130) } else { (75, 72) };
         let near = |x: i32, y: i32| x > x0 - wide && x < x1 + wide && y > y0 - 200 && y < y1 + tall;
@@ -110,17 +121,20 @@ impl Paths {
         p
     }
 
-    fn stand(&mut self) {
-        let p = self;
-        let w = p.solid.w;
-        for x in HALF + 2..w - HALF - 2 {
-            for y in CEILING..p.sea - 3 {
-                if p.support(x, y) && !p.blocked(x, y) && !p.sting(x, y) {
-                    p.ids[(y * w + x) as usize] = p.spots.len() as u32;
-                    p.spots.push((x, y));
+    /// Os lugares destas colunas.
+    fn stand(&mut self, columns: std::ops::Range<i32>) {
+        for x in columns {
+            for y in CEILING..self.sea - 3 {
+                if self.support(x, y) && !self.blocked(x, y) && !self.sting(x, y) {
+                    self.add((x, y));
                 }
             }
         }
+    }
+
+    fn add(&mut self, (x, y): (i32, i32)) {
+        self.ids[(y * self.solid.w + x) as usize] = self.spots.len() as u32;
+        self.spots.push((x, y));
     }
 
     fn link(&mut self) {
