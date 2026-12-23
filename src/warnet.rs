@@ -334,8 +334,8 @@ mod tests {
     }
 
     fn on(map: Map) -> War {
-        // o pacote maior: quatro por time e fartura de armas
-        War::with_rules(map, 11, crate::war::Rules::from_picks([3, 1, 1, 1, 2]))
+        // o pacote maior: cinco por time e fartura de armas
+        War::with_rules(map, 11, crate::war::Rules::from_picks([4, 1, 1, 1, 2]))
     }
 
     /// Partida inteira em cada mapa, com a rede perdendo metade dos pacotes: o outro PC termina igual.

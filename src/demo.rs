@@ -583,7 +583,7 @@ fn panel_preview() {
         ],
         can_duel: true,
         war_scores: [("Vini", 934, true), ("Ana", 812, false), ("Carla", 455, false)].map(|(n, score, me)| panel::DailyRow { name: n.into(), score, me }).to_vec(),
-        war_names: ["Ana", "Bia", "Caio", "Duda"].map(String::from),
+        war_names: ["Ana", "Bia", "Caio", "Duda", "Edu"].map(String::from),
         war_today: 5,
         autostart: true,
         juggle_best: 11,

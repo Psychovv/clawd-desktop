@@ -695,7 +695,7 @@ fn bots_always_finish_the_war() {
 
 #[test]
 fn every_set_of_rules_makes_a_whole_war() {
-    for (seed, picks) in [[0, 2, 0, 2, 2], [3, 0, 1, 0, 1], [1, 1, 3, 1, 0], [3, 2, 0, 2, 2]].into_iter().enumerate() {
+    for (seed, picks) in [[0, 2, 0, 2, 2], [3, 0, 1, 0, 1], [1, 1, 3, 1, 0], [3, 2, 0, 2, 2], [4, 2, 0, 2, 2]].into_iter().enumerate() {
         let rules = Rules::from_picks(picks);
         let mut war = War::with_rules(MAPS[seed * 2], seed as u64, rules);
         assert_eq!(war.fighters.len(), rules.team() * 2);
@@ -709,7 +709,7 @@ fn every_set_of_rules_makes_a_whole_war() {
             assert!(war.crates.iter().all(|c| !matches!(c.loot, Loot::Weapon(w) if !known(w))));
         }
         assert!(matches!(war.phase, Phase::Over { .. }), "{picks:?} não acaba");
-        assert!(war.score(0) <= 500 + 3 * 4 * 150 + 400);
+        assert!(war.score(0) <= 500 + 3 * crate::war::MAX_TEAM as u32 * 150 + 400);
     }
 }
 
@@ -1266,8 +1266,9 @@ fn nobody_is_born_on_top_of_another() {
             all.spawn(move || {
                 for map in crate::warmap::PLACES {
                     for seed in (0..24).filter(|s| s % 4 == part) {
-                        for size in 0..3 {
-                            let war = War::with_rules(map, seed, Rules::from_picks([size, 1, 1, 1, 1, 0]));
+                        let land = crate::warmap::generate(map, seed);
+                        for size in 0..crate::war::MAX_TEAM as u64 {
+                            let war = War::on_land(map, land.clone(), seed, Rules::from_picks([size, 1, 1, 1, 1, 0]));
                             for (i, a) in war.fighters.iter().enumerate() {
                                 for b in &war.fighters[i + 1..] {
                                     let far = (a.x - b.x).hypot(a.y - b.y);

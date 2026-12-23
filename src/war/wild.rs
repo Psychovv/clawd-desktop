@@ -356,6 +356,15 @@ impl War {
                 break;
             }
         }
+        // time grande em mapa apertado: quem ainda ficou colado vai para o lugar bom mais perto com folga
+        for i in 1..best.len() {
+            let Some(me) = best[i] else { continue };
+            let room = |p: (f32, f32), far: f32| best.iter().enumerate().all(|(j, o)| j == i || o.is_none_or(|o| (p.0 - o.0).hypot(p.1 - o.1) >= far));
+            if !room(me, 16.0) {
+                let off = |p: &(f32, f32)| (p.0 - me.0).hypot(p.1 - me.1);
+                best[i] = good.iter().copied().filter(|p| room(*p, 30.0)).min_by(|a, b| off(a).total_cmp(&off(b))).or(best[i]);
+            }
+        }
         best
     }
 }

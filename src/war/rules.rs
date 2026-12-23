@@ -15,7 +15,7 @@ pub struct Rule {
 }
 
 pub const RULES: [Rule; COUNT] = [
-    Rule { name: "Clawds por time", about: "Menos gente, partida mais curta.", options: &["1", "2", "3", "4"] },
+    Rule { name: "Clawds por time", about: "Menos gente, partida mais curta.", options: &["1", "2", "3", "4", "5"] },
     Rule { name: "Vida", about: "Com quanto cada um começa.", options: &["50", "100", "150"] },
     Rule { name: "Tempo da vez", about: "Quanto dá para andar e mirar.", options: &["15 s", "30 s", "45 s", "60 s"] },
     Rule { name: "Maré", about: "Quando a água começa a subir.", options: &["Cedo", "Normal", "Tarde"] },
@@ -23,7 +23,7 @@ pub const RULES: [Rule; COUNT] = [
     Rule { name: "Regra maluca", about: "Muda o jogo todo.", options: &["Nenhuma", "Vampiro", "Rei", "Leveza", "Ventania"] },
 ];
 
-const TEAMS: [usize; 4] = [1, 2, 3, 4];
+const TEAMS: [usize; 5] = [1, 2, 3, 4, 5];
 const HPS: [i32; 3] = [50, 100, 150];
 
 /// A regra que muda o jogo todo.
