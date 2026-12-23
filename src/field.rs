@@ -790,6 +790,9 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
         let seam = y.rem_euclid(6) == 0 || (x + (row & 1) * 15).rem_euclid(30) == 0;
         return if seam || speck(x / 2, y / 2) % 13 == 0 { 0xff3b2a20 } else { warmap::COLORS[m as usize] };
     }
+    if let Some(color) = wilds(land, x, y, m) {
+        return color;
+    }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
     }
@@ -842,6 +845,83 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     let rough = (speck(x / 2, y / 2 + 7) % 6) as i32;
     let dark = [6, 18, SHADE].iter().filter(|d| land.at(x, y - **d - rough)).count();
     mix(color, th.deep, dark as f32 * 0.17)
+}
+
+/// O que só a selva tem: blocos de pedra, casca, folhas, ruína por dentro e a cachoeira.
+fn wilds(land: &Land, x: i32, y: i32, m: u8) -> Option<u32> {
+    let color = warmap::COLORS[m as usize];
+    let edge = !land.at(x, y + 1) || !land.at(x + 1, y);
+    let lit = !land.at(x, y - 1) || !land.at(x - 1, y);
+    let dust = speck(x / 2, y / 2);
+    // blocos desencontrados, com a junta escura
+    let block = |w: i32, h: i32| {
+        let row = y.div_euclid(h);
+        let bx = x + (row & 1) * w / 2;
+        (y.rem_euclid(h) == 0 || bx.rem_euclid(w) == 0, speck(bx.div_euclid(w), row))
+    };
+    Some(match m {
+        warmap::TEMPLE => {
+            let (seam, k) = block(18, 9);
+            let tone = [0xffa99a74, 0xffa09068, 0xffb3a580, 0xff978a66][k as usize % 4];
+            if edge {
+                mix(tone, 0xff000000, 0.35)
+            } else if lit {
+                mix(tone, 0xffffffff, 0.25)
+            } else if seam {
+                0xff7d7150
+            } else if k % 11 == 0 && dust % 3 == 0 {
+                0xff6f8f4a
+            } else if dust % 17 == 0 {
+                mix(tone, 0xff5a5138, 0.4)
+            } else {
+                tone
+            }
+        }
+        warmap::RUIN => {
+            let (seam, k) = block(18, 9);
+            let roof = [2, 5, 9].iter().filter(|d| land.at(x, y - **d)).count() as f32;
+            let tone = if seam { 0xff38342a } else { [color, 0xff454033, 0xff514c3b][k as usize % 3] };
+            mix(tone, 0xff15120e, 0.16 * roof)
+        }
+        warmap::BARK => {
+            // riscos em pé, que serpenteiam devagar
+            let sway = (speck(0, y / 13) % 3) as i32;
+            let k = speck((x + sway) / 3, y / 26);
+            let tone = [0xff7a5233, 0xff6d482c, 0xff88603d, 0xff7a5233, 0xff5d3c24][k as usize % 5];
+            if edge { 0xff4a2f1c } else if lit { mix(tone, 0xffffd9a0, 0.25) } else { tone }
+        }
+        warmap::HOLLOW => {
+            let k = speck((x + y / 17) / 3, y / 22);
+            let side = if land.at(x - 2, y) || land.at(x + 2, y) || land.at(x, y - 3) { 0.4 } else { 0.0 };
+            mix([color, 0xff35241a, 0xff463125][k as usize % 3], 0xff120b08, side)
+        }
+        warmap::CANOPY | warmap::FOLIAGE => {
+            // montinhos de folhas, claros em cima
+            let y0 = y + (speck(x.div_euclid(7), 5) % 5) as i32;
+            let row = y0.div_euclid(9);
+            let col = x + (speck(row, 12) % 14) as i32;
+            let (k, dx, dy) = (speck(col.div_euclid(14), row), col.rem_euclid(14) - 7, y0.rem_euclid(9));
+            let tuft = dy * 2 + dx.abs() < 7 + (k % 7) as i32;
+            if m == warmap::FOLIAGE {
+                return Some(if tuft && dust % 3 > 0 { color } else { 0xff245f3a });
+            }
+            let deep = [8, 22, 44].iter().filter(|d| land.mat(x, y - **d) == warmap::CANOPY).count() as f32;
+            if !land.at(x, y - 1) || !land.at(x, y - 2) && dust % 3 > 0 {
+                0xff9fe06a
+            } else if edge {
+                0xff1f5a37
+            } else {
+                mix(if tuft { 0xff5cbb4e } else { 0xff3c9648 }, 0xff1f5f3c, deep * 0.2)
+            }
+        }
+        warmap::GOLD => {
+            // moedas
+            let k = speck(x / 3, y / 2);
+            if lit { 0xfffff0a8 } else if edge { 0xffb07c18 } else { [0xfff2c53d, 0xffe0a92c, 0xfffbdc6c, 0xfff2c53d, 0xffc98f20][k as usize % 5] }
+        }
+        warmap::FALLS => [0xff6fc3e8, 0xff8fd6f2, 0xff57aedb, 0xffc9f0ff][speck(x, y / 9) as usize % 4],
+        _ => return None,
+    })
 }
 
 /// O terreno inteiro encolhido para caber em `c` (onde é ar, fica como está).
