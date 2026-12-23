@@ -5,7 +5,7 @@ use crate::geom::clamp;
 use crate::warmap::{WALL_H, WALL_W};
 
 /// Até onde dá para pôr a parede.
-const BUILD_REACH: f32 = 100.0;
+pub const BUILD_REACH: f32 = 100.0;
 /// Quanto a furadeira anda (pixels), com que velocidade, o raio do túnel e de quanto em quanto cava.
 const DRILL_LEN: f32 = 72.0;
 const DRILL_SPEED: f32 = 60.0;
@@ -95,17 +95,24 @@ impl War {
         }
     }
 
-    /// Lança a corda na direção da mira. Só gasta se prender em alguma coisa.
-    pub(super) fn throw_rope(&mut self) {
+    /// Onde a corda vai prender com esta mira (`true`), ou até onde ela alcança.
+    pub fn hook(&self) -> (f32, f32, bool) {
         let f = self.acting();
         let ((cx, cy), (dx, dy)) = (f.center(), f.aim_dir());
         let at = |d: f32| (cx + dx * d, cy + dy * d);
         let hit = (6..=ROPE_REACH as i32).map(|d| at(d as f32)).find(|&(x, y)| self.world.land.at(x.round() as i32, y.round() as i32));
-        let Some((x, y)) = hit else {
-            let (x, y) = at(ROPE_REACH);
+        let (x, y) = hit.unwrap_or(at(ROPE_REACH));
+        (x, y, hit.is_some())
+    }
+
+    /// Lança a corda na direção da mira. Só gasta se prender em alguma coisa.
+    pub(super) fn throw_rope(&mut self) {
+        let (cx, cy) = self.acting().center();
+        let (x, y, caught) = self.hook();
+        if !caught {
             self.effect(Fx::Puff, x, y);
             return;
-        };
+        }
         if self.throws == 0 {
             self.spend();
             self.throws = THROWS;

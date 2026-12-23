@@ -46,6 +46,7 @@ mod war;
 mod warmap;
 mod warnet;
 mod warpath;
+mod warsound;
 #[cfg(windows)]
 mod win;
 

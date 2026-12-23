@@ -366,7 +366,13 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 - **H** (ou o **–**) recolhe numa tirinha que diz de quem é a vez. Clique nela para abrir de novo.
 - Clicou em outra janela? Ela fica mais apagada e, contra o robô, o jogo **pausa** até você voltar.
 - O mapa é bem maior que a janela: a câmera segue a ação, e o minimapa mostra o resto. Arraste o mapa (ou clique no
-  minimapa) para olhar em volta; andou ou mirou, ela volta para o seu Clawd.
+  minimapa) para olhar em volta; andou ou mirou, ela volta para o seu Clawd. **Tab** passeia por todos.
+- O **alto-falante** na barra de cima muda o volume: mudo, baixo, médio ou alto. Começa mudo se a chave **Sons** do painel
+  estiver desligada. Cada arma tem o seu som, e eles falam (ninguém entende nada).
+- As **nuvens andam com o vento**: dá para saber a força dele sem olhar a barra.
+- Explosão forte treme a tela. Não gosta? **Ficar parado**, no painel, tira a tremida e o clarão.
+
+![A arma na mão, a explosão, a lápide, a mira da corda e a lava](docs/guerra-visual.png)
 
 **Oito mapas**, com terreno novo a cada jogo:
 
@@ -400,6 +406,7 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **botão direito** ou **M** | menu de armas, com o nome e como usar cada uma |
 | **1 a 9, 0, -, =, F, V, C e E** (ou clique na barra) | trocar de arma |
 | **roda do mouse** (ou **2** de novo) | com a granada na mão: pavio de 1 a 5 segundos |
+| **Tab** | ver onde está cada Clawd |
 | **P** (duas vezes) | passar a vez |
 | **H** | recolher |
 | **Esc** (duas vezes) | sair |
@@ -425,7 +432,7 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 | **=. Parede** | clique perto dele: sobe uma parede de pedra, para se esconder ou fazer ponte. A vez continua. Começa com 2 |
 | **F. Furadeira** | abre um túnel para onde você mira (W/S fazem a curva, Espaço para). A vez continua. Começa com 2 |
 | **V. Ventilador** | segure Espaço para dar força: ele sopra para onde o Clawd olha, e o vento fica assim por 3 vezes. A vez continua. Começa com 1 |
-| **C. Corda** | prende onde a mira aponta: A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
+| **C. Corda** | prende onde a mira aponta (o ponto verde mostra onde; vermelho não alcança): A/D balançam, W sobe, S desce, Espaço ou Enter solta. No ar dá para lançar de novo (5 por corda). A vez continua. Começa com 3 |
 | **E. Espingarda** | tiro reto, sem vento e sem curva, 25 de dano. São **dois tiros na mesma vez**: dá para andar e mirar entre um e outro. Começa com 2 |
 
 ![O menu de armas, a corda, a furadeira, a parede, uma fala e o ventilador](docs/guerra-novidades.png)
@@ -707,6 +714,8 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/achievements.rs` | As conquistas: o que vale cada medalha |
 | `src/summary.rs` | O resumo do dia do agente: tempo trabalhando, tarefas e pedidos de permissão |
 | `src/sound.rs` | Os sons, gerados na hora (WAV) |
+| `src/warsound.rs` | Os sons da guerra e o ouvido que descobre o que tocar |
+| `src/win/mixer.rs` | Toca vários sons ao mesmo tempo |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: as armas, os turnos, a maré, minas e barris e o computador |
 | `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`) e o mapa do dia (`daily`) |
@@ -714,6 +723,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
 | `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
+| `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz) e o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão) |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
 | `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |

@@ -22,7 +22,7 @@ pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY};
 pub use news::{News, Talk};
 pub use rules::{Rules, RULES};
-pub use tools::Rope;
+pub use tools::{Rope, BUILD_REACH};
 
 use news::Tally;
 use stunt::Stunt;
@@ -466,16 +466,6 @@ pub struct Effect {
 
 pub const FX_MS: u64 = 1100;
 
-/// Coisas que fazem barulho.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Noise {
-    Shot,
-    Boom,
-    Splash,
-    Pick,
-    Over,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     /// Alguém jogando, até `until`.
@@ -513,7 +503,6 @@ pub struct War {
     /// Por mais quantas vezes o vento do ventilador fica.
     gale: u8,
     pub effects: Vec<Effect>,
-    pub noises: Vec<Noise>,
     pub dirty: Vec<Dirty>,
     /// Tudo o que mudou na terra até agora (x, y, raio do buraco; negativo: ver `dig`): é assim que ela
     /// viaja pela rede.
@@ -584,7 +573,6 @@ impl War {
             tally: Tally::default(),
             gale: 0,
             effects: Vec::new(),
-            noises: Vec::new(),
             dirty: Vec::new(),
             holes: Vec::new(),
             force: SHOT * map.gravity().sqrt(),
@@ -782,7 +770,6 @@ impl War {
             if c.y >= self.world.sea + 2.0 {
                 self.crates.remove(i);
                 self.effect(Fx::Splash, c.x, self.world.sea);
-                self.noises.push(Noise::Splash);
                 continue;
             }
             let near = |f: &Fighter| f.alive && f.hp > 0 && (f.x - c.x).abs() <= 9.0 && (f.y - c.y).abs() <= 10.0;
@@ -796,7 +783,6 @@ impl War {
                 }
                 self.crates.remove(i);
                 self.effect(Fx::Got(c.loot), c.x, c.y - 16.0);
-                self.noises.push(Noise::Pick);
                 continue;
             }
             i += 1;
@@ -845,7 +831,6 @@ impl War {
             if p.y >= self.world.sea + 2.0 {
                 self.props.remove(i);
                 self.effect(Fx::Splash, p.x, self.world.sea);
-                self.noises.push(Noise::Splash);
                 continue;
             }
             if p.thing == Thing::Mine {
@@ -874,7 +859,6 @@ impl War {
                 _ => Some(0),
             };
             self.phase = Phase::Over { winner, at: self.now };
-            self.noises.push(Noise::Over);
             return;
         }
         let team = 1 - self.fighters[self.active].team;
@@ -997,7 +981,6 @@ impl War {
             return;
         }
         self.spend();
-        self.noises.push(Noise::Shot);
         self.tally.fired |= matches!(self.weapon, Weapon::Strike | Weapon::Statue);
         match self.weapon {
             Weapon::Wall => self.build(x, y),
@@ -1070,7 +1053,6 @@ impl War {
 
     fn fire(&mut self, power: f32) {
         self.charge = None;
-        self.noises.push(Noise::Shot);
         let i = self.active;
         let f = self.fighters[i].clone();
         if self.weapon == Weapon::Rope {
@@ -1170,7 +1152,6 @@ impl War {
             self.drop_tools();
             self.shells.clear();
             self.phase = Phase::Over { winner: Some(1 - team), at: self.now };
-            self.noises.push(Noise::Over);
         }
     }
 
@@ -1179,7 +1160,6 @@ impl War {
         let q = |v: f32| (v * 10.0).round() / 10.0;
         self.dig(q(x), q(y), q(r));
         self.effect(Fx::Boom { r }, x, y);
-        self.noises.push(Noise::Boom);
         for i in 0..self.fighters.len() {
             let f = &mut self.fighters[i];
             let Some((force, dx, dy)) = blast_on(f, x, y, r).filter(|_| f.alive) else { continue };
@@ -1219,7 +1199,6 @@ impl War {
         f.walking = false;
         let x = clamp(f.x, 0.0, self.world.land.w as f32);
         self.effect(Fx::Splash, x, sea);
-        self.noises.push(Noise::Splash);
     }
 
     fn move_fighter(&mut self, i: usize) {
@@ -1349,7 +1328,6 @@ impl War {
                     self.shells.remove(i);
                     if s.y >= self.world.sea {
                         self.effect(Fx::Splash, s.x, self.world.sea);
-                        self.noises.push(Noise::Splash);
                     }
                 }
             }
@@ -2624,9 +2602,8 @@ mod tests {
         throw(&mut war, Weapon::Triple, 40);
         let mut booms = 0;
         while war.phase == Phase::Flying {
-            war.noises.clear();
             war.step(none());
-            booms += war.noises.iter().filter(|n| **n == Noise::Boom).count();
+            booms += war.effects.iter().filter(|e| e.at == war.now && matches!(e.fx, Fx::Boom { .. })).count();
         }
         assert_eq!(booms, 4);
     }
@@ -3295,7 +3272,7 @@ mod tests {
                 slowest = slowest.max(t.elapsed().as_micros());
                 let before = war.phase;
                 war.step(input);
-                if before != war.phase && war.noises.drain(..).any(|n| n == Noise::Shot) {
+                if before != war.phase && war.phase == Phase::Flying {
                     used[war.weapon.slot()] += 1;
                 }
             }

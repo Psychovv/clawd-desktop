@@ -2,11 +2,14 @@
 //! armas embaixo e o minimapa. Recolhida, vira uma tirinha com de quem é a vez. Só desenho e onde
 //! cada clique cai: a regra do jogo fica em `war`.
 
+mod juice;
+mod scene;
+
 use crate::behavior::{Action, CROUCH_MS};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
-use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, WEAPONS};
+use crate::war::{Crate, Fighter, Fx, Loot, Phase, Prop, Thing, War, Weapon, BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, TALL, WEAPONS};
 use crate::warmap::{self, Land, Map};
 
 const PANEL: u32 = 0xff1b1730;
@@ -20,6 +23,9 @@ const YELLOW: u32 = 0xfffacc15;
 const RED: u32 = 0xffef4444;
 const ORANGE: u32 = 0xfffb923c;
 const OUTLINE: u32 = 0xff120b06;
+
+/// Até quanto a terra de cima escurece a de baixo.
+const SHADE: i32 = 40;
 
 /// Cores de cada mapa.
 struct Theme {
@@ -36,6 +42,8 @@ struct Theme {
     foam: u32,
     /// Cipó, corda ou cabo dos degraus.
     rope: u32,
+    /// Nuvens (0: não tem).
+    cloud: u32,
 }
 
 fn theme(map: Map) -> &'static Theme {
@@ -49,6 +57,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xd02b6cb0,
             foam: 0xe6bfe3ff,
             rope: 0xff4c8a35,
+            cloud: 0xfff4fbff,
         },
         Map::Cave => &Theme {
             sky: [0xff1c1830, 0xff2a2342],
@@ -59,6 +68,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xd01f7a6d,
             foam: 0xe67fe3cf,
             rope: 0xff6b4f38,
+            cloud: 0,
         },
         Map::Snow => &Theme {
             sky: [0xff7d9cc4, 0xffdbe8f3],
@@ -69,6 +79,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xd0245a86,
             foam: 0xf0e8f6ff,
             rope: 0xff8a9bb0,
+            cloud: 0xffe6eef7,
         },
         Map::Desert => &Theme {
             sky: [0xffef9f5a, 0xfffbe3b0],
@@ -79,6 +90,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xf0b98a4a,
             foam: 0xf0e8c98c,
             rope: 0xff8a5a30,
+            cloud: 0xfffdeccb,
         },
         Map::Moon => &Theme {
             sky: [0xff07070f, 0xff1a1a33],
@@ -89,6 +101,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xf0120f2a,
             foam: 0xc06d5bd0,
             rope: 0xff50526a,
+            cloud: 0,
         },
         Map::Cheese => &Theme {
             sky: [0xff9c5d8f, 0xfff0b7a6],
@@ -99,6 +112,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xf0b83227,
             foam: 0xf0e8604c,
             rope: 0xffa06a4a,
+            cloud: 0xfff7cfc4,
         },
         Map::Office => &Theme {
             sky: [0xff56657f, 0xff8b9ab3],
@@ -109,6 +123,7 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xf04a2c1a,
             foam: 0xf0c69a6b,
             rope: 0xff2f3646,
+            cloud: 0xffb9c5d8,
         },
         Map::Volcano => &Theme {
             sky: [0xff2a0f1c, 0xff8c2f22],
@@ -119,11 +134,12 @@ fn theme(map: Map) -> &'static Theme {
             sea: 0xf0e2571d,
             foam: 0xffffd34d,
             rope: 0xff6a4a3a,
+            cloud: 0xff4a2430,
         },
     }
 }
 
-pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular (2× mortal para trás) · Backspace pulo reto · Espaço (segurar) atira · botão direito ou M: armas · P passa a vez · H recolhe · Esc sai";
+pub const KEYS_HINT: &str = "A/D andar · W/S mirar · Enter pular (2× mortal para trás) · Backspace pulo reto · Espaço (segurar) atira · botão direito ou M: armas · Tab: ver cada Clawd · P passa a vez · H recolhe · Esc sai";
 
 /// Tecla de cada arma, na ordem de `WEAPONS`.
 pub const KEYS: [&str; WEAPONS.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "F", "V", "C", "E"];
@@ -175,6 +191,8 @@ pub enum Spot {
     Edge(i32, i32),
     /// Recolhe na tirinha.
     Fold,
+    /// Muda o volume.
+    Volume,
     Close,
     Weapon(Weapon),
     /// Ponto do mapa, clicado no minimapa.
@@ -363,6 +381,8 @@ impl Cam {
                 Spot::Close
             } else if x >= w - 24 * s {
                 Spot::Fold
+            } else if x >= w - 37 * s {
+                Spot::Volume
             } else {
                 Spot::Bar
             };
@@ -401,6 +421,10 @@ pub struct Info<'a> {
     pub focused: bool,
     /// Onde o mouse está no mapa (para as armas de clicar).
     pub target: Option<(f32, f32)>,
+    /// Efeitos reduzidos: sem tremida nem clarão.
+    pub calm: bool,
+    /// Volume, de 0 a 3.
+    pub volume: u8,
     /// Menu de armas aberto, e onde o mouse está na janela.
     pub menu: bool,
     pub mouse: Option<(i32, i32)>,
@@ -412,6 +436,11 @@ pub struct Info<'a> {
 pub struct Field {
     land: Canvas,
     mini: Canvas,
+    /// Quanto cada pixel queimou nas explosões, e quantos buracos já entraram na conta.
+    burnt: Vec<u8>,
+    holes: usize,
+    scene: scene::Scene,
+    juice: juice::Juice,
 }
 
 /// Número "sorteado" fixo para cada pixel da terra.
@@ -425,7 +454,16 @@ fn speck(x: i32, y: i32) -> u32 {
 impl Field {
     pub fn new(war: &War, cam: &Cam) -> Field {
         let land = &war.world.land;
-        let mut f = Field { land: Canvas::new(land.w as usize, land.h as usize), mini: Canvas::new(1, 1) };
+        let size = land.w as usize * land.h as usize;
+        let mut f = Field {
+            land: Canvas::new(land.w as usize, land.h as usize),
+            mini: Canvas::new(1, 1),
+            burnt: vec![0; size],
+            holes: 0,
+            scene: scene::Scene::new(war.map),
+            juice: juice::Juice::new(war),
+        };
+        f.scorch(war);
         f.paint(war, (0, 0, land.w, land.h));
         f.rescale(war, cam);
         f
@@ -445,12 +483,31 @@ impl Field {
 
     /// Refaz os pedaços que mudaram.
     pub fn repaint(&mut self, war: &War) {
-        for d in &war.dirty {
-            self.paint(war, *d);
+        self.scorch(war);
+        for &(x0, y0, x1, y1) in &war.dirty {
+            // o que ficou embaixo do buraco também muda: a luz vem de cima
+            self.paint(war, (x0, y0, x1, y1 + SHADE + 6));
         }
         if !war.dirty.is_empty() {
             self.shrink(war);
         }
+    }
+
+    /// A borda das crateras novas fica queimada.
+    fn scorch(&mut self, war: &War) {
+        let (w, h) = (self.land.w as i32, self.land.h as i32);
+        for &(x, y, r) in war.holes.get(self.holes..).unwrap_or_default().iter().filter(|h| h.2 > 9.5) {
+            let far = r as i32 + 5;
+            for py in (y as i32 - far).max(0)..(y as i32 + far).min(h) {
+                for px in (x as i32 - far).max(0)..(x as i32 + far).min(w) {
+                    let d = (px as f32 - x).hypot(py as f32 - y) - r;
+                    let burn = (4.4 - d - (speck(px, py) % 20) as f32 / 10.0).clamp(0.0, 3.0) as u8;
+                    let old = &mut self.burnt[(py * w + px) as usize];
+                    *old = burn.max(*old);
+                }
+            }
+        }
+        self.holes = war.holes.len();
     }
 
     fn paint(&mut self, war: &War, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
@@ -459,7 +516,12 @@ impl Field {
         let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(land.w), y1.min(land.h));
         for y in y0..y1 {
             for x in x0..x1 {
-                self.land.px[y as usize * w + x as usize] = cell(land, theme(war.map), x, y);
+                let i = y as usize * w + x as usize;
+                let color = cell(land, theme(war.map), x, y);
+                self.land.px[i] = match self.burnt[i] {
+                    n if n > 0 && land.at(x, y) => mix(color, 0xff17100f, n as f32 * 0.24),
+                    _ => color,
+                };
             }
         }
     }
@@ -471,10 +533,18 @@ impl Field {
             c.resize(w as usize, h as usize);
         }
         let s = cam.s;
+        self.scene.tick(war);
+        self.juice.tick(war, info.calm);
+        // a tremida só mexe no desenho
+        let still = cam;
+        let mut cam = *cam;
+        let (jx, jy) = self.juice.jolt();
+        cam.shift(jx, jy);
+        let cam = &cam;
         let (cx, cy) = (cam.x.round() as i32, cam.y.round() as i32);
-        backdrop(c, war, cam);
-        self.ground(c, cam, (cx, cy));
+        self.scene.draw(c, &self.land, war, cam, &self.juice.lights(war));
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
+        self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
             prop_at(c, war, p, s);
         }
@@ -484,6 +554,7 @@ impl Field {
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             fighter(c, war, i, f, &info.sides[f.team], s);
         }
+        juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
         rope(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
@@ -494,8 +565,9 @@ impl Field {
             let up = if shell.weapon == Weapon::Dynamite { 18.0 } else { 14.0 };
             outlined(c, text, &left.to_string(), (5 * s).max(11), px(shell.x, s), px(shell.y - up, s), if left <= 1 { RED } else { WHITE });
         }
-        effects(c, war, s, text);
-        sea(c, war, s);
+        self.juice.draw(c, s);
+        effects(c, war, info.calm, s, text);
+        wade(c, war, cam);
         tide(c, war, s);
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             tag(c, war, i, f, info.sides[f.team].color, s, text);
@@ -508,6 +580,7 @@ impl Field {
         }
         (c.ox, c.oy) = (0, 0);
         weather(c, war, cam);
+        let cam = still;
         self.minimap(c, war, info, cam);
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
@@ -520,36 +593,6 @@ impl Field {
             ask(c, cam, what, how, text);
         }
         grip(c, s);
-    }
-
-    /// O pedaço do mapa que aparece: cada linha é esticada uma vez e copiada, só onde tem terra.
-    fn ground(&self, c: &mut Canvas, cam: &Cam, (cx, cy): (i32, i32)) {
-        let (s, w) = (cam.s as usize, c.w);
-        let (mut line, mut runs) = (vec![0u32; w], Vec::new());
-        for y in 0..cam.vh {
-            let from = y + cy;
-            if !(0..self.land.h as i32).contains(&from) {
-                continue;
-            }
-            let a = from as usize * self.land.w + cx as usize;
-            runs.clear();
-            let mut open = None;
-            for (x, p) in self.land.px[a..a + cam.vw as usize].iter().enumerate() {
-                if *p == 0 {
-                    runs.extend(open.take().map(|o| (o, x * s)));
-                } else {
-                    open.get_or_insert(x * s);
-                    line[x * s..(x + 1) * s].fill(*p);
-                }
-            }
-            runs.extend(open.map(|o| (o, w)));
-            for row in 0..s {
-                let b = ((cam.top() + y * cam.s) as usize + row) * w;
-                for &(x0, x1) in &runs {
-                    c.px[b + x0..b + x1].copy_from_slice(&line[x0..x1]);
-                }
-            }
-        }
     }
 
     fn minimap(&self, c: &mut Canvas, war: &War, info: &Info, cam: &Cam) {
@@ -585,9 +628,11 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
         return 0;
     }
     if m == warmap::BACK {
-        // o fundo da toca: a mesma terra, na sombra
-        let shade = if speck(x / 2, y / 2) % 9 == 0 { 0.62 } else { 0.5 };
-        return mix(0xff0b0810, th.deep, if land.at(x, y - 1) || land.at(x - 1, y) { shade * 0.7 } else { shade });
+        // o fundo da toca: a mesma terra, na sombra; perto do teto, mais escura
+        let shade = if speck(x / 2, y / 2) % 9 == 0 { 0.66 } else { 0.54 };
+        let near = [1, 4, 9].iter().filter(|d| land.at(x, y - **d)).count() as f32;
+        let side = if land.at(x - 1, y) || land.at(x + 1, y) { 0.8 } else { 1.0 };
+        return mix(0xff0b0810, th.deep, shade * side * (1.0 - 0.17 * near));
     }
     if m == warmap::VINE {
         return th.rope;
@@ -602,18 +647,29 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
         return if edge { 0xff000000 | (color >> 1 & 0x7f7f7f) + (color >> 2 & 0x3f3f3f) } else { color };
     }
     if let Some(d) = (1..=3).find(|d| !land.at(x, y - d)) {
-        // a superfície, com a franja irregular
-        if d == 3 && !speck(x, 0).is_multiple_of(3) { th.dirt[0] } else { th.top[usize::from(d > 1)] }
-    } else if !land.at(x - 1, y) || !land.at(x + 1, y) || !land.at(x, y + 1) {
-        th.deep
-    } else {
-        match speck(x / 2, y / 2) % 23 {
-            0 => th.deep,
-            1..=3 => th.dirt[2],
-            4..=8 => th.dirt[1],
-            _ => th.dirt[0],
-        }
+        // a superfície, com a franja irregular; a quina de cima pega sol
+        return match d {
+            3 if !speck(x, 0).is_multiple_of(3) => th.dirt[0],
+            1 if !land.at(x - 1, y) || !land.at(x - 1, y - 2) && !land.at(x + 2, y - 2) => mix(th.top[0], 0xffffffff, 0.28),
+            _ => th.top[usize::from(d > 1)],
+        };
     }
+    if !land.at(x + 1, y) || !land.at(x, y + 1) {
+        return th.deep;
+    }
+    let color = match speck(x / 2, y / 2) % 23 {
+        0 => th.deep,
+        1..=3 => th.dirt[2],
+        4..=8 => th.dirt[1],
+        _ => th.dirt[0],
+    };
+    if !land.at(x - 1, y) {
+        return th.dirt[2];
+    }
+    // quanto mais fundo, mais escuro (a franja entre um tom e outro é irregular)
+    let rough = (speck(x / 2, y / 2 + 7) % 6) as i32;
+    let dark = [6, 18, SHADE].iter().filter(|d| land.at(x, y - **d - rough)).count();
+    mix(color, th.deep, dark as f32 * 0.17)
 }
 
 /// O terreno inteiro encolhido para caber em `c` (onde é ar, fica como está).
@@ -656,61 +712,15 @@ fn mix(a: u32, b: u32, k: f32) -> u32 {
     0xff000000 | ch(16) | ch(8) | ch(0)
 }
 
-/// Céu em faixas e dois morros ao longe, que andam mais devagar que o mapa. Tudo cai em pixels do
-/// sprite: cada linha é montada uma vez e copiada.
-fn backdrop(c: &mut Canvas, war: &War, cam: &Cam) {
-    const BANDS: i32 = 18;
-    /// Largura de cada degrau dos morros.
-    const STEP: i32 = 3;
-    let (s, w) = (cam.s, c.w);
-    let th = theme(war.map);
-    // onde cada morro começa, coluna por coluna
-    let hills = [(0.25, 130.0, 60.0), (0.45, 80.0, 44.0)].map(|(slow, base, tall)| {
-        let layer = if slow < 0.3 { 0 } else { 1 };
-        let line = (0..=cam.vw / STEP).map(|i| {
-            let x = (i * STEP) as f32 + (cam.x * slow / STEP as f32).round() * STEP as f32;
-            let shape = if war.map == Map::Office {
-                // janelas e prédios
-                (speck((x / 27.0) as i32, layer) % 100) as f32 / 100.0
-            } else {
-                0.5 + 0.3 * (x / 41.0 + layer as f32 * 2.0).sin() + 0.2 * (x / 17.0).sin()
-            };
-            ((warmap::H as f32 - base - tall * shape - cam.y * (0.4 + slow)) * 0.75) as i32
-        });
-        line.collect::<Vec<i32>>()
-    });
-    let mut line = vec![0u32; w];
-    for y in 0..cam.vh {
-        // descendo no mapa, o céu clareia junto
-        let k = ((y * BANDS / cam.vh) as f32 / BANDS as f32 * cam.vh as f32 + cam.y + 40.0) / (warmap::H as f32 + 40.0);
-        let sky = mix(th.sky[0], th.sky[1], k.clamp(0.0, 1.0));
-        for (i, px) in line.chunks_mut((STEP * s) as usize).enumerate() {
-            px.fill(if y >= hills[1][i] { th.far[1] } else if y >= hills[0][i] { th.far[0] } else { sky });
-        }
-        let row = (cam.top() + y * s) as usize;
-        for r in row..row + s as usize {
-            c.px[r * w..(r + 1) * w].copy_from_slice(&line);
-        }
-    }
-    if war.map == Map::Moon {
-        for i in 0..70 {
-            let n = speck(i, 77);
-            let (x, y) = ((n % 997) as i32 * cam.vw / 997, (n / 997 % 991) as i32 * cam.vh / 991);
-            let column = (x / STEP) as usize;
-            if (war.now / 400 + i as u64) % 9 > 0 && y < hills[0][column].min(hills[1][column]) {
-                let (x, y) = (x * s, cam.top() + y * s);
-                c.fill(x, y, x + s / 2 + 1, y + s / 2 + 1, 0xffd6d8f0);
-            }
-        }
-    }
-}
-
 /// Neve, brasas do vulcão e poeira do deserto passando na frente.
 fn weather(c: &mut Canvas, war: &War, cam: &Cam) {
     let (n, color, vx, vy) = match war.map {
         Map::Snow => (46, 0xd0ffffff, 10.0, 26.0),
         Map::Volcano => (26, 0xd0ffa13d, 8.0, -20.0),
         Map::Desert => (20, 0x90f7dfa8, 60.0, 5.0),
+        // folhas e papeizinhos: também mostram o vento
+        Map::Isles => (9, 0xd06fce58, 0.0, 9.0),
+        Map::Office => (6, 0xd0f1f0ea, 0.0, 8.0),
         _ => return,
     };
     let (t, s) = (war.now as f32 / 1000.0, cam.s);
@@ -754,17 +764,21 @@ fn outlined(c: &mut Canvas, text: &mut impl TextRaster, t: &str, size: i32, cx: 
     c.blit_mask(x, y, &mask, color);
 }
 
-fn sea(c: &mut Canvas, war: &War, s: i32) {
-    let t = war.now as f32 / 1000.0;
-    let bottom = c.oy + c.h as i32;
+/// A água passa na frente das pernas de quem está nela: o cenário, que já tem a água, volta por cima.
+fn wade(c: &mut Canvas, war: &War, cam: &Cam) {
+    const DEEP: i32 = 14;
+    let (s, w, t) = (cam.s, c.w as i32, war.now as f32 / 1000.0);
     let th = theme(war.map);
-    // ondas em blocos de 4 pixels do sprite
-    for i in c.ox / s / 4..=(c.ox + c.w as i32) / s / 4 {
-        let x = i as f32 * 4.0;
-        let y = war.world.sea + ((x / 17.0 + t * 1.6).sin() * 1.3 + (x / 7.0 - t).sin() * 0.7).round();
-        let (x0, x1, y0) = (px(x, s), px(x + 4.0, s), px(y, s));
-        c.fill(x0, y0, x1, y0 + s, th.foam);
-        c.fill(x0, y0 + s, x1, bottom, th.sea);
+    let low = cam.top() + cam.vh * s;
+    for f in war.fighters.iter().filter(|f| f.alive && f.y > war.world.sea - 3.0) {
+        for x in f.x as i32 - 9..=f.x as i32 + 9 {
+            let y = scene::surface(war.world.sea, x, t);
+            let (x0, y0) = (x * s, y * s);
+            if (c.ox..c.ox + w).contains(&x0) {
+                c.fill(x0, y0, x0 + s, ((y + DEEP) * s).min(low + c.oy), th.sea);
+                c.fill(x0, y0, x0 + s, y0 + s, th.foam);
+            }
+        }
     }
 }
 
@@ -1100,44 +1114,15 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
     }
 }
 
-fn effects(c: &mut Canvas, war: &War, s: i32, text: &mut impl TextRaster) {
+fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRaster) {
     let shown = (c.ox / s - 20)..((c.ox + c.w as i32) / s + 20);
     for e in war.effects.iter().filter(|e| shown.contains(&(e.x as i32))) {
         let age = (war.now - e.at) as f32;
         let k = age / FX_MS as f32;
         match e.fx {
-            Fx::Boom { r } => {
-                if age < 380.0 {
-                    let grow = (age / 120.0).min(1.0);
-                    let fade = 1.0 - ((age - 120.0) / 260.0).clamp(0.0, 1.0);
-                    let a = ((fade * 255.0) as u32) << 24;
-                    ball(c, e.x, e.y, r * grow, a | (ORANGE & 0xffffff), s);
-                    ball(c, e.x, e.y, r * 0.7 * grow, a | (YELLOW & 0xffffff), s);
-                    ball(c, e.x, e.y, r * 0.38 * grow, a | 0xffffff, s);
-                }
-                // terra voando
-                for i in 0..14 {
-                    let n = speck(i, e.at as i32);
-                    let ang = (n % 628) as f32 / 100.0;
-                    let v = 25.0 + (n / 700 % 60) as f32;
-                    let t = age / 1000.0;
-                    let (x, y) = (e.x + ang.cos() * v * t * 1.6, e.y + ang.sin() * v * t - 45.0 * t + 130.0 * t * t);
-                    let a = ((1.0 - k) * 255.0) as u32;
-                    dot(c, x, y, 1.0 + (n % 3) as f32, a << 24 | (theme(war.map).dirt[i as usize % 3] & 0xffffff), s);
-                }
-            }
-            Fx::Splash => {
-                for i in 0..12 {
-                    let n = speck(i, e.at as i32);
-                    let t = age / 1000.0;
-                    let vx = (n % 60) as f32 - 30.0;
-                    let vy = 55.0 + (n / 64 % 55) as f32;
-                    let (x, y) = (e.x + vx * t, e.y - vy * t + 150.0 * t * t);
-                    if y < e.y + 1.0 {
-                        dot(c, x, y, 2.0, theme(war.map).foam, s);
-                    }
-                }
-            }
+            Fx::Boom { r } => juice::boom(c, (e.x, e.y), r, age, calm, s),
+            // as gotas são do `juice`
+            Fx::Splash => {}
             Fx::Damage(n) => {
                 let y = e.y - 14.0 * k;
                 outlined(c, text, &format!("-{n}"), 6 * s, px(e.x, s), px(y - 6.0, s), RED);
@@ -1236,7 +1221,12 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
         let good = war.can_aim(x, y);
         let color = if good { YELLOW } else { RED };
         if war.weapon == Weapon::Wall {
-            // a parede como vai ficar
+            // até onde ela alcança, e como vai ficar
+            let (cx, cy) = f.center();
+            for i in 0..48 {
+                let a = (i as f32 + (war.now as f32 / 400.0).fract()) * std::f32::consts::TAU / 48.0;
+                dot(c, cx + a.cos() * BUILD_REACH, cy + a.sin() * BUILD_REACH, 1.2, 0xa0ffffff, s);
+            }
             let (hw, hh) = (warmap::WALL_W as f32 / 2.0, warmap::WALL_H as f32 / 2.0);
             c.fill(px(x - hw, s), px(y - hh, s), px(x + hw, s), px(y + hh, s), 0x90000000 | (if good { 0x8b8fa3 } else { 0xef4444 }));
         }
@@ -1259,6 +1249,17 @@ fn aim(c: &mut Canvas, war: &War, info: &Info, s: i32) {
         let (x, y) = (cx + a.cos() * m.dir * far, cy - a.sin() * far);
         dot(c, x, y, 4.0, 0x90120b06, s);
         dot(c, x, y, 2.0, 0xc0ffffff, s);
+    }
+    if war.weapon == Weapon::Rope {
+        // onde o gancho vai prender (vermelho: não alcança nada)
+        let (x, y, caught) = war.hook();
+        let n = ((x - cx).hypot(y - cy) / 7.0) as i32;
+        for i in 2..n {
+            let k = i as f32 / n as f32;
+            dot(c, cx + (x - cx) * k, cy + (y - cy) * k, 1.0, if caught { 0xc0ffffff } else { 0x70ffffff }, s);
+        }
+        dot(c, x, y, 5.0, OUTLINE, s);
+        dot(c, x, y, 3.0, if caught { 0xff4ade80 } else { RED }, s);
     }
     if war.weapon == Weapon::Shotgun {
         // tiro reto: a linha vai longe
@@ -1444,7 +1445,7 @@ fn top_bar(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Te
     let small = (4 * s).max(11);
     c.fill(0, 0, w, h, PANEL);
     c.fill(0, h - 1, w, h, PANEL_EDGE);
-    let end = w - 25 * s;
+    let end = w - 38 * s;
     let mid = end / 2;
     let bar = mid - 14 * s;
     for (team, side) in info.sides.iter().enumerate() {
@@ -1465,6 +1466,22 @@ fn top_bar(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Te
     };
     let m = text.mask(&line, 7 * s, 40 * s);
     c.blit_mask(mid + 3 * s - m.w as i32 / 2, (h - m.h as i32) / 2, &m, color);
+    // o alto-falante, com uma ondinha para cada volume (mudo: um risco)
+    let (vx, vy) = (w - 34 * s, h / 2);
+    let tone = if info.volume == 0 { 0xff7a7396 } else { HINT };
+    c.fill(vx, vy - s, vx + 2 * s, vy + s, tone);
+    for k in 0..3 {
+        c.fill(vx + (1 + k) * s, vy - (1 + k) * s, vx + (2 + k) * s, vy + (1 + k) * s, tone);
+    }
+    for k in 0..info.volume as i32 {
+        let x = vx + (5 + 3 * k / 2) * s;
+        c.fill(x, vy - (1 + k) * s, x + (s / 2).max(1), vy + (1 + k) * s, tone);
+    }
+    if info.volume == 0 {
+        for k in -2..2 {
+            c.fill(vx + (7 + k) * s, vy + k * s, vx + (8 + k) * s, vy + (k + 1) * s, RED);
+        }
+    }
     // recolher e fechar
     let (fx, xx, y) = (w - 18 * s, w - 6 * s, h / 2);
     c.fill(fx - 2 * s, y + s, fx + 2 * s, y + 2 * s, HINT);
@@ -1691,7 +1708,7 @@ mod tests {
     }
 
     fn info(sides: &[Side; 2]) -> Info<'_> {
-        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)), menu: false, mouse: None, ask: None }
+        Info { sides, me: 0, online: false, notice: None, focused: true, target: Some((300.0, 100.0)), calm: false, volume: 2, menu: false, mouse: None, ask: None }
     }
 
     /// Um jogo inteiro desenhado em cada mapa, do começo ao resultado; a câmera nunca sai do mapa.
@@ -1752,7 +1769,7 @@ mod tests {
             let cam = Cam::new(size, 2);
             let (w, h) = cam.size();
             assert_eq!(cam.hit(20, 5), Spot::Bar);
-            assert_eq!((cam.hit(w - 6, 8), cam.hit(w - 36, 8)), (Spot::Close, Spot::Fold));
+            assert_eq!((cam.hit(w - 6, 8), cam.hit(w - 36, 8), cam.hit(w - 60, 8)), (Spot::Close, Spot::Fold, Spot::Volume));
             for (i, k) in WEAPONS.into_iter().enumerate() {
                 let (x, y) = cam.slot(i);
                 assert_eq!(cam.hit(x + 8, y + 8), Spot::Weapon(k));
@@ -1839,6 +1856,36 @@ mod tests {
         assert!(war.acting().grounded);
     }
 
+    /// Quanto leva cada quadro, janela por janela: com a maré alta, que é o pior caso.
+    #[test]
+    #[ignore = "medida: CARGO_PROFILE_TEST_OPT_LEVEL=s cargo test how_long -- --ignored --nocapture"]
+    fn how_long_a_frame_takes() {
+        let sides = sides();
+        for (name, s, w, h) in [("M", 2, 620, 414), ("G", 2, 860, 546), ("Full HD", 2, 1920, 1080), ("4K", 4, 3840, 2160)] {
+            let mut line = format!("{name:<8}");
+            for map in [Map::Isles, Map::Snow, Map::Office, Map::Volcano] {
+                let mut war = War::new(map, 5);
+                war.world.sea -= 90.0;
+                war.sea_goal = war.world.sea;
+                let mut cam = Cam::fit(s, w, h);
+                let mut field = Field::new(&war, &cam);
+                let mut c = Canvas::new(1, 1);
+                let mut times: Vec<f32> = (0..40)
+                    .map(|i| {
+                        war.now += 30;
+                        cam.look(480.0 + i as f32, 300.0);
+                        let t = std::time::Instant::now();
+                        field.draw(&mut c, &war, &info(&sides), &cam, &mut Blocks);
+                        t.elapsed().as_secs_f32() * 1000.0
+                    })
+                    .collect();
+                times.sort_by(f32::total_cmp);
+                line += &format!(" {map:?} {:.1}/{:.1} ms", times[20], times[38]);
+            }
+            println!("{line}");
+        }
+    }
+
     #[test]
     fn the_weapon_menu_fits_and_every_weapon_is_clickable() {
         for size in 0..SIZES.len() {
@@ -1853,6 +1900,62 @@ mod tests {
                 assert_eq!(cam.menu_hit(1, y), None);
             }
         }
+    }
+
+    /// A explosão ilumina, treme e queima; com os efeitos reduzidos, não treme nem dá clarão.
+    #[test]
+    fn a_blast_shakes_and_burns_unless_effects_are_reduced() {
+        let sides = sides();
+        let run = |calm: bool| {
+            let mut war = War::new(Map::Isles, 5);
+            let cam = Cam::new(1, 1);
+            let mut field = Field::new(&war, &cam);
+            let mut c = Canvas::new(1, 1);
+            let info = Info { calm, ..info(&sides) };
+            field.draw(&mut c, &war, &info, &cam, &mut Blocks);
+            let me = war.acting().clone();
+            war.forfeit(1);
+            war.dig(me.x + 60.0, me.y + 10.0, 20.0);
+            war.effects.push(crate::war::Effect { fx: Fx::Boom { r: 20.0 }, x: me.x + 60.0, y: me.y + 10.0, at: war.now });
+            field.repaint(&war);
+            war.dirty.clear();
+            let (mut jolts, mut lights) = (0, 0);
+            for _ in 0..40 {
+                war.now += 30;
+                war.effects.retain(|e| war.now < e.at + FX_MS);
+                field.draw(&mut c, &war, &info, &cam, &mut Blocks);
+                jolts += i32::from(field.juice.jolt() != (0, 0));
+                lights += field.juice.lights(&war).len();
+            }
+            assert_eq!(field.juice.jolt(), (0, 0), "a tremida acaba");
+            assert!(field.burnt.iter().any(|b| *b > 0));
+            (jolts, lights)
+        };
+        let (jolts, lights) = run(false);
+        assert!(jolts > 4 && lights > 4, "{jolts} {lights}");
+        assert_eq!(run(true), (0, 0));
+    }
+
+    /// Quem ficou sem vida deixa uma lápide; quem caiu na água, não.
+    #[test]
+    fn graves_mark_the_fallen_and_sink_with_the_ground() {
+        let mut war = War::new(Map::Isles, 5);
+        let mut juice = juice::Juice::new(&war);
+        (war.fighters[0].hp, war.fighters[0].alive) = (0, false);
+        (war.fighters[1].alive, war.fighters[1].y) = (false, war.world.sea + 3.0);
+        for _ in 0..60 {
+            war.now += 30;
+            juice.tick(&war, true);
+        }
+        assert_eq!(juice.buried(), 1);
+        // o chão sumiu: cai na água
+        let x = war.fighters[0].x;
+        war.world.land.rect(x as i32 - 20, 0, 40, warmap::H, 0);
+        for _ in 0..150 {
+            war.now += 30;
+            juice.tick(&war, true);
+        }
+        assert_eq!(juice.buried(), 0);
     }
 
     #[test]
