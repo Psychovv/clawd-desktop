@@ -4,6 +4,7 @@ mod app;
 mod desktop;
 mod feel;
 mod lan_win;
+mod mixer;
 mod panel_win;
 mod prompt;
 mod ring_win;

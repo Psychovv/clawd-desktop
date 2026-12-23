@@ -1,5 +1,5 @@
 //! Sons (opcionais, desligados por padrão): bipinhos sintetizados aqui mesmo, em WAV na memória.
-//! Nada de arquivo de som: o app toca os bytes.
+//! Nada de arquivo de som: o app toca os bytes. Os da guerra ficam em `warsound`.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sound {
@@ -50,6 +50,11 @@ pub fn wav(s: Sound) -> Vec<u8> {
             samples.push((square * fade * attack * 0.22 * i16::MAX as f32) as i16);
         }
     }
+    riff(&samples)
+}
+
+/// Amostras de 16 bits num arquivo WAV.
+pub fn riff(samples: &[i16]) -> Vec<u8> {
     let data = samples.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + data as usize);
     out.extend_from_slice(b"RIFF");
