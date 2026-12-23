@@ -391,7 +391,7 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a 
 | **Lua** | metade da gravidade e nenhum vento. O **foguete** decola se levar uma explosão, e cai explodindo |
 | **Queijo** | túneis atravessam cada fatia, num mar de molho |
 | **Escritório** | mesas, gavetas abertas e estantes, com café embaixo; a cada 3 vezes a **impressora cospe uma folha** que vira degrau |
-| **Vulcão** | **entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
+| **Vulcão** | **o maior de todos**: um cone (ou uma caldeira) com a câmara de magma por dentro, túneis que saem em alturas diferentes e, do outro lado da lava, um templo, uma garra de pedra ou o esqueleto de um bicho enorme. **Pule em cima do vapor** e ele joga você lá no alto, sem machucar na queda. **Entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
 
 ![Erupção, avalanche, estalactite, foguete, folha da impressora e barco](docs/guerra-surpresas.png)
 
@@ -765,6 +765,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/war/` | O resto das regras: a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
+| `src/warmap/volcano.rs` | O mapa do Vulcão |
 | `src/warmap/desk.rs` | O mapa "Sua tela": janelas abertas virando plataformas, só pelo lugar e tamanho |
 | `src/warpath.rs` | Aonde dá para chegar andando e pulando em cada mapa, para ninguém nascer preso |
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |

@@ -864,7 +864,7 @@ fn war_moments() {
             }
             _ => {}
         }
-        let mut cam = Cam::new(std::env::var("CLAWD_WAR_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(1), 2);
+        let mut cam = Cam::new(war.map.size(), std::env::var("CLAWD_WAR_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(1), 2);
         (0..200).for_each(|_| cam.follow(&war));
         let mut field = Field::new(&war, &cam);
         let mut c = Canvas::new(1, 1);
@@ -897,9 +897,9 @@ fn war_preview() {
     let map = warmap::PLACES[num("CLAWD_WAR_MAP", 0) as usize % warmap::PLACES.len()];
     let (seed, turns, whole) = (num("CLAWD_WAR_SEED", 4), num("CLAWD_WAR_TURNS", 4) as u32, num("CLAWD_WAR_WHOLE", 0) == 1);
     let mut war = War::with_rules(map, seed, crate::war::Rules::from_picks([2, 1, 1, 1, 1, num("CLAWD_WAR_TWIST", 0)]));
-    let mut cam = Cam::new(1, 2);
+    let mut cam = Cam::new(map.size(), 1, 2);
     if whole {
-        (cam.s, cam.vw, cam.vh) = (1, warmap::W, warmap::H);
+        (cam.s, cam.vw, cam.vh) = (1, map.size().0, map.size().1);
     }
     let mut field = Field::new(&war, &cam);
     let mut bot = Bot::new(Level::Hard, seed);

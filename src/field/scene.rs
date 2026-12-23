@@ -5,17 +5,16 @@
 use super::{mix, speck, theme, Cam, Theme};
 use crate::canvas::Canvas;
 use crate::war::War;
-use crate::warmap::{self, Map};
+use crate::warmap::Map;
 
-const W: i32 = warmap::W;
-/// Altura das camadas da paisagem: o fundo delas é o fundo do mapa.
-const TALL: i32 = 400;
 /// Quanto cada camada anda quando a câmera anda: a de longe quase não sai do lugar.
 const SLOW: [f32; 3] = [0.12, 0.26, 0.45];
 /// Tons do céu; entre um e outro, pontinhos.
 const TONES: f32 = 13.0;
 /// Janela com mais pontos que isso é montada em pedaços, um por núcleo.
 const BIG: usize = 1_500_000;
+/// Onde fica o vulcão grande da paisagem.
+const FAR_VENT: i32 = 290;
 /// Até onde o brilho da lava sobe.
 const GLOW: i32 = 46;
 
@@ -58,6 +57,8 @@ struct Cloud {
 
 pub(super) struct Scene {
     map: Map,
+    /// Tamanho do mapa.
+    size: (i32, i32),
     layers: [Canvas; 3],
     /// Cada linha do céu, de cima do mapa para baixo; o desenho se repete de 4 em 4.
     sky: Vec<[u32; 4]>,
@@ -74,7 +75,8 @@ pub(super) struct Scene {
 impl Scene {
     pub fn new(map: Map) -> Scene {
         let th = theme(map);
-        let rows = warmap::H + super::SKY_ROOM + 1;
+        let size = map.size();
+        let rows = size.1 + super::SKY_ROOM + 1;
         let sky = (0..rows)
             .map(|y| {
                 let k = y as f32 / rows as f32 * TONES;
@@ -82,7 +84,7 @@ impl Scene {
             })
             .collect();
         let shapes: Vec<Canvas> = if th.cloud == 0 { Vec::new() } else { (0..5).map(|n| puff(n, th)).collect() };
-        let clouds = (0..if shapes.is_empty() { 0 } else { 11 })
+        let clouds = (0..if shapes.is_empty() { 0 } else { (size.0 + 350) / 119 })
             .map(|i| Cloud {
                 x: (i * 119) as f32 + 70.0 * luck(i, 50),
                 y: 4 + (luck(i, 51) * 128.0) as i32,
@@ -91,7 +93,7 @@ impl Scene {
                 behind: i % 3 > 0,
             })
             .collect();
-        Scene { map, layers: [0, 1, 2].map(|n| layer(map, n)), sky, orb: orb(map), shapes, clouds, drift: 0.0, breeze: 0.0, at: 0 }
+        Scene { map, size, layers: [0, 1, 2].map(|n| layer(map, n)), sky, orb: orb(map), shapes, clouds, drift: 0.0, breeze: 0.0, at: 0 }
     }
 
     /// O tempo passou: o vento leva as nuvens.
@@ -138,11 +140,11 @@ impl Scene {
         let sky = &self.sky[(wy + super::SKY_ROOM).clamp(0, self.sky.len() as i32 - 1) as usize];
         line.iter_mut().enumerate().for_each(|(x, p)| *p = sky[x & 3]);
         if self.map == Map::Moon {
-            for i in 0..90 {
+            for i in 0..self.size.0 / 10 {
                 let n = speck(i, 77);
                 let twinkle = (war.now / 400 + i as u64) % 9;
-                if (n / 997 % 400) as i32 == wy + super::SKY_ROOM && twinkle > 0 {
-                    let x = ((n % 997) as f32 - cam.x * 0.03).rem_euclid(W as f32) as usize;
+                if (n / 1997 % (self.size.1 as u32 + 40)) as i32 == wy + super::SKY_ROOM && twinkle > 0 {
+                    let x = ((n % 1997) as f32 - cam.x * 0.03).rem_euclid(self.size.0 as f32) as usize;
                     if let Some(p) = line.get_mut(x) {
                         *p = if twinkle < 3 { 0xff7d80a8 } else { 0xffd6d8f0 };
                     }
@@ -170,7 +172,7 @@ impl Scene {
             for k in self.clouds.iter().filter(|k| k.behind == behind) {
                 let shape = &self.shapes[k.shape];
                 // dá a volta fora da janela, seja qual for o tamanho dela
-                let round = (W + 2 * shape.w as i32) as f32;
+                let round = (self.size.0 + 2 * shape.w as i32) as f32;
                 let x = (k.x + self.drift * k.speed - cam.x * slow).rem_euclid(round) as i32 - shape.w as i32;
                 over(line, shape, x, y - k.y + (cam.y * slow * 1.5) as i32);
             }
@@ -181,8 +183,8 @@ impl Scene {
                 sheep(line, false);
             }
             // embaixo de tudo, o fundo da camada bate com o da janela
-            let rest = (warmap::H - cam.vh) as f32 - cam.y;
-            let sy = y + TALL - cam.vh - (rest * slow * 0.7) as i32;
+            let rest = (self.size.1 - cam.vh) as f32 - cam.y;
+            let sy = y + layer.h as i32 - cam.vh - (rest * slow * 0.7) as i32;
             over(line, layer, -((cam.x * slow) as i32), if self.map == Map::Cave { sy.max(0) } else { sy });
         }
         if (0..land.h as i32).contains(&wy) {
@@ -351,7 +353,9 @@ fn peaks(x: i32, wide: i32, slope: f32, n: i32) -> f32 {
 
 /// Uma camada da paisagem (0: a mais longe).
 fn layer(map: Map, n: usize) -> Canvas {
-    let mut c = Canvas::new(W as usize, TALL as usize);
+    // o fundo dela é o fundo do mapa
+    let (w, tall_px) = (map.size().0, map.size().1 + super::SKY_ROOM);
+    let mut c = Canvas::new(w as usize, tall_px as usize);
     let th = theme(map);
     let base = [th.far[0], th.far[1], mix(th.far[1], th.deep, 0.22)][n];
     let mist = mix(base, th.sky[1], 0.45);
@@ -386,7 +390,7 @@ fn layer(map: Map, n: usize) -> Canvas {
             (Map::Office, _) => 40.0 + if x.rem_euclid(96) < 92 { 12.0 } else { 16.0 },
             (Map::Volcano, 0) => {
                 // o vulcão grande lá longe
-                let d = (xf - 770.0).abs();
+                let d = (xf - FAR_VENT as f32).abs();
                 (78.0 + 40.0 * peaks(x, 74, 1.5, 31)).max((190.0 - (d - 13.0).max(0.0) * 0.95).min(184.0 + 4.0 * waves(xf * 4.0, 0.0)))
             }
             // papel de parede: faixas largas e macias
@@ -395,19 +399,19 @@ fn layer(map: Map, n: usize) -> Canvas {
         };
         h as i32
     };
-    let tops: Vec<i32> = (-2..W + 2).map(tall).collect();
-    let top = |x: i32| TALL - tops[(x + 2).clamp(0, W + 3) as usize];
-    for x in 0..W {
+    let tops: Vec<i32> = (-2..w + 2).map(tall).collect();
+    let top = |x: i32| tall_px - tops[(x + 2).clamp(0, w + 3) as usize];
+    for x in 0..w {
         let t = top(x);
-        for y in t.max(0)..TALL {
+        for y in t.max(0)..tall_px {
             let d = y - t;
             // a neblina sobe do chão
-            let fog = ((y - TALL + 105) as f32 / 105.0).clamp(0.0, 1.0) * 4.0;
+            let fog = ((y - tall_px + 105) as f32 / 105.0).clamp(0.0, 1.0) * 4.0;
             let fog = (fog.floor() + f32::from(fog.fract() > bayer(x, y))) / 4.0;
             let lit = d < 2 && top(x - 1) >= t;
             let mut color = if lit { mix(base, th.sky[1], 0.35) } else { base };
             match (map, n) {
-                (Map::Isles, 0) if y >= TALL - 96 => {
+                (Map::Isles, 0) if y >= tall_px - 96 => {
                     // o mar ao longe
                     let dash = speck(x / 9, y / 3) % 13 == 0 && y % 3 == 0;
                     color = if dash { mix(base, 0xffffffff, 0.4) } else { mix(base, th.sea | 0xff000000, 0.25) };
@@ -415,15 +419,15 @@ fn layer(map: Map, n: usize) -> Canvas {
                 (Map::Isles, _) if d < 6 + (speck(x / 3, 3) % 5) as i32 => color = mix(color, th.top[1], 0.3),
                 (Map::Snow, 0 | 1) => {
                     // neve no pico, com a barra em zigue-zague
-                    let line = TALL - if n == 0 { 128 } else { 92 } + (x * 5 / 4 % 9 - 4).abs() * 2 + (speck(x / 4, 5) % 5) as i32;
+                    let line = tall_px - if n == 0 { 128 } else { 92 } + (x * 5 / 4 % 9 - 4).abs() * 2 + (speck(x / 4, 5) % 5) as i32;
                     if y < line {
                         color = if top(x + 2) > t { mix(0xffffffff, base, 0.35) } else { 0xfff7fbff };
                     } else if top(x + 2) > t {
                         color = mix(base, th.deep, 0.14);
                     }
                 }
-                (Map::Desert, 0) if (y / 7) % 2 == 0 && d > 2 && y < TALL - 96 => color = mix(base, th.deep, 0.07),
-                (Map::Desert, 1) if y < TALL - 88 => {
+                (Map::Desert, 0) if (y / 7) % 2 == 0 && d > 2 && y < tall_px - 96 => color = mix(base, th.deep, 0.07),
+                (Map::Desert, 1) if y < tall_px - 88 => {
                     // pirâmide: um lado no sol, o outro na sombra
                     color = if top(x + 2) > t { mix(base, th.deep, 0.3) } else if y % 6 == 0 { mix(base, th.deep, 0.1) } else { mix(base, th.sky[1], 0.2) };
                 }
@@ -450,7 +454,7 @@ fn layer(map: Map, n: usize) -> Canvas {
                     let (k, i) = (x.div_euclid(wide), x.rem_euclid(wide));
                     if i >= wide - 1 {
                         color = mix(base, th.deep, 0.2);
-                    } else if d > 4 && i > 2 && i < wide - 4 && i % 5 < 3 && y % 7 < 4 && y < TALL - 50 {
+                    } else if d > 4 && i > 2 && i < wide - 4 && i % 5 < 3 && y % 7 < 4 && y < tall_px - 50 {
                         // janelas: algumas de luz acesa
                         let lamp = speck(k * 40 + i / 5, y / 7 + n as i32 * 90) % 9;
                         color = if lamp == 0 { 0xffffe2a0 } else { mix(base, if lamp < 5 { th.deep } else { th.sky[1] }, 0.2) };
@@ -459,9 +463,9 @@ fn layer(map: Map, n: usize) -> Canvas {
                 (Map::Office, _) if d == 3 || x % 96 >= 92 => color = mix(base, th.deep, 0.35),
                 (Map::Volcano, 0) => {
                     // a lava escorre do vulcão grande
-                    let off = (x as f32 - 770.0 - 9.0 * (y as f32 / 17.0).sin()).abs();
-                    let run = (y - (TALL - 190)) as f32;
-                    if (x - 770).abs() < 13 && d < 3 || (run < 74.0 && off < 2.6 - run / 40.0 && run > 0.0) {
+                    let off = ((x - FAR_VENT) as f32 - 9.0 * (y as f32 / 17.0).sin()).abs();
+                    let run = (y - (tall_px - 190)) as f32;
+                    if (x - FAR_VENT).abs() < 13 && d < 3 || (run < 74.0 && off < 2.6 - run / 40.0 && run > 0.0) {
                         color = if speck(x, y / 2) % 3 == 0 { 0xffffb43d } else { 0xffe2571d };
                     }
                 }
@@ -481,7 +485,7 @@ fn layer(map: Map, n: usize) -> Canvas {
                 }
                 _ => {}
             }
-            c.px[(y * W + x) as usize] = mix(color, mist, fog * 0.6);
+            c.px[(y * w + x) as usize] = mix(color, mist, fog * 0.6);
         }
     }
     trims(&mut c, map, n, base, &top);
@@ -490,17 +494,18 @@ fn layer(map: Map, n: usize) -> Canvas {
 
 /// O que fica em cima da silhueta: palmeiras, pinheiros, o teto da caverna, antenas, plantas.
 fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i32) {
+    let (w, tall_px) = (c.w as i32, c.h as i32);
     let th = theme(map);
     let shade = mix(base, th.deep, 0.22);
     let mut dot = |x: i32, y: i32, color: u32| {
-        if (0..W).contains(&x) && (0..TALL).contains(&y) {
-            c.px[(y * W + x) as usize] = color;
+        if (0..w).contains(&x) && (0..tall_px).contains(&y) {
+            c.px[(y * w + x) as usize] = color;
         }
     };
     match (map, n) {
         (Map::Cave, _) => {
             // estalactites do teto
-            for x in 0..W {
+            for x in 0..w {
                 let long = [150.0, 96.0, 40.0][n] * waves(x as f32, n as f32 + 9.0) + 100.0 * (peaks(x, 64 + 12 * n as i32, 4.6, 40 + n as i32) - 0.5).max(0.0);
                 for y in 0..long as i32 {
                     dot(x, y, if long as i32 - y < 3 { mix(base, th.sky[1], 0.4) } else { base });
@@ -508,27 +513,27 @@ fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i3
             }
         }
         (Map::Isles, 1 | 2) => {
-            for i in 0..W / 74 {
+            for i in 0..w / 74 {
                 let x = i * 74 + (luck(i, 70 + n as i32) * 60.0) as i32;
                 let (y, tall) = (top(x), 13 + 5 * n as i32);
                 let lean = if luck(i, 72) > 0.5 { 1 } else { -1 };
                 let tip = x + lean * tall / 5;
                 for k in 0..tall {
-                    (0..n as i32).for_each(|w| dot(x + lean * k / 5 + w, y - k, shade));
+                    (0..n as i32).for_each(|i| dot(x + lean * k / 5 + i, y - k, shade));
                 }
                 for k in 0..7 + 2 * n as i32 {
                     for side in [-1, 1] {
                         // folhas gordinhas
-                        for w in 0..2 {
-                            dot(tip + side * k, y - tall - 2 + k * k / 12 + w, shade);
-                            dot(tip + side * k * 2 / 3, y - tall - 3 + k * k / 7 + w, shade);
+                        for i in 0..2 {
+                            dot(tip + side * k, y - tall - 2 + k * k / 12 + i, shade);
+                            dot(tip + side * k * 2 / 3, y - tall - 3 + k * k / 7 + i, shade);
                         }
                     }
                 }
             }
         }
         (Map::Snow, 2) => {
-            for i in 0..W / 21 {
+            for i in 0..w / 21 {
                 let x = i * 21 + (luck(i, 73) * 16.0) as i32;
                 let (y, tall) = (top(x) + 2, 14 + (luck(i, 74) * 12.0) as i32);
                 for k in 0..tall {
@@ -538,7 +543,7 @@ fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i3
             }
         }
         (Map::Desert, 2) => {
-            for i in 0..W / 97 {
+            for i in 0..w / 97 {
                 let x = i * 97 + (luck(i, 75) * 70.0) as i32;
                 let y = top(x);
                 for k in 0..15 {
@@ -566,7 +571,7 @@ fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i3
             }
         }
         (Map::Office, 0) => {
-            for i in 0..W / 31 {
+            for i in 0..w / 31 {
                 let x = i * 31 + 14;
                 if luck(i, 14) > 0.6 {
                     (0..12).for_each(|k| dot(x, top(x) - k, base));
@@ -576,7 +581,7 @@ fn trims(c: &mut Canvas, map: Map, n: usize, base: u32, top: &impl Fn(i32) -> i3
         }
         (Map::Office, 2) => {
             // vasos de planta e monitores atrás das divisórias
-            for i in 0..W / 96 {
+            for i in 0..w / 96 {
                 let (x, y) = (i * 96 + 20, top(i * 96 + 20));
                 for k in 0..11 {
                     for d in [-1, 1] {

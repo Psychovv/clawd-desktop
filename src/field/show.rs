@@ -34,7 +34,7 @@ impl Show {
     pub fn new(pick: Option<Map>, rules: Rules, seed: u64) -> Show {
         let mut rng = Rng::new(seed);
         let (game, bots) = Show::deal(pick, rules, &mut rng, None);
-        let mut cam = Cam::new(0, 2);
+        let mut cam = Cam::new(game.map.size(), 0, 2);
         cam.under = UNDER;
         let field = Field::new(&game, &cam);
         let mut show = Show { pick, rules, rng, game, bots, field, cam, whole: Canvas::new(1, 1), view: Canvas::new(1, 1), at: None };
@@ -95,6 +95,7 @@ impl Show {
         }
         if self.game.finished().is_some() {
             (self.game, self.bots) = Show::deal(self.pick, self.rules, &mut self.rng, Some(self.game.map));
+            self.cam.land = self.game.map.size();
             self.field = Field::new(&self.game, &self.cam);
             self.open();
         }
@@ -106,7 +107,7 @@ impl Show {
     pub fn draw(&mut self, (w, h): (i32, i32), s: i32, sides: &[Side; 2], names: &[String], calm: bool, fade: u32, text: &mut impl TextRaster) -> &Canvas {
         let (vw, vh) = ((w + s - 1) / s, (h + s - 1) / s);
         if (self.cam.s, self.cam.vw, self.cam.vh) != (s, vw, vh) {
-            (self.cam.s, self.cam.vw, self.cam.vh) = (s, vw.min(warmap::W), vh.min(warmap::H));
+            (self.cam.s, self.cam.vw, self.cam.vh) = (s, vw.min(self.cam.land.0), vh.min(self.cam.land.1));
             self.field.rescale(&self.game, &self.cam);
             self.aim(1.0);
         }

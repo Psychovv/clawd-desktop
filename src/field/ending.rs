@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn every_button_can_be_clicked_at_any_size() {
         for (s, w, h) in [(1, 240, 140), (2, 480, 326), (2, 860, 546), (4, 3840, 2160), (6, 1440, 830)] {
-            let cam = Cam::fit(s, w, h);
+            let cam = Cam::fit((crate::warmap::W, crate::warmap::H), s, w, h);
             let (cw, ch) = cam.size();
             for (again, replay, n) in [("Revanche", true, 3), ("", true, 2), ("De novo", false, 2), ("", false, 1)] {
                 let card = Card { again: again.into(), replay, rows: vec![("", String::new(), String::new()); 3], lines: vec![String::new(); 3], ..Card::default() };

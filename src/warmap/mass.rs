@@ -7,31 +7,39 @@ use super::{solid, Dice, Land, Spot, BACK, BLUE, DARK, GROUND, H, LEAF, METAL, S
 use crate::geom::clamp;
 
 /// Um ponto do traço: x, y e o raio ali.
-type Dot = (i32, i32, i32);
+pub(super) type Dot = (i32, i32, i32);
 
 /// O pincel: as irregularidades do mapa inteiro, e se ele pinta espelhado.
 #[derive(Clone, Copy)]
-struct Brush<'a> {
+pub(super) struct Brush<'a> {
     rough: &'a [f32],
+    /// Tamanho do mapa.
+    w: i32,
+    h: i32,
     flip: bool,
 }
 
-fn rough(d: &Dice) -> Vec<f32> {
-    (0..W * H).map(|i| 0.7 * d.grain(i % W, i / W, 26, 40) + 0.3 * d.grain(i % W, i / W, 9, 41)).collect()
+pub(super) fn rough(land: &Land, d: &Dice) -> Vec<f32> {
+    let w = land.w;
+    (0..w * land.h).map(|i| 0.7 * d.grain(i % w, i / w, 26, 40) + 0.3 * d.grain(i % w, i / w, 9, 41)).collect()
 }
 
-impl Brush<'_> {
+impl<'a> Brush<'a> {
+    pub(super) fn new(land: &Land, rough: &'a [f32], flip: bool) -> Self {
+        Brush { rough, w: land.w, h: land.h, flip }
+    }
+
     /// O mesmo pincel, para a outra metade do mapa.
-    fn other(self) -> Self {
+    pub(super) fn other(self) -> Self {
         Brush { flip: !self.flip, ..self }
     }
 
-    fn x(&self, x: i32) -> i32 {
-        if self.flip { W - 1 - x } else { x }
+    pub(super) fn x(&self, x: i32) -> i32 {
+        if self.flip { self.w - 1 - x } else { x }
     }
 
     /// Passa por todos os pontos numa curva; `amp`: quanto a beirada foge do raio.
-    fn sweep(&self, dots: &[Dot], amp: f32, mut paint: impl FnMut(i32, i32)) {
+    pub(super) fn sweep(&self, dots: &[Dot], amp: f32, mut paint: impl FnMut(i32, i32)) {
         let at = |i: usize| dots[i.min(dots.len() - 1)];
         for i in 0..dots.len().max(2) - 1 {
             let q = [at(i.saturating_sub(1)), at(i), at(i + 1), at(i + 2)].map(|p| [p.0 as f32, p.1 as f32, p.2 as f32]);
@@ -45,10 +53,10 @@ impl Brush<'_> {
                 };
                 let (cx, cy, r) = (on(0), on(1), on(2).max(3.0));
                 let far = (r + amp) as i32 + 1;
-                for y in (cy as i32 - far).max(0)..=(cy as i32 + far).min(H - 1) {
-                    for x in (cx as i32 - far).max(0)..=(cx as i32 + far).min(W - 1) {
+                for y in (cy as i32 - far).max(0)..=(cy as i32 + far).min(self.h - 1) {
+                    for x in (cx as i32 - far).max(0)..=(cx as i32 + far).min(self.w - 1) {
                         let (dx, dy) = (x as f32 - cx, y as f32 - cy);
-                        let edge = r + amp * self.rough[(y * W + self.x(x)) as usize];
+                        let edge = r + amp * self.rough[(y * self.w + self.x(x)) as usize];
                         if dx * dx + dy * dy <= edge * edge {
                             paint(self.x(x), y);
                         }
@@ -58,16 +66,16 @@ impl Brush<'_> {
         }
     }
 
-    fn fill(&self, land: &mut Land, dots: &[Dot]) {
+    pub(super) fn fill(&self, land: &mut Land, dots: &[Dot]) {
         self.sweep(dots, 5.0, |x, y| land.set(x, y, GROUND));
     }
 
-    fn open(&self, land: &mut Land, dots: &[Dot]) {
+    pub(super) fn open(&self, land: &mut Land, dots: &[Dot]) {
         self.sweep(dots, 5.0, |x, y| land.set(x, y, 0));
     }
 
     /// Galeria por dentro da terra, com o fundo à vista.
-    fn burrow(&self, land: &mut Land, dots: &[Dot]) {
+    pub(super) fn burrow(&self, land: &mut Land, dots: &[Dot]) {
         self.sweep(dots, 2.0, |x, y| {
             if land.mat(x, y) == GROUND {
                 land.set(x, y, BACK);
@@ -76,7 +84,7 @@ impl Brush<'_> {
     }
 
     /// Morros que passam pelos pontos (x, altura contada de baixo). O primeiro é praia; o último, só se `cut`.
-    fn skyline(&self, land: &mut Land, knots: &[(i32, i32)], cut: bool, d: &Dice) {
+    pub(super) fn skyline(&self, land: &mut Land, knots: &[(i32, i32)], cut: bool, d: &Dice) {
         let (first, last) = (knots[0].0, knots[knots.len() - 1].0);
         for x in first..=last {
             let i = knots.windows(2).position(|k| x <= k[1].0).unwrap_or(0);
@@ -84,14 +92,14 @@ impl Brush<'_> {
             let t = (x - a.0) as f32 / (b.0 - a.0).max(1) as f32;
             let t = t * t * (3.0 - 2.0 * t);
             let tall = a.1 as f32 + (b.1 - a.1) as f32 * t + 5.0 * d.wave(x as f32, 37.0, 50) + 2.0 * d.wave(x as f32, 13.0, 51);
-            let shore = clamp((x - first).min(if cut { last - x } else { W }) as f32 / 14.0, 0.0, 1.0).sqrt();
+            let shore = clamp((x - first).min(if cut { last - x } else { self.w }) as f32 / 14.0, 0.0, 1.0).sqrt();
             let tall = ((tall * shore) as i32).max(8);
-            land.rect(self.x(x), H - tall, 1, tall, GROUND);
+            land.rect(self.x(x), self.h - tall, 1, tall, GROUND);
         }
     }
 
     /// Passarela de `a` até `b`. Perto de uma encosta ela acaba antes, para quem sobe por baixo passar.
-    fn beam(&self, land: &mut Land, a: (i32, i32), b: (i32, i32), rope: bool) {
+    pub(super) fn beam(&self, land: &mut Land, a: (i32, i32), b: (i32, i32), rope: bool) {
         const HEAD: i32 = 22;
         let n = (b.0 - a.0).abs().max(1);
         let cells: Vec<(i32, i32)> = (0..=n)
@@ -121,8 +129,8 @@ impl Brush<'_> {
     }
 
     /// O chão da coluna `x` (já espelhada) de `from` para baixo.
-    fn floor(&self, land: &Land, x: i32, from: i32) -> Option<i32> {
-        (from.max(1)..H - SEA - 4).find(|&y| land.at(x, y) && !land.at(x, y - 1))
+    pub(super) fn floor(&self, land: &Land, x: i32, from: i32) -> Option<i32> {
+        (from.max(1)..land.h - SEA - 4).find(|&y| land.at(x, y) && !land.at(x, y - 1))
     }
 }
 
@@ -223,8 +231,8 @@ fn wave(land: &mut Land, d: &mut Dice, b: Brush, h: &Half) -> i32 {
 }
 
 pub fn isles(land: &mut Land, d: &mut Dice) {
-    let rough = rough(d);
-    let b = Brush { rough: &rough, flip: d.rng.chance(0.5) };
+    let rough = rough(land, d);
+    let b = Brush::new(land, &rough, d.rng.chance(0.5));
     let channel = d.rng.chance(0.5);
     let mid = 480 + d.int(-34, 34);
     let dip = (!channel).then(|| d.int(78, 98));
@@ -239,7 +247,7 @@ pub fn isles(land: &mut Land, d: &mut Dice) {
         ends.push(b.x(x));
     }
     ends.sort();
-    let whole = Brush { rough: &rough, flip: false };
+    let whole = Brush::new(land, &rough, false);
     if let [Some(l), Some(r)] = [ends[0], ends[1]].map(|x| whole.floor(land, x, 40).map(|y| (x, y))) {
         whole.beam(land, l, r, true);
     }
@@ -306,8 +314,8 @@ fn furnish(land: &mut Land, d: &mut Dice) {
 
 pub fn cave(land: &mut Land, d: &mut Dice) {
     land.rect(0, 0, W, H, GROUND);
-    let rough = rough(d);
-    let b = Brush { rough: &rough, flip: d.rng.chance(0.5) };
+    let rough = rough(land, d);
+    let b = Brush::new(land, &rough, d.rng.chance(0.5));
     let wings: [fn(&mut Land, &mut Dice, Brush); 4] = [ring, slope, snake, terrace];
     let (l, r) = (d.int(0, 3), d.int(1, 3));
     wings[l as usize](land, d, b);
@@ -477,20 +485,21 @@ fn props(land: &mut Land, d: &mut Dice, b: Brush, at: &[(i32, i32)]) {
 
 /// O barro que não está preso a nada: pedacinhos que sobraram do pincel viram ar.
 pub fn tidy(land: &mut Land) {
-    let mut seen = vec![false; (W * H) as usize];
-    for i in 0..W * H {
+    let (w, h) = (land.w, land.h);
+    let mut seen = vec![false; (w * h) as usize];
+    for i in 0..w * h {
         let mut todo = vec![i];
         let mut all = Vec::new();
         while let Some(k) = todo.pop() {
-            let (x, y) = (k % W, k / W);
+            let (x, y) = (k % w, k / w);
             if solid(land.mat(x, y)) && !std::mem::replace(&mut seen[k as usize], true) {
                 all.push(k);
                 let near = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
-                todo.extend(near.iter().filter(|n| (0..W).contains(&n.0) && (0..H).contains(&n.1)).map(|n| n.1 * W + n.0));
+                todo.extend(near.iter().filter(|n| (0..w).contains(&n.0) && (0..h).contains(&n.1)).map(|n| n.1 * w + n.0));
             }
         }
-        if all.len() < 1800 && all.iter().all(|k| land.mat(k % W, k / W) == GROUND) {
-            all.iter().for_each(|k| land.set(k % W, k / W, 0));
+        if all.len() < 1800 && all.iter().all(|k| land.mat(k % w, k / w) == GROUND) {
+            all.iter().for_each(|k| land.set(k % w, k / w, 0));
         }
     }
 }

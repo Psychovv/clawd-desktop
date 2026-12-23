@@ -129,6 +129,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
                 Fx::Trace => (8, 0),
                 Fx::Heal(n) => (9, n),
                 Fx::Block(n) => (10, n),
+                Fx::Gush => (11, 0),
             };
             json!([kind, e.x as i32, e.y as i32, ago(e.at), n])
         })
@@ -235,7 +236,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let mut effects = Vec::new();
     for e in list(v, "e")?.iter().take(EFFECTS) {
         let e = Nums(e.as_array()?);
-        let fx = match e.u(0, 10)? {
+        let fx = match e.u(0, 11)? {
             0 => Fx::Boom { r: e.f(4, 1.0, 40.0)? },
             1 => Fx::Splash,
             2 => Fx::Damage(e.u(4, 999)? as i32),
@@ -245,6 +246,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             7 => Fx::Dust,
             8 => Fx::Trace,
             9 => Fx::Heal(e.u(4, 999)? as i32),
+            11 => Fx::Gush,
             10 => Fx::Block(e.u(4, 999)? as i32),
             _ => Fx::Got(loot_from(e.u(4, 255)?)),
         };

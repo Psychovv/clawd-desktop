@@ -50,7 +50,7 @@ fn pitch(map: Map) -> &'static str {
         Map::Moon => "Pulo de astronauta. E não acerte o foguete.",
         Map::Cheese => "Fatias furadas, com túneis por dentro.",
         Map::Office => "A impressora cospe papel que serve de degrau.",
-        Map::Volcano => "Entra em erupção a cada 5 vezes.",
+        Map::Volcano => "Enorme. O vapor joga quem pula nele.",
         Map::Desktop => "Suas janelas viram o campo de batalha.",
     }
 }

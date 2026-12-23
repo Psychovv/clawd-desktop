@@ -87,6 +87,7 @@ pub const JET_FUEL: f32 = 3.2;
 /// Quantas batidas a estátua dá antes de sumir.
 const STATUE_HITS: u8 = 9;
 /// Minas e barris por mapa.
+/// (num mapa de tamanho comum; nos maiores, mais)
 const MINES: usize = 4;
 const BARRELS: usize = 4;
 /// A mina apita antes de explodir.
@@ -491,6 +492,8 @@ pub enum Fx {
     Dust,
     /// Tiro de espingarda, que acabou ali.
     Trace,
+    /// O respiro jogou alguém para o alto.
+    Gush,
     /// O escudo segurou isto.
     Block(i32),
     /// Vida que voltou (o vampiro).
@@ -731,8 +734,10 @@ impl War {
     /// Espalha as minas e os barris, longe de quem acabou de nascer.
     fn scatter(&mut self) {
         let w = self.world.land.w as f32;
-        for i in 0..MINES + BARRELS {
-            let thing = if i < MINES { Thing::Mine } else { Thing::Barrel };
+        let more = (self.world.land.w / 480 - 2).max(0) as usize;
+        let mines = MINES + more;
+        for i in 0..mines + BARRELS + more {
+            let thing = if i < mines { Thing::Mine } else { Thing::Barrel };
             for _ in 0..30 {
                 let x = (w * (0.05 + 0.9 * self.rng.next())).round();
                 let tops = self.standing(x);
@@ -1390,7 +1395,7 @@ impl War {
         if crash > 100.0 {
             self.effect(Fx::Dust, x, y);
         }
-        if crash > SAFE_FALL {
+        if crash > SAFE_FALL && !(i == self.active && self.gait.soft) {
             self.hurt(i, ((crash - SAFE_FALL) / 6.0).ceil() as i32);
         }
         if self.world.outside(x, y - 5.0) {
@@ -3634,7 +3639,42 @@ mod tests {
         assert_eq!((war.fighters[0].alive, war.fighters[0].y), (true, was as f32 - 30.0));
     }
 
-    /// O robô atravessa um buraco de corda quando não tem tiro bom.
+    /// Pular num respiro joga bem mais alto que um pulo, sem machucar na volta; e serve de novo na outra vez.
+    #[test]
+    fn steam_throws_you_up_and_the_fall_is_free() {
+        for seed in 0..12 {
+            let mut war = War::new(Map::Volcano, seed);
+            let springs: Vec<_> = war.world.land.spots.iter().filter(|s| s.0 == warmap::Spot::Spring).copied().collect();
+            assert!(springs.len() >= 3, "{seed}: {springs:?}");
+            for p in springs {
+                war.props.clear();
+                let me = war.active;
+                war.phase = Phase::Turn { until: war.now + 60_000 };
+                let f = &mut war.fighters[me];
+                (f.x, f.y, f.vx, f.vy, f.hp, f.grounded) = (p.1 as f32, p.2 as f32, 0.0, 0.0, 100, false);
+                (0..60).for_each(|_| war.step(Input::default()));
+                assert_eq!(war.pad(war.acting()).map(|s| (s.1, s.2)), Some((p.1, p.2)), "{seed} {p:?} {:?}", (war.acting().x, war.acting().y));
+                // para um dos lados, pelo menos, o caminho é livre
+                let rise = [-1.0, 1.0].map(|dir| {
+                    let mut war = war.clone();
+                    war.fighters[me].dir = dir;
+                    let (from, mut top) = (war.acting().y, f32::MAX);
+                    war.step(Input { jump: true, ..Input::default() });
+                    for _ in 0..500 {
+                        war.step(Input::default());
+                        top = top.min(war.fighters[me].y);
+                        if war.fighters[me].grounded || !war.fighters[me].alive {
+                            break;
+                        }
+                    }
+                    assert!(war.fighters[me].hp == 100 || !war.fighters[me].alive, "{seed} {p:?}: {}", war.fighters[me].hp);
+                    from - top
+                });
+                assert!(rise[0].max(rise[1]) > 100.0, "{seed} {p:?}: subiu {rise:?}");
+            }
+        }
+    }
+
     #[test]
     fn stunts_are_only_done_when_they_pay_off() {
         let play = |seed: u64| {

@@ -175,9 +175,8 @@ const MENU_FOOT: i32 = 17;
 
 /// Tamanhos da janela: quanto do mapa aparece (em pixels do sprite).
 pub const SIZES: [(i32, i32); 3] = [(240, 136), (310, 180), (430, 246)];
-/// O menor e o maior pedaço do mapa que a janela mostra: cabem as armas, e nunca passa do mapa.
+/// O menor pedaço do mapa que a janela mostra: cabem as armas. (O maior é o mapa: `Cam::most`.)
 const VIEW_MIN: (i32, i32) = (240, 110);
-const VIEW_MAX: (i32, i32) = (warmap::W, warmap::H + SKY_ROOM);
 /// Quanto de céu dá para ver em cima do mapa.
 const SKY_ROOM: i32 = 40;
 /// As duas barras, em pixels do sprite.
@@ -194,6 +193,8 @@ pub struct Cam {
     pub s: i32,
     pub vw: i32,
     pub vh: i32,
+    /// Tamanho do mapa.
+    land: (i32, i32),
     x: f32,
     y: f32,
     /// Quanto dá para descer além do fundo do mapa (na vitrine do painel, que tem botões embaixo).
@@ -222,37 +223,42 @@ pub enum Spot {
 }
 
 impl Cam {
-    /// `size`: posição em `SIZES`; `s`: pixels de tela por pixel do sprite.
-    pub fn new(size: usize, s: i32) -> Cam {
+    /// Num mapa de tamanho `land`. `size`: posição em `SIZES`; `s`: pixels de tela por pixel do sprite.
+    pub fn new(land: (i32, i32), size: usize, s: i32) -> Cam {
         let (vw, vh) = SIZES[size.min(SIZES.len() - 1)];
-        Cam { s, vw, vh, x: (warmap::W - vw) as f32 / 2.0, y: 60.0, under: 0, free: false }
+        Cam { s, vw, vh, land, x: (land.0 - vw) as f32 / 2.0, y: 60.0, under: 0, free: false }
     }
 
     /// A janela que melhor preenche `w` × `h` pixels com esta escala.
-    pub fn fit(s: i32, w: i32, h: i32) -> Cam {
-        let mut cam = Cam::new(0, s);
+    pub fn fit(land: (i32, i32), s: i32, w: i32, h: i32) -> Cam {
+        let mut cam = Cam::new(land, 0, s);
         cam.resize(w, h);
         cam
     }
 
+    /// O maior pedaço que a janela mostra: o mapa todo e o céu.
+    fn most(&self) -> (i32, i32) {
+        (self.land.0, self.land.1 + SKY_ROOM)
+    }
+
     /// Muda o tamanho da janela para caber em `w` × `h` pixels; aparece mais (ou menos) mapa.
     pub fn resize(&mut self, w: i32, h: i32) {
-        self.vw = (w / self.s).clamp(VIEW_MIN.0, VIEW_MAX.0);
-        self.vh = (h / self.s - TOP_BAR - LOW_BAR).clamp(VIEW_MIN.1, VIEW_MAX.1);
+        self.vw = (w / self.s).clamp(VIEW_MIN.0, self.most().0);
+        self.vh = (h / self.s - TOP_BAR - LOW_BAR).clamp(VIEW_MIN.1, self.most().1);
         self.place(self.x, self.y);
     }
 
     /// A menor escala em que o mapa enche uma janela de `w` × `h`, sem baixar da de agora.
     pub fn fill(&self, w: i32, h: i32) -> Cam {
-        let s = (self.s..=*ZOOMS.end()).find(|s| w / s <= VIEW_MAX.0).unwrap_or(*ZOOMS.end());
-        Cam::fit(s, w, h)
+        let s = (self.s..=*ZOOMS.end()).find(|s| w / s <= self.most().0).unwrap_or(*ZOOMS.end());
+        Cam::fit(self.land, s, w, h)
     }
 
     /// Aproxima ou afasta uma janela de `w` × `h` pixels; o ponto do mapa em (x, y) fica onde está.
     /// `false`: já está no limite.
     pub fn zoom(&mut self, closer: bool, (w, h): (i32, i32), (x, y): (i32, i32)) -> bool {
         let s = if closer { self.s + 1 } else { self.s - 1 };
-        let whole = (self.vw, self.vh) == VIEW_MAX;
+        let whole = (self.vw, self.vh) == self.most();
         let tight = w / s.max(1) < VIEW_MIN.0 || h / s.max(1) < VIEW_MIN.1 + TOP_BAR + LOW_BAR;
         if !ZOOMS.contains(&s) || (closer && tight) || (!closer && whole) {
             return false;
@@ -290,8 +296,8 @@ impl Cam {
     }
 
     fn place(&mut self, x: f32, y: f32) {
-        self.x = x.clamp(0.0, (warmap::W - self.vw) as f32);
-        self.y = y.clamp(-SKY_ROOM as f32, (warmap::H + self.under - self.vh) as f32);
+        self.x = x.clamp(0.0, (self.land.0 - self.vw) as f32);
+        self.y = y.clamp(-SKY_ROOM as f32, (self.land.1 + self.under - self.vh) as f32);
     }
 
     /// Onde a ação está: o tiro, a explosão, quem caiu ou quem joga.
@@ -354,8 +360,9 @@ impl Cam {
 
     /// Canto de cima/esquerdo e tamanho do minimapa, em pixels.
     fn mini(&self) -> (i32, i32, i32, i32) {
-        let w = 60 * self.s;
-        let h = w * warmap::H / warmap::W;
+        // (mapa maior, minimapa um pouco maior)
+        let w = (60 + (self.land.0 - warmap::W).max(0) / 40) * self.s;
+        let h = w * self.land.1 / self.land.0;
         (self.vw * self.s - w - 3 * self.s, self.top() + 3 * self.s, w, h)
     }
 
@@ -413,7 +420,7 @@ impl Cam {
         }
         let (mx, my, mw, mh) = self.mini();
         if (mx..mx + mw).contains(&x) && (my..my + mh).contains(&y) {
-            return Spot::Mini((x - mx) as f32 * warmap::W as f32 / mw as f32, (y - my) as f32 * warmap::H as f32 / mh as f32);
+            return Spot::Mini((x - mx) as f32 * self.land.0 as f32 / mw as f32, (y - my) as f32 * self.land.1 as f32 / mh as f32);
         }
         let (x, y) = self.world(x, y);
         Spot::Field(x, y)
@@ -618,6 +625,7 @@ impl Field {
         self.scene.draw(c, &self.land, war, cam, &self.juice.lights(war));
         (c.ox, c.oy) = (cx * s, cy * s - cam.top());
         frozen(c, war, s, text);
+        pads(c, war, s);
         self.juice.graves(c, war, info.sides, s);
         for p in &war.props {
             prop_at(c, war, p, s);
@@ -663,7 +671,7 @@ impl Field {
         c.fill(x - 1, y - 1, x + w + 1, y + h + 1, PANEL_EDGE);
         c.fill(x, y, x + w, y + h, 0xff000000 | (theme(war.map).sky[0] & 0xffffff));
         c.draw_over(&self.mini, x, y);
-        let at = |mx: f32, my: f32| (x + (mx * w as f32 / warmap::W as f32) as i32, y + (my * h as f32 / warmap::H as f32) as i32);
+        let at = |mx: f32, my: f32| (x + (mx * w as f32 / cam.land.0 as f32) as i32, y + (my * h as f32 / cam.land.1 as f32) as i32);
         let (_, sy) = at(0.0, war.world.sea);
         c.fill(x, sy.max(y), x + w, y + h, theme(war.map).sea);
         for k in &war.crates {
@@ -702,6 +710,25 @@ fn cell(land: &Land, th: &Theme, x: i32, y: i32) -> u32 {
     }
     if m > warmap::BACK {
         return warmap::COLORS[(m as usize).min(warmap::COLORS.len() - 1)];
+    }
+    if m == warmap::MAGMA {
+        // acesa no meio, escura encostada na pedra
+        let deep = [2, 4, 7].iter().filter(|d| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|(dx, dy)| matches!(land.mat(x + dx * **d, y + dy * **d), warmap::MAGMA | 0))).count();
+        let color = [0xffa8321a, 0xffe8641e, 0xffffa13d, 0xffffd34d][deep];
+        return if speck(x / 2, y / 2) % 7 == 0 { mix(color, 0xffa8321a, 0.35) } else { color };
+    }
+    if m == warmap::ICE {
+        // claro na borda de cima, com riscos de luz na diagonal
+        let color = if !land.at(x, y - 1) || !land.at(x - 1, y) {
+            0xfff2fbff
+        } else if (x + y).rem_euclid(17) < 2 && speck(x / 5, y / 5) % 3 > 0 {
+            0xffd8f1fc
+        } else if !land.at(x + 1, y) || !land.at(x, y + 1) {
+            0xff6fb0d6
+        } else {
+            warmap::COLORS[warmap::ICE as usize]
+        };
+        return color;
     }
     if m != warmap::GROUND {
         // objetos: a cor do material, com a borda de baixo mais escura
@@ -806,6 +833,75 @@ fn px(v: f32, s: i32) -> i32 {
 fn dot(c: &mut Canvas, x: f32, y: f32, size: f32, color: u32, s: i32) {
     let h = size / 2.0;
     c.fill(px(x - h, s), px(y - h, s), px(x + h, s), px(y + h, s), color);
+}
+
+/// Cor do que sai dos respiros do mapa.
+fn steam(map: Map) -> u32 {
+    match map {
+        Map::Volcano => 0xffe3c2,
+        Map::Cheese => 0xf4e2a0,
+        _ => 0xe6f6ff,
+    }
+}
+
+/// Os respiros, as ratoeiras e as bocas do buraco de minhoca. Quem está em cima vê a seta de pular.
+fn pads(c: &mut Canvas, war: &War, s: i32) {
+    let under = war.pad(war.acting());
+    for p in &war.world.land.spots {
+        let (x, y) = (p.1 as f32, p.2 as f32);
+        if !matches!(p.0, warmap::Spot::Spring | warmap::Spot::Portal) || !war.pad_works(p) {
+            continue;
+        }
+        let t = war.now as f32 / 1000.0;
+        match (p.0, war.map) {
+            (warmap::Spot::Portal, _) => {
+                // um anel girando, com o fundo escuro
+                for dy in -8i32..=8 {
+                    let half = ((64 - dy * dy).max(0) as f32).sqrt() * 0.62;
+                    dot_row(c, x, y - 8.0 + dy as f32, half, 0xe0140a2e, s);
+                }
+                for i in 0..22 {
+                    let a = i as f32 * std::f32::consts::TAU / 22.0 + t * 2.4;
+                    let color = [0xff7dd3fc, 0xffa78bfa, 0xffe879f9][i % 3];
+                    dot(c, x + a.cos() * 5.4, y - 8.0 + a.sin() * 8.4, 1.8, color, s);
+                    dot(c, x + (a * 2.0).cos() * 2.4, y - 8.0 + (a * 2.0).sin() * 4.2, 1.0, color & 0xffffff | 0x90000000, s);
+                }
+            }
+            (_, Map::Cheese) => {
+                // ratoeira armada
+                dot_row(c, x, y - 1.0, 9.0, 0xff9a6a3a, s);
+                dot_row(c, x, y - 2.0, 9.0, 0xffc79255, s);
+                for i in 0..5 {
+                    dot(c, x - 7.0 + i as f32 * 1.4, y - 3.5 - i as f32 * 0.4, 1.4, 0xffcbd5e1, s);
+                }
+                dot(c, x + 5.0, y - 3.5, 2.4, 0xfff5c542, s);
+                dot(c, x, y - 3.5, 2.0, 0xff94a3b8, s);
+            }
+            (_, map) => {
+                // a boca do respiro e o vapor subindo
+                dot_row(c, x, y - 1.0, 6.0, mix(theme(map).top[0], 0xff000000, 0.45), s);
+                dot_row(c, x, y - 2.0, 4.0, 0xff120c10, s);
+                for i in 0..7 {
+                    let k = (t * 0.55 + i as f32 / 7.0).fract();
+                    let sway = (t * 2.0 + i as f32 * 1.9).sin() * (1.0 + 4.0 * k);
+                    dot(c, x + sway, y - 3.0 - 24.0 * k, 1.6 + 3.0 * k, (((1.0 - k) * 215.0) as u32) << 24 | steam(map), s);
+                }
+            }
+        }
+        if under.is_some_and(|u| (u.1, u.2) == (p.1, p.2)) && matches!(war.phase, Phase::Turn { .. }) {
+            let up = y - 33.0 - (t * 6.0).sin().abs() * 3.0;
+            for i in 0..4 {
+                dot_row(c, x, up + i as f32, 0.5 + i as f32, 0xfffff3a0, s);
+            }
+            dot_row(c, x, up + 4.0, 1.0, 0xfffff3a0, s);
+            dot_row(c, x, up + 5.0, 1.0, 0xfffff3a0, s);
+        }
+    }
+}
+
+/// Uma linha deitada, com `x` no meio.
+fn dot_row(c: &mut Canvas, x: f32, y: f32, half: f32, color: u32, s: i32) {
+    c.fill(px(x - half, s), px(y, s), px(x + half, s), px(y + 1.0, s), color);
 }
 
 /// Bola "de pixel": linhas do tamanho de um pixel do sprite.
@@ -1291,6 +1387,15 @@ fn effects(c: &mut Canvas, war: &War, calm: bool, s: i32, text: &mut impl TextRa
                 for i in 0..10 {
                     let n = speck(i, e.at as i32);
                     dot(c, e.x + (n % 15) as f32 - 7.0, e.y - (n / 16 % 12) as f32 - 16.0 * k, 2.0 - k, a << 24 | 0x7dd3fc, s);
+                }
+            }
+            Fx::Gush => {
+                // o jato de vapor (ou a mola da ratoeira)
+                let a = ((1.0 - k) * 210.0) as u32;
+                for i in 0..26 {
+                    let n = speck(i, e.at as i32);
+                    let up = (n % 64) as f32 * (0.4 + k);
+                    dot(c, e.x + ((n / 64 % 11) as f32 - 5.0) * (0.5 + up / 40.0), e.y - up, 3.0 - 1.6 * k, a << 24 | steam(war.map), s);
                 }
             }
             Fx::Plane => {
@@ -1914,6 +2019,8 @@ mod tests {
         }
     }
 
+    const LAND: (i32, i32) = (warmap::W, warmap::H);
+
     fn sides() -> [Side; 2] {
         let side = |name: &str, color, kind| Side { name: name.into(), color, kind, skin: Skin::None };
         [side("Você", sprite::ORANGE, Kind::Clawd), side("Computador", sprite::PALETTE[0], Kind::Cat)]
@@ -1928,7 +2035,7 @@ mod tests {
     fn draws_a_whole_war_in_every_map() {
         for (n, map) in MAPS.into_iter().enumerate() {
             let mut war = War::new(map, 5);
-            let mut cam = Cam::new(n % 3, 1);
+            let mut cam = Cam::new(map.size(), n % 3, 1);
             let mut field = Field::new(&war, &cam);
             let mut bot = Bot::new(Level::Normal, 5);
             let (mut c, mut small) = (Canvas::new(1, 1), Canvas::new(1, 1));
@@ -1958,7 +2065,7 @@ mod tests {
     #[test]
     fn the_camera_follows_the_shot_and_your_drag_wins_on_the_turn() {
         let mut war = War::new(Map::Isles, 2);
-        let mut cam = Cam::new(0, 2);
+        let mut cam = Cam::new(LAND, 0, 2);
         for _ in 0..80 {
             cam.follow(&war);
         }
@@ -1978,7 +2085,7 @@ mod tests {
     #[test]
     fn clicks_land_on_the_right_thing() {
         for size in 0..SIZES.len() {
-            let cam = Cam::new(size, 2);
+            let cam = Cam::new(LAND, size, 2);
             let (w, h) = cam.size();
             assert_eq!(cam.hit(20, 5), Spot::Bar);
             assert_eq!((cam.hit(w - 6, 8), cam.hit(w - 36, 8), cam.hit(w - 60, 8)), (Spot::Close, Spot::Fold, Spot::Volume));
@@ -1995,17 +2102,17 @@ mod tests {
 
     #[test]
     fn the_window_stretches_and_never_leaves_the_map() {
-        let mut cam = Cam::new(1, 2);
-        for (w, h) in [(10, 10), (700, 500), (1501, 733), (9000, 9000)] {
+        for (land, w, h) in [LAND, (1600, 520)].into_iter().flat_map(|land| [(10, 10), (700, 500), (1501, 733), (9000, 9000)].map(|(w, h)| (land, w, h))) {
+            let mut cam = Cam::new(land, 1, 2);
             cam.resize(w, h);
             let (gw, gh) = cam.size();
             // no pedido, a menos de um pixel do sprite, ou no limite
-            assert!((0..2).contains(&(w - gw)) || cam.vw == VIEW_MIN.0 || cam.vw == VIEW_MAX.0);
-            assert!((0..2).contains(&(h - gh)) || cam.vh == VIEW_MIN.1 || cam.vh == VIEW_MAX.1);
+            assert!((0..2).contains(&(w - gw)) || cam.vw == VIEW_MIN.0 || cam.vw == cam.most().0);
+            assert!((0..2).contains(&(h - gh)) || cam.vh == VIEW_MIN.1 || cam.vh == cam.most().1);
             for (x, y) in [(-1e4, -1e4), (1e4, 1e4)] {
                 cam.look(x, y);
                 let ((x0, y0), (x1, y1)) = (cam.world(0, cam.top()), cam.world(gw, cam.top() + cam.vh * cam.s));
-                assert!(x0 >= 0.0 && x1 <= warmap::W as f32 && y0 >= -SKY_ROOM as f32 && y1 <= warmap::H as f32);
+                assert!(x0 >= 0.0 && x1 <= land.0 as f32 && y0 >= -SKY_ROOM as f32 && y1 <= land.1 as f32);
             }
         }
     }
@@ -2013,7 +2120,7 @@ mod tests {
     #[test]
     fn every_edge_and_corner_can_be_grabbed() {
         for s in 1..=8 {
-            let cam = Cam::fit(s, 300 * s, 180 * s);
+            let cam = Cam::fit(LAND, s, 300 * s, 180 * s);
             let (w, h) = cam.size();
             for (x, dx) in [(0, -1), (w / 2, 0), (w - 1, 1)] {
                 for (y, dy) in [(0, -1), (h / 2, 0), (h - 1, 1)] {
@@ -2027,7 +2134,7 @@ mod tests {
     #[test]
     fn zoom_keeps_the_window_and_the_point_under_the_mouse() {
         let want = (1200, 800);
-        let mut cam = Cam::fit(2, want.0, want.1);
+        let mut cam = Cam::fit(LAND, 2, want.0, want.1);
         cam.look(480.0, 200.0);
         let mouse = (500, 300);
         let before = cam.world(mouse.0, mouse.1);
@@ -2041,7 +2148,7 @@ mod tests {
         assert_eq!(cam.s, 2);
         // monitores comuns: enche a largura sem passar do mapa
         for (w, h) in [(1366, 728), (1920, 1040), (2560, 1400), (3840, 2100)] {
-            let full = Cam::new(1, 2).fill(w, h);
+            let full = Cam::new(LAND, 1, 2).fill(w, h);
             assert!(w - full.size().0 < full.s && full.size().1 <= h, "{w}: {:?}", full.size());
         }
     }
@@ -2054,11 +2161,11 @@ mod tests {
             war.step(crate::war::Input::default());
         }
         let sides = sides();
-        let (mut cam, mut c) = (Cam::new(0, 2), Canvas::new(1, 1));
+        let (mut cam, mut c) = (Cam::new(LAND, 0, 2), Canvas::new(1, 1));
         let mut field = Field::new(&war, &cam);
         for i in 0..120u64 {
             war.step(crate::war::Input { jump: matches!(i, 0 | 6), ..Default::default() });
-            cam = if i % 2 == 0 { Cam::fit(2 + i as i32 % 3, 500 + 17 * i as i32, 300 + 11 * i as i32) } else { cam };
+            cam = if i % 2 == 0 { Cam::fit(LAND, 2 + i as i32 % 3, 500 + 17 * i as i32, 300 + 11 * i as i32) } else { cam };
             field.rescale(&war, &cam);
             cam.follow(&war);
             field.draw(&mut c, &war, &info(&sides), &cam, &mut Blocks);
@@ -2079,7 +2186,7 @@ mod tests {
                 let mut war = War::new(map, 5);
                 war.world.sea -= 90.0;
                 war.sea_goal = war.world.sea;
-                let mut cam = Cam::fit(s, w, h);
+                let mut cam = Cam::fit(map.size(), s, w, h);
                 let mut field = Field::new(&war, &cam);
                 let mut c = Canvas::new(1, 1);
                 let mut times: Vec<f32> = (0..40)
@@ -2102,7 +2209,7 @@ mod tests {
     fn the_weapon_menu_fits_and_every_weapon_is_clickable() {
         for size in 0..SIZES.len() {
             for s in 1..4 {
-                let cam = Cam::new(size, s);
+                let cam = Cam::new(LAND, size, s);
                 let (x, y, w, h) = cam.menu();
                 assert!(x >= 0 && y >= cam.top() && x + w <= cam.size().0 && y + h <= cam.size().1 - 14 * s, "{size} {s}");
                 for (i, k) in WEAPONS.into_iter().enumerate() {
@@ -2120,7 +2227,7 @@ mod tests {
         let sides = sides();
         let run = |calm: bool| {
             let mut war = War::new(Map::Isles, 5);
-            let cam = Cam::new(1, 1);
+            let cam = Cam::new(LAND, 1, 1);
             let mut field = Field::new(&war, &cam);
             let mut c = Canvas::new(1, 1);
             let info = Info { calm, ..info(&sides) };
@@ -2173,7 +2280,7 @@ mod tests {
     #[test]
     fn repainting_only_the_hole_matches_repainting_everything() {
         let mut war = War::new(Map::Office, 9);
-        let cam = Cam::new(0, 2);
+        let cam = Cam::new(LAND, 0, 2);
         let mut field = Field::new(&war, &cam);
         let mut bot = Bot::new(Level::Hard, 9);
         while war.turn < 8 && !matches!(war.phase, Phase::Over { .. }) {

@@ -50,8 +50,17 @@ pub(super) struct Gait {
     front: Option<(u64, f32, f32)>,
     /// Saiu do chão pulando.
     hopped: bool,
+    /// O vapor jogou: a queda não machuca.
+    pub(super) soft: bool,
     /// Última vez que ele se mexeu na fuga.
     moved_at: u64,
+}
+
+impl Gait {
+    /// Saiu do chão levado por alguma coisa do mapa. `soft`: a queda não machuca.
+    pub(super) fn launched(now: u64, soft: bool) -> Gait {
+        Gait { hopped: true, soft, moved_at: now, ..Gait::default() }
+    }
 }
 
 impl War {
@@ -136,7 +145,11 @@ impl War {
             self.gait.front = None;
             let early = self.gait.wish.take().filter(|w| now <= w.0 + EARLY_MS).map(|w| w.1);
             match ask.or(early) {
-                Some(hop) => self.leap(hop),
+                Some(hop) => {
+                    if !self.ride() {
+                        self.leap(hop);
+                    }
+                }
                 None => self.stroll(input),
             }
             return;

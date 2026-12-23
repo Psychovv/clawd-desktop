@@ -238,17 +238,17 @@ impl App {
 
     /// Escala da janelinha: 2 pixels de tela por pixel do sprite, mais em telas com zoom, sempre
     /// cabendo no monitor.
-    pub(super) fn war_cam(&self, size: u8) -> field::Cam {
+    pub(super) fn war_cam(&self, land: (i32, i32), size: u8) -> field::Cam {
         let work = self.war_work();
         if size == system::WAR_CUSTOM {
             // o tamanho que você deixou, se couber neste monitor
             let [w, h, s] = self.cfg.war_view;
-            return field::Cam::fit(s, w.min(work.width() as i32), h.min(work.height() as i32));
+            return field::Cam::fit(land, s, w.min(work.width() as i32), h.min(work.height() as i32));
         }
         let zoom = system::dpi_scale(work.left + 50.0, work.top + 50.0);
         let mut s = ((2.0 * zoom).round() as i32).clamp(2, 6);
         loop {
-            let cam = field::Cam::new(size as usize, s);
+            let cam = field::Cam::new(land, size as usize, s);
             let (w, h) = cam.size();
             if s <= 1 || ((w as f32) < work.width() * 0.8 && (h as f32) < work.height() * 0.8) {
                 return cam;
@@ -268,7 +268,7 @@ impl App {
 
     pub(super) fn open_war(&mut self, game: War, bot: war::Bot, link: Option<WarLink>, me: usize, sides: [field::Side; 2], now: u64) -> bool {
         let Some(win) = WarWin::new(CLASS) else { return false };
-        let cam = self.war_cam(self.cfg.war_size);
+        let cam = self.war_cam(game.map.size(), self.cfg.war_size);
         let work = self.war_work();
         // no canto de baixo, à direita, ou onde você deixou da última vez
         let corner = self.war_corner(self.cfg.war_at.unwrap_or((work.right as i32 - 16, work.bottom as i32)), &cam);
@@ -324,7 +324,8 @@ impl App {
     pub(super) fn set_war_size(&mut self, size: u8) {
         self.cfg.war_size = size.min(2);
         self.cfg.save();
-        let cam = self.war_cam(self.cfg.war_size);
+        let Some(land) = self.war.as_ref().map(|w| w.game.map.size()) else { return };
+        let cam = self.war_cam(land, self.cfg.war_size);
         let Some(corner) = self.war.as_ref().map(|w| self.war_corner(w.corner, &cam)) else { return };
         if let Some(w) = self.war.as_mut() {
             w.cam = cam;
@@ -378,7 +379,7 @@ impl App {
         let Some(w) = self.war.as_mut() else { return };
         let mid = w.cam.world(cw / 2, ch / 2);
         if let Some((want, s, corner)) = w.before.take() {
-            w.cam = field::Cam::fit(s, want.0, want.1);
+            w.cam = field::Cam::fit(w.game.map.size(), s, want.0, want.1);
             (w.want, w.corner) = (want, corner);
         } else {
             w.before = Some((w.want, w.cam.s, w.corner));

@@ -6,6 +6,7 @@
 
 pub mod desk;
 mod mass;
+mod volcano;
 
 pub use desk::Pane;
 
@@ -13,7 +14,7 @@ use crate::geom::clamp;
 use crate::rng::Rng;
 use crate::warpath::Paths;
 
-/// Tamanho de todo mapa, em pixels do sprite (a janela mostra só um pedaço).
+/// O tamanho de mapa mais comum, em pixels do sprite (a janela mostra só um pedaço). Os outros: `Map::size`.
 pub const W: i32 = 960;
 pub const H: i32 = 360;
 
@@ -34,15 +35,18 @@ pub const BLUE: u8 = 9;
 pub const DESK: u8 = 10;
 /// Espeta quem encosta (os cactos).
 pub const THORN: u8 = 11;
+/// Lava endurecendo dentro da pedra (acesa no meio) e gelo.
+pub const MAGMA: u8 = 12;
+pub const ICE: u8 = 13;
 /// Daqui em diante é só desenho, não segura nada: o fundo das tocas (a cor é do tema), cipó e vela.
-pub const BACK: u8 = 12;
-pub const VINE: u8 = 13;
-pub const SAIL: u8 = 14;
+pub const BACK: u8 = 14;
+pub const VINE: u8 = 15;
+pub const SAIL: u8 = 16;
 /// O fundo das janelas.
-pub const PANE: u8 = 15;
+pub const PANE: u8 = 17;
 /// Cor de cada material (posição = número; os dois primeiros e o fundo não usam).
-pub const COLORS: [u32; 16] =
-    [0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a];
+pub const COLORS: [u32; 18] =
+    [0, 0, 0xff8b5e3c, 0xff3f9b4b, 0xff8b8fa3, 0xffb6bfcc, 0xfff1f0ea, 0xff2b2f3a, 0xffd9534f, 0xff4aa8e0, 0xffc79a63, 0xff4f9a4a, 0xffe8641e, 0xff9fd3ee, 0, 0xff5c7a3a, 0xffe9e4d4, 0xff27304a];
 
 /// Este material segura quem pisa?
 pub fn solid(m: u8) -> bool {
@@ -74,6 +78,10 @@ pub enum Spot {
     Boat,
     /// Pé de um cacto.
     Cactus,
+    /// Joga para o alto quem pula em cima: o respiro do vulcão, o gêiser, a ratoeira.
+    Spring,
+    /// Uma das duas bocas do buraco de minhoca (pular nela leva para a outra).
+    Portal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +125,14 @@ impl Map {
 
     pub fn from_code(n: u64) -> Option<Map> {
         PLACES.get(usize::try_from(n).ok()?).copied()
+    }
+
+    /// Largura e altura.
+    pub fn size(self) -> (i32, i32) {
+        match self {
+            Map::Volcano => (1600, 520),
+            _ => (W, H),
+        }
     }
 
     /// Quanto da gravidade normal.
@@ -394,7 +410,27 @@ fn grow(map: Map, seed: u64, panes: &[Pane]) -> Land {
     if let Some((x, sea)) = land.spot(Spot::Boat) {
         boat(&mut land, x, sea);
     }
+    clear_springs(&mut land);
     land
+}
+
+/// Ponte, degrau ou pedra em cima de um respiro: ele anda até onde o pulo sai livre. Sem lugar, some.
+fn clear_springs(land: &mut Land) {
+    let body = |land: &Land, x: i32, y: i32| (-5..=5).step_by(5).any(|dx| (-11..=0).step_by(4).any(|dy| land.at(x + dx, y + dy)));
+    // a subida é uma parábola: 125 pixels para cima enquanto anda 62 para o lado
+    let free = |land: &Land, x: i32, y: i32| [-1, 1].iter().filter(|dir| (0..=40).all(|t| !body(land, x + *dir * 62 * t / 40, y - 1 - 125 * t * (80 - t) / 1600))).count();
+    let place = |land: &Land, x: i32, y: i32| {
+        let near = (0..=22).flat_map(|k| [x + k * 4, x - k * 4]);
+        let on = |x: i32| (y - 50..y + 50).find(|&y| land.at(x, y) && !land.at(x, y - 1)).map(|y| (x, y));
+        let even = |x: i32, y: i32| [-6, 6].iter().all(|dx| (y - 6..=y + 6).any(|y| land.at(x + dx, y) && !land.at(x + dx, y - 1)));
+        let good = |both: usize| near.clone().filter_map(on).find(|&(x, y)| even(x, y) && free(land, x, y) >= both);
+        good(2).or_else(|| good(1))
+    };
+    let spots = std::mem::take(&mut land.spots);
+    land.spots = spots
+        .into_iter()
+        .filter_map(|(kind, x, y)| if kind == Spot::Spring { place(land, x, y).map(|(x, y)| (kind, x, y)) } else { Some((kind, x, y)) })
+        .collect();
 }
 
 /// O terreno sem as escadinhas nem o barco (é mais rápido, e na miniatura nem dá para ver).
@@ -418,7 +454,8 @@ fn cactus(land: &mut Land, x: i32, y: i32) {
 }
 
 fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
-    let mut land = Land::empty(W, H);
+    let (w, h) = map.size();
+    let mut land = Land::empty(w, h);
     let mut d = Dice { rng: Rng::new(seed ^ 0x3a9_u64.wrapping_mul(map.code() as u64 + 1)), salt: seed as u32 ^ (seed >> 32) as u32 };
     match map {
         Map::Isles => mass::isles(&mut land, &mut d),
@@ -428,10 +465,10 @@ fn raw(map: Map, seed: u64, panes: &[Pane]) -> Land {
         Map::Moon => moon(&mut land, &mut d),
         Map::Cheese => cheese(&mut land, &mut d),
         Map::Office => office(&mut land, &mut d),
-        Map::Volcano => volcano(&mut land, &mut d),
+        Map::Volcano => volcano::build(&mut land, &mut d),
         Map::Desktop => desk::build(&mut land, &mut d, panes),
     }
-    if matches!(map, Map::Isles | Map::Cave) {
+    if matches!(map, Map::Isles | Map::Cave | Map::Volcano) {
         mass::tidy(&mut land);
     }
     land
@@ -525,7 +562,7 @@ fn connect(land: &mut Land, map: Map) -> Paths {
     const GIVE_UP: usize = 4;
     // Pedaço mais estreito que isso não vale uma escada (no deserto, os terraços são curtos).
     let worth = if map == Map::Desert { 12 } else { 26 };
-    let paths = |land: &Land| Paths::new(land, H - SEA, map.gravity());
+    let paths = |land: &Land| Paths::new(land, land.h - SEA, map.gravity());
     let mut p = paths(land);
     let mut lost: Vec<(i32, i32)> = Vec::new();
     for _ in 0..TRIES {
@@ -534,7 +571,7 @@ fn connect(land: &mut Land, map: Map) -> Paths {
         }
         let far = |s: (i32, i32)| lost.iter().all(|l| (l.0 - s.0).abs() + (l.1 - s.1).abs() > 12);
         let wide = p.runs().into_iter().filter(|&(a, b)| p.spots[b].0 - p.spots[a].0 >= worth);
-        let Some((a, b)) = wide.into_iter().find(|&(a, b)| !p.free[a] && far(p.spots[a]) && p.spots[b].1 < H - SEA - 8) else { break };
+        let Some((a, b)) = wide.into_iter().find(|&(a, b)| !p.free[a] && far(p.spots[a]) && p.spots[b].1 < land.h - SEA - 8) else { break };
         let home: Vec<(i32, i32)> = p.spots.iter().zip(&p.free).filter(|(s, on)| **on && s.0 % 4 == 0).map(|(s, _)| *s).collect();
         // das duas pontas, a que está mais perto; e a outra, se essa não der
         let mut ends = [(p.spots[a], -1), (p.spots[b], 1)].map(|(e, out)| {
@@ -586,24 +623,24 @@ fn stairs(land: &mut Land, map: Map, from: (i32, i32), to: (i32, i32), out: i32)
 
 /// Morros com `gaps` canais de água; `tall(x)`: altura em pixels.
 fn hills(land: &mut Land, d: &mut Dice, gaps: i32, tall: impl Fn(&Dice, f32) -> f32) -> Vec<i32> {
-    let step = W / (gaps + 1);
+    let step = land.w / (gaps + 1);
     let cuts: Vec<i32> = (1..=gaps).map(|i| step * i + d.int(-step / 5, step / 5)).collect();
-    for x in 0..W {
-        let shore = cuts.iter().map(|g| (x - g).abs() - 11).min().unwrap_or(W).min(x - 24).min(W - 24 - x);
+    for x in 0..land.w {
+        let shore = cuts.iter().map(|g| (x - g).abs() - 11).min().unwrap_or(land.w).min(x - 24).min(land.w - 24 - x);
         if shore <= 0 {
             continue;
         }
         // a beirada é arredondada
         let t = tall(d, x as f32) * clamp(shore as f32 / 16.0, 0.0, 1.0).sqrt();
-        let top = H - (t as i32).max(16);
-        land.rect(x, top, 1, H - top, GROUND);
+        let top = land.h - (t as i32).max(16);
+        land.rect(x, top, 1, land.h - top, GROUND);
     }
     cuts
 }
 
 fn floating(land: &mut Land, d: &mut Dice, n: i32, (y0, y1): (i32, i32), m: u8) {
     for i in 0..n {
-        let cx = W * (2 * i + 1) / (2 * n) + d.int(-30, 30);
+        let cx = land.w * (2 * i + 1) / (2 * n) + d.int(-30, 30);
         let (cy, rx, ry) = (d.int(y0, y1), d.int(24, 46), d.int(9, 16));
         land.isle(cx, cy, rx, ry, m);
     }
@@ -613,18 +650,18 @@ fn floating(land: &mut Land, d: &mut Dice, n: i32, (y0, y1): (i32, i32), m: u8) 
 fn spots(land: &Land, d: &mut Dice, n: i32) -> Vec<(i32, i32)> {
     (0..n)
         .filter_map(|i| {
-            let x = 40 + (W - 80) * i / n + d.int(4, (W - 80) / n - 4);
+            let x = 40 + (land.w - 80) * i / n + d.int(4, (land.w - 80) / n - 4);
             land.top(x).map(|y| (x, y))
         })
-        .filter(|&(_, y)| y > 70 && y < H - 24)
+        .filter(|&(_, y)| y > 70 && y < land.h - 24)
         .collect()
 }
 
 /// Um lugar largo no chão de baixo, para as coisas grandes.
 fn wide_spot(land: &Land, d: &mut Dice, half: i32) -> Option<(i32, i32)> {
-    let low = |x: i32| (196..H - 24).find(|&y| land.at(x, y) && !land.at(x, y - 1));
+    let low = |x: i32| (196..land.h - 24).find(|&y| land.at(x, y) && !land.at(x, y - 1));
     (0..60).find_map(|_| {
-        let x = d.int(60 + half, W - 60 - half);
+        let x = d.int(60 + half, land.w - 60 - half);
         let (a, m, b) = (low(x - half)?, low(x)?, low(x + half)?);
         ((a - m).abs() < 14 && (b - m).abs() < 14).then_some((x, a.max(m).max(b)))
     })
@@ -650,7 +687,7 @@ fn snow(land: &mut Land, d: &mut Dice) {
         52.0 + 132.0 * ridge * ridge + 7.0 * d.wave(x, 34.0, 2)
     });
     // cavernas de gelo por baixo dos picos
-    for (a, b) in [(50, cuts[0] - 40), (cuts[0] + 40, cuts[1] - 40), (cuts[1] + 40, W - 50)] {
+    for (a, b) in [(50, cuts[0] - 40), (cuts[0] + 40, cuts[1] - 40), (cuts[1] + 40, land.w - 50)] {
         let (x, y) = summit(land, a, b);
         burrow(land, x, y + d.int(34, 46));
     }
@@ -717,10 +754,10 @@ fn desert(land: &mut Land, d: &mut Dice) {
         // terreno plano para a obra
         for i in -84..=84 {
             let slack = (i32::abs(i) - 70).max(0) * 3;
-            let top = land.top(x + i).unwrap_or(H).clamp(y - slack, y + slack);
-            if (24..W - 24).contains(&(x + i)) {
+            let top = land.top(x + i).unwrap_or(land.h).clamp(y - slack, y + slack);
+            if (24..land.w - 24).contains(&(x + i)) {
                 land.rect(x + i, y - 70, 1, top - y + 70, 0);
-                land.rect(x + i, top, 1, H - top, GROUND);
+                land.rect(x + i, top, 1, land.h - top, GROUND);
             }
         }
         // pirâmide com um corredor embaixo e outro em cima, que sai por um lado só
@@ -758,7 +795,7 @@ fn moon(land: &mut Land, d: &mut Dice) {
         land.rect(x - 16, y, 33, 4, METAL);
         land.spots.push((Spot::Rocket, x, y));
     }
-    let (a, b) = if d.rng.chance(0.5) { (60, 260) } else { (W - 260, W - 60) };
+    let (a, b) = if d.rng.chance(0.5) { (60, 260) } else { (land.w - 260, land.w - 60) };
     let (x, y) = summit(land, a, b);
     burrow(land, x, y + 32);
 }
@@ -770,8 +807,8 @@ fn cheese(land: &mut Land, d: &mut Dice) {
         let x0 = 30 + i * 232 + d.int(-6, 10);
         let slope = d.int(-34, 34);
         for x in 0..w {
-            let top = H - tall + slope * x / w;
-            land.rect(x0 + x, top, 1, H - top, GROUND);
+            let top = land.h - tall + slope * x / w;
+            land.rect(x0 + x, top, 1, land.h - top, GROUND);
         }
     }
     for i in 0..7 {
@@ -783,7 +820,7 @@ fn cheese(land: &mut Land, d: &mut Dice) {
         }
     }
     for _ in 0..40 {
-        let (x, y, r) = (d.int(20, W - 20), d.int(100, H - 30), d.int(4, 13));
+        let (x, y, r) = (d.int(20, land.w - 20), d.int(100, land.h - 30), d.int(4, 13));
         land.carve(x as f32, y as f32, r as f32);
     }
     // túneis de um lado ao outro de cada fatia, com salões no caminho
@@ -793,7 +830,7 @@ fn cheese(land: &mut Land, d: &mut Dice) {
         let mut at = (x0, deep(land, x0 + 14) + 34);
         for k in 1..=5 {
             let x = x0 + k * 44;
-            let low = (deep(land, x.min(x0 + 200)) + d.int(20, 44)).min(H - SEA - 14);
+            let low = (deep(land, x.min(x0 + 200)) + d.int(20, 44)).min(land.h - SEA - 14);
             let next = (x, low.clamp(at.1 - 30, at.1 + 30));
             tunnel(land, at, next, 8);
             if k < 5 {
@@ -813,12 +850,12 @@ fn cheese(land: &mut Land, d: &mut Dice) {
 fn office(land: &mut Land, d: &mut Dice) {
     // carpete em pedaços (embaixo, o café)
     for i in 0..5 {
-        land.rect(24 + i * 188, H - 26, 160, 26, GROUND);
+        land.rect(24 + i * 188, land.h - 26, 160, 26, GROUND);
     }
     let mut side: Option<(i32, i32)> = None;
     for i in 0..5 {
         let x = 32 + i * 188 + d.int(-6, 6);
-        let y = H - d.int(92, 138);
+        let y = land.h - d.int(92, 138);
         let w = d.int(118, 148);
         // gavetas abertas nos lados das mesas, uma de cada lado do vão: é a escada
         if let Some((x0, y0)) = side.replace((x + w, y)) {
@@ -826,28 +863,28 @@ fn office(land: &mut Land, d: &mut Dice) {
             for k in 1..=4 {
                 let right = k % 2 == 0;
                 let (gx, gy) = (if right { x - long } else { x0 }, if right { y } else { y0 } + k * 21);
-                if gy < H - 42 {
+                if gy < land.h - 42 {
                     land.rect(gx, gy, long, 5, METAL);
                     land.rect(if right { gx } else { gx + long - 2 }, gy, 2, 5, DARK);
                 }
             }
         }
         land.rect(x, y, w, 6, DESK);
-        land.rect(x + 6, y + 6, 5, H - y, DESK);
-        land.rect(x + w - 11, y + 6, 5, H - y, DESK);
+        land.rect(x + 6, y + 6, 5, land.h - y, DESK);
+        land.rect(x + w - 11, y + 6, 5, land.h - y, DESK);
         // gaveteiro embaixo da mesa
         if d.rng.chance(0.6) {
-            let h = H - 26 - y - 34;
-            land.rect(x + w - 40, H - 26 - h, 29, h, METAL);
+            let h = land.h - 26 - y - 34;
+            land.rect(x + w - 40, land.h - 26 - h, 29, h, METAL);
             for k in 1..=h / 14 {
-                land.rect(x + w - 30, H - 26 - h + k * 14 - 8, 9, 2, DARK);
+                land.rect(x + w - 30, land.h - 26 - h + k * 14 - 8, 9, 2, DARK);
             }
         }
         // cadeira de rodinha: assento e encosto
         let seat = x + d.int(24, 40);
-        land.rect(seat, H - 44, 24, 4, BLUE);
-        land.rect(seat + 11, H - 40, 3, 11, DARK);
-        land.rect(seat + 4, H - 29, 17, 3, DARK);
+        land.rect(seat, land.h - 44, 24, 4, BLUE);
+        land.rect(seat + 11, land.h - 40, 3, 11, DARK);
+        land.rect(seat + 4, land.h - 29, 17, 3, DARK);
         let mx = x + d.int(22, 40);
         // monitor com um código na tela
         land.rect(mx - 2, y - 5, 18, 5, METAL);
@@ -899,40 +936,6 @@ fn office(land: &mut Land, d: &mut Dice) {
     }
 }
 
-fn volcano(land: &mut Land, d: &mut Dice) {
-    let mid = W / 2 + d.int(-60, 60);
-    hills(land, d, 4, move |d, x| {
-        let far = (x - mid as f32).abs();
-        let cone = clamp(1.0 - far / 190.0, 0.0, 1.0);
-        72.0 + 34.0 * d.wave(x, 64.0, 1) + 9.0 * d.wave(x, 21.0, 2) + 150.0 * cone * cone
-    });
-    // a cratera
-    let top = H - 232;
-    land.isle(mid, top - 20, 32, 72, 0);
-    land.spots.push((Spot::Vent, mid, top + 48));
-    // túneis de lava seca por dentro do cone, e a chaminé que cai neles
-    burrow(land, mid, H - 118);
-    tunnel(land, (mid, top + 44), (mid, H - 124), 9);
-    // colunas de pedra e pedaços voando
-    for (i, (x, y)) in spots(land, d, 8).into_iter().enumerate() {
-        if (x - mid).abs() < 60 {
-            continue;
-        }
-        if i % 2 == 0 {
-            for k in 0..4 {
-                land.rect(x + k * 7 - 14, y - d.int(8, 28), 7, 34, STONE);
-            }
-        } else {
-            // árvore seca
-            land.rect(x - 1, y - 24, 3, 27, WOOD);
-            land.rect(x - 9, y - 17, 9, 2, WOOD);
-            land.rect(x - 9, y - 22, 2, 6, WOOD);
-            land.rect(x + 2, y - 21, 8, 2, WOOD);
-        }
-    }
-    floating(land, d, 6, (92, 150), STONE);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,7 +951,7 @@ mod tests {
                 let land = generate(map, seed);
                 let took = t.elapsed().as_secs_f64() * 1000.0;
                 (ms, slow) = (ms + took, slow.max(took));
-                let p = Paths::new(&land, H - SEA, map.gravity());
+                let p = Paths::new(&land, land.h - SEA, map.gravity());
                 let w = p.width(&p.free);
                 (wide, worst) = (wide + w, worst.min(w));
             }
@@ -961,7 +964,8 @@ mod tests {
     #[test]
     fn a_fall_costs_turns_but_not_the_game() {
         let climb = |map: Map, seed: u64| {
-            let p = Paths::new(&generate(map, seed), H - SEA, map.gravity());
+            let land = generate(map, seed);
+            let p = Paths::new(&land, land.h - SEA, map.gravity());
             let mut ys: Vec<i32> = p.spots.iter().map(|s| s.1).collect();
             ys.sort();
             let (high, low) = (ys[ys.len() / 4], ys[ys.len() * 3 / 4]);
@@ -973,7 +977,7 @@ mod tests {
             }
             got * 100 / all
         };
-        for map in [Map::Isles, Map::Cave] {
+        for map in [Map::Isles, Map::Cave, Map::Volcano] {
             let all: Vec<usize> = std::thread::scope(|s| {
                 let jobs: Vec<_> = (0..4).map(|k| s.spawn(move || (0..12).map(|n| climb(map, n * 4 + k)).collect::<Vec<_>>())).collect();
                 jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()

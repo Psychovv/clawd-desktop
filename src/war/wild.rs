@@ -1,6 +1,7 @@
 //! O que cada mapa apronta: o vulcão entra em erupção, a neve desce em avalanche, a caverna solta
 //! estalactites, o foguete decola, a impressora cospe papel, o cacto espeta e o barco sobe com a maré.
 
+use super::moves::Gait;
 use super::{Fighter, Fx, Phase, Prop, Shell, Thing, War, Weapon, DT, HALF, HEADROOM, TALL};
 use crate::warmap::{Map, Spot, SHEET_W, THORN};
 use crate::warpath::Paths;
@@ -24,6 +25,9 @@ const ROCKET_PUSH: f32 = 520.0;
 const ROCKET_TOP: f32 = 170.0;
 /// Quanto a folha de papel leva para chegar (ms).
 const PAPER_MS: u64 = 1500;
+/// Até onde do meio do respiro (ou da boca) ainda vale, e a velocidade com que ele joga.
+const PAD: (f32, f32) = (9.0, 8.0);
+const GUSH: (f32, f32) = (66.0, 300.0);
 /// Códigos de `War::dig` que não são buracos.
 pub(super) const WALL: f32 = -1.0;
 pub(super) const SHEET: f32 = -2.0;
@@ -57,7 +61,7 @@ impl Map {
             Map::Moon => "não acerte o foguete. Ou acerte",
             Map::Cheese => "os túneis atravessam cada fatia",
             Map::Office => "a impressora cospe papel que serve de degrau",
-            Map::Volcano => "o vulcão entra em erupção a cada 5 vezes",
+            Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
         }
     }
@@ -74,7 +78,7 @@ impl War {
                     self.wild.boat = y;
                     continue;
                 }
-                Spot::Vent | Spot::Printer | Spot::Cactus => continue,
+                Spot::Vent | Spot::Printer | Spot::Cactus | Spot::Spring | Spot::Portal => continue,
             };
             self.props.push(Prop { thing, x: x as f32, y, vy: 0.0, fuse: None });
         }
@@ -107,6 +111,42 @@ impl War {
         true
     }
 
+    /// O respiro (ou a boca do buraco de minhoca) em que este Clawd está.
+    pub fn pad(&self, f: &Fighter) -> Option<(Spot, i32, i32)> {
+        let on = |s: &&(Spot, i32, i32)| {
+            matches!(s.0, Spot::Spring | Spot::Portal) && (f.x - s.1 as f32).abs() <= PAD.0 && (f.y - s.2 as f32).abs() <= PAD.1 && self.pad_works(s)
+        };
+        self.world.land.spots.iter().filter(|_| f.alive && f.grounded).find(on).copied()
+    }
+
+    /// Ainda tem chão embaixo, e não está coberto pela maré?
+    pub fn pad_works(&self, s: &(Spot, i32, i32)) -> bool {
+        let floor = |y: i32| (-3..=3).any(|dx| self.world.land.at(s.1 + dx, y));
+        (s.2 as f32) < self.world.sea - 1.0 && (-1..5).any(|k| floor(s.2 + k))
+    }
+
+    /// Pulou em cima de um respiro ou na boca do buraco: lá vai ele. `false`: é um pulo comum.
+    pub(super) fn ride(&mut self) -> bool {
+        let Some((kind, x, y)) = self.pad(self.acting()) else { return false };
+        if kind == Spot::Spring {
+            let f = &mut self.fighters[self.active];
+            (f.vx, f.vy, f.grounded) = (GUSH.0 * f.dir, -GUSH.1 * self.world.lift().sqrt(), false);
+            self.gait = Gait::launched(self.now, true);
+            self.effect(Fx::Gush, x as f32, y as f32);
+            return true;
+        }
+        let other = self.world.land.spots.iter().find(|s| s.0 == Spot::Portal && (s.1, s.2) != (x, y)).copied();
+        let Some((_, ox, oy)) = other.filter(|s| self.pad_works(s)) else { return false };
+        // (alguém pode ter posto uma parede ali, ou cavado um pouco)
+        let Some(oy) = (-8..=8).map(|k| (oy + k) as f32).find(|&oy| !self.world.blocked(ox as f32, oy) && self.world.support(ox as f32, oy)) else { return false };
+        self.effect(Fx::Warp, x as f32, y as f32 - 5.0);
+        let f = &mut self.fighters[self.active];
+        (f.x, f.y, f.vx, f.vy, f.landed_at) = (ox as f32, oy, 0.0, 0.0, self.now);
+        self.gait = Gait::launched(self.now, false);
+        self.effect(Fx::Warp, ox as f32, oy - 5.0);
+        true
+    }
+
     /// Entre uma vez e outra. `true`: aprontou, espera acabar.
     pub(super) fn surprise(&mut self) -> bool {
         if self.wild.done == self.turn || self.alive(0) == 0 || self.alive(1) == 0 {
@@ -129,7 +169,7 @@ impl War {
     fn erupt(&mut self) -> bool {
         let Some((x, y)) = self.world.land.spot(Spot::Vent) else { return false };
         // a boca pode estar tapada: sai de onde tiver ar
-        let y = (0..=y).rev().find(|&y| !self.world.land.at(x, y)).unwrap_or(0).min(150) as f32;
+        let y = (0..=y).rev().find(|&y| !self.world.land.at(x, y)).unwrap_or(0) as f32;
         for i in 0..EMBERS {
             let side = (i - EMBERS / 2) as f32;
             let vx = side * 34.0 + (self.rng.next() - 0.5) * 30.0;
