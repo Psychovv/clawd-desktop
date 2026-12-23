@@ -139,7 +139,7 @@ impl Scene {
         let wy = y + cy;
         let sky = &self.sky[(wy + super::SKY_ROOM).clamp(0, self.sky.len() as i32 - 1) as usize];
         line.iter_mut().enumerate().for_each(|(x, p)| *p = sky[x & 3]);
-        if self.map == Map::Moon {
+        if matches!(self.map, Map::Moon | Map::Park) {
             for i in 0..self.size.0 / 10 {
                 let n = speck(i, 77);
                 let twinkle = (war.now / 400 + i as u64) % 9;
@@ -308,6 +308,7 @@ fn orb(map: Map) -> Option<(Canvas, f32, i32)> {
         Map::Snow => (10, 0xfffdf6e0, 0xffb9cde6, 0.22, 18),
         Map::Desert => (17, 0xfffff0bd, 0xfff8c27a, 0.24, 18),
         Map::Cheese => (14, 0xffffd9c2, 0xffd08aa0, 0.2, 20),
+        Map::Park => (13, 0xffe9e4f5, 0xff5a4a86, 0.14, 14),
         Map::Moon => (19, 0xff3f86d6, 0xff15152c, 0.2, 14),
         Map::Cave | Map::Office | Map::Volcano | Map::Desktop => return None,
     };
@@ -388,6 +389,10 @@ fn layer(map: Map, n: usize) -> Canvas {
             (Map::Office, 0) => 92.0 + 112.0 * luck(x.div_euclid(31), 14).powf(1.4),
             (Map::Office, 1) => 54.0 + 84.0 * luck(x.div_euclid(43), 15),
             (Map::Office, _) => 40.0 + if x.rem_euclid(96) < 92 { 12.0 } else { 16.0 },
+            // a cidade lá longe, as árvores e a cerca
+            (Map::Park, 0) => 52.0 + 92.0 * luck(x.div_euclid(29), 14).powf(1.6),
+            (Map::Park, 1) => 50.0 + 26.0 * waves(xf * 1.4, 2.0) + 6.0 * waves(xf * 5.0, 3.0),
+            (Map::Park, _) => 24.0 + 10.0 * waves(xf * 0.8, 5.0) + if x.rem_euclid(9) < 5 { 9.0 } else { 5.0 },
             (Map::Volcano, 0) => {
                 // o vulcão grande lá longe
                 let d = (xf - FAR_VENT as f32).abs();
@@ -460,6 +465,8 @@ fn layer(map: Map, n: usize) -> Canvas {
                         color = if lamp == 0 { 0xffffe2a0 } else { mix(base, if lamp < 5 { th.deep } else { th.sky[1] }, 0.2) };
                     }
                 }
+                (Map::Park, 0) if d > 4 && x.rem_euclid(29) % 6 < 3 && x.rem_euclid(29) > 2 && y % 8 < 4 && y < tall_px - 44 && speck(x / 6, y / 8) % 4 == 0 => color = 0xffc99a55,
+                (Map::Park, 1) if d < 3 && speck(x / 2, 9) % 21 == 0 => color = 0xffffd97a,
                 (Map::Office, _) if d == 3 || x % 96 >= 92 => color = mix(base, th.deep, 0.35),
                 (Map::Volcano, 0) => {
                     // a lava escorre do vulcão grande

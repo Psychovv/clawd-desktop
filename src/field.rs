@@ -140,6 +140,17 @@ fn theme(map: Map) -> &'static Theme {
             rope: 0xff6a4a3a,
             cloud: 0xff4a2430,
         },
+        Map::Park => &Theme {
+            sky: [0xff150f38, 0xff7a3b86],
+            far: [0xff33205a, 0xff2a1a4a],
+            dirt: [0xff5a4668, 0xff503d5e, 0xff665274],
+            deep: 0xff352843,
+            top: [0xff62b08a, 0xff3f8a6a],
+            sea: 0xe0203f8f,
+            foam: 0xe6a9c8ff,
+            rope: 0xffd9c27a,
+            cloud: 0xff4d3478,
+        },
         Map::Desktop => &Theme {
             sky: [0xff123a4a, 0xff7fd0b4],
             far: [0xff2f8f86, 0xff25766f],

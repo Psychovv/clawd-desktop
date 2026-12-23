@@ -52,6 +52,7 @@ fn pitch(map: Map) -> &'static str {
         Map::Office => "A impressora cospe papel que serve de degrau.",
         Map::Volcano => "Enorme. O vapor joga quem pula nele.",
         Map::Desktop => "Suas janelas viram o campo de batalha.",
+        Map::Park => "O maior de todos. Um parque de diversões abandonado.",
     }
 }
 

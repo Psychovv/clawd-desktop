@@ -63,6 +63,7 @@ impl Map {
             Map::Office => "a impressora cospe papel que serve de degrau",
             Map::Volcano => "pule no vapor: ele joga lá em cima",
             Map::Desktop => "janela que não responde fecha sozinha!",
+            Map::Park => "a montanha-russa passa por cima de tudo",
         }
     }
 }
