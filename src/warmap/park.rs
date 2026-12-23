@@ -2,6 +2,7 @@
 //! passa por cima das atrações (sorteadas) e mergulha no chão. Embaixo, o túnel do trem fantasma.
 
 use super::mass::{rough, Brush};
+use super::pen::{curve, even, Pen};
 use super::{Dice, Land, Rail, Spot, BACK, BLUE, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RAIL, RED, SAIL, STEEL, TEAL, TENT, TRACK, VINE, WOOD, YELLOW};
 
 /// Cosseno de 0 a 90 graus, de 10 em 10 (nada de seno do sistema: ver `warmap`).
@@ -20,82 +21,6 @@ fn turn(i: i32) -> (f32, f32) {
         if k <= 9 { COS[k as usize] } else { -COS[(18 - k) as usize] }
     };
     (c(i), c(i - 9))
-}
-
-/// Desenha como se o mapa nunca estivesse espelhado.
-struct Pen<'a> {
-    land: &'a mut Land,
-    b: Brush<'a>,
-}
-
-impl Pen<'_> {
-    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) {
-        self.land.rect(self.b.left(x, w), y, w, h, m);
-    }
-
-    /// Só onde é ar.
-    fn back(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) {
-        self.land.fill_air_only(self.b.left(x, w), y, w, h, m);
-    }
-
-    fn oval(&mut self, x: i32, y: i32, rx: i32, ry: i32, m: u8) {
-        self.land.oval(self.b.x(x), y, rx, ry, m);
-    }
-
-    fn peak(&mut self, x: i32, y: i32, half: i32, h: i32, m: u8) {
-        self.land.peak(self.b.x(x), y, half, h, m);
-    }
-
-    /// Risco de enfeite, só onde é ar.
-    fn thin(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), t: i32, m: u8) {
-        let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
-        (0..=n).for_each(|i| self.back(x0 + (x1 - x0) * i / n - t / 2, y0 + (y1 - y0) * i / n - t / 2, t, t, m));
-    }
-
-    /// Escada que sobe de (x, y) andando `dx` por degrau.
-    fn stairs(&mut self, x: i32, y: i32, dx: i32, n: i32) {
-        for i in 0..n {
-            self.rect(if dx > 0 { x + i * dx } else { x + (i + 1) * dx }, y - 4 * (i + 1), dx.abs(), 4, WOOD);
-        }
-    }
-
-    /// Varal de lâmpadas, com barriga de `drop`.
-    fn lights(&mut self, (x0, y0): (i32, i32), (x1, y1): (i32, i32), drop: i32) {
-        let n = x1 - x0;
-        for i in 0..=n {
-            let y = y0 + (y1 - y0) * i / n + 4 * drop * i * (n - i) / (n * n);
-            self.back(x0 + i, y, 1, 1, VINE);
-            if i % 8 == 4 {
-                self.back(x0 + i, y + 1, 2, 3, LAMP);
-            }
-        }
-    }
-
-    fn window(&mut self, x: i32, y: i32, w: i32, h: i32, m: u8) {
-        self.rect(x, y, w, h, m);
-        self.rect(x + w / 2, y, 1, h, STEEL);
-        self.rect(x, y + h / 2, w, 1, STEEL);
-    }
-
-    fn floor(&self, x: i32, from: i32) -> Option<i32> {
-        self.b.floor(self.land, self.b.x(x), from)
-    }
-
-    fn spot(&mut self, kind: Spot, x: i32, from: i32) {
-        if let Some(y) = self.floor(x, from) {
-            self.land.spots.push((kind, self.b.x(x), y));
-        }
-    }
-
-    fn burrow(&mut self, dots: &[(i32, i32, i32)]) {
-        self.b.burrow(self.land, dots);
-    }
-
-    /// Terreno plano na altura `y`, de `a` a `z`.
-    fn flat(&mut self, a: i32, z: i32, y: i32) {
-        self.rect(a, 0, z - a, y, 0);
-        self.rect(a, y, z - a, self.land.h - y, GROUND);
-    }
 }
 
 type Ride = fn(&mut Pen, i32, i32);
@@ -183,39 +108,9 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     }
 }
 
-/// Curva que passa por todos os pontos (menos o primeiro e o último, que só dão a direção… e entram também).
-fn curve(knots: &[(i32, i32)]) -> Vec<(f32, f32)> {
-    let at = |i: i32| knots[i.clamp(0, knots.len() as i32 - 1) as usize];
-    let mut line = Vec::new();
-    for i in 0..knots.len() as i32 - 1 {
-        let q = [at(i - 1), at(i), at(i + 1), at(i + 2)].map(|p| [p.0 as f32, p.1 as f32]);
-        for s in 0..40 {
-            let t = s as f32 / 40.0;
-            let on = |k: usize| {
-                let [a, b, c, e] = [q[0][k], q[1][k], q[2][k], q[3][k]];
-                0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t + (3.0 * b - a - 3.0 * c + e) * t * t * t)
-            };
-            line.push((on(0), on(1)));
-        }
-    }
-    line.push((at(i32::MAX).0 as f32, at(i32::MAX).1 as f32));
-    line
-}
-
 /// O trilho, as colunas, e por onde (e quando) o trem passa.
 fn coaster(p: &mut Pen, line: &[(f32, f32)]) {
-    // um ponto a cada 2 pixels de trilho
-    let mut dots: Vec<(f32, f32)> = vec![line[0]];
-    for &(x, y) in &line[1..] {
-        loop {
-            let (lx, ly) = dots[dots.len() - 1];
-            let far = ((x - lx) * (x - lx) + (y - ly) * (y - ly)).sqrt();
-            if far < 2.0 {
-                break;
-            }
-            dots.push((lx + (x - lx) * 2.0 / far, ly + (y - ly) * 2.0 / far));
-        }
-    }
+    let dots = even(line);
     let low = line.iter().filter(|p| (p.0 - 1486.0).abs() < 1.0).map(|p| p.1).fold(0.0, f32::max);
     let ring = |x: f32, y: f32| (x - 1486.0).abs() < LOOP as f32 + 2.0 && y < low - 7.0 && y > low - 2.0 * LOOP as f32 - 4.0;
     for (i, &(x, y)) in dots.iter().enumerate() {
