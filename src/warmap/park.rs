@@ -2,11 +2,12 @@
 //! passa por cima das atrações (sorteadas) e mergulha no chão. Embaixo, o túnel do trem fantasma.
 
 use super::mass::{rough, Brush};
-use super::{Dice, Land, Spot, BLUE, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RED, SAIL, STEEL, TEAL, TENT, VINE, WOOD, YELLOW};
+use super::{Dice, Land, Rail, Spot, BACK, BLUE, DARK, GROUND, LAMP, METAL, ORANGE, PANE, PAPER, PINK, PLANKS, PURPLE, RAIL, RED, SAIL, STEEL, TEAL, TENT, TRACK, VINE, WOOD, YELLOW};
 
 /// Cosseno de 0 a 90 graus, de 10 em 10 (nada de seno do sistema: ver `warmap`).
 const COS: [f32; 10] = [1.0, 0.984_807_8, 0.939_692_6, 0.866_025_4, 0.766_044_4, 0.642_787_6, 0.5, 0.342_020_1, 0.173_648_2, 0.0];
 const WHEEL: i32 = 150;
+const LOOP: i32 = 52;
 /// O vão com água, no meio do parque.
 const GAP: (i32, i32) = (1022, 1098);
 
@@ -115,6 +116,32 @@ pub fn build(land: &mut Land, d: &mut Dice) {
     tower(&mut p, 2060, end, d.int(380, 430));
     end_ride(&mut p, 2226, end);
     plots.iter().for_each(|&(x, y, ride, _)| ride(&mut p, x, y));
+    // a primeira subida é a mais alta: é de lá que o trem ganha embalo
+    let mut tops = plots.map(|(_, y, _, tall)| y - tall - d.int(44, 58));
+    tops[0] = tops[0].min(tops[1] - 24).min(tops[2] - 24).max(92);
+    let low = two.min(three) - 8;
+    let (l, r) = (plots[1].0, plots[2].0);
+    let knots = [
+        (606, entry + 60),
+        (634, entry + 14),
+        (668, one.min(entry) - 40),
+        (742, (one + tops[0]) / 2),
+        (806, tops[0]),
+        (884, tops[0] + 10),
+        (966, (one + tops[0]) / 2 + 20),
+        (1052, one.min(two) - 70),
+        (1130, (two + tops[1]) / 2 - 8),
+        (l - 60, tops[1]),
+        (l + 56, tops[1] + 6),
+        (1392, (low + tops[1]) / 2 + 20),
+        (1444, low - 6),
+        (1486, low),
+    ];
+    let after = [(1486, low), (1528, low - 6), (1580, (low + tops[2]) / 2 + 20), (r - 62, tops[2]), (r + 62, tops[2] + 4), (1838, (three + tops[2]) / 2), (1910, end.min(three) - 36), (1946, end + 14), (1976, end + 60)];
+    let mut line = curve(&knots);
+    line.extend((1..36).map(|i| turn(i)).map(|(c, s)| (1486.0 + LOOP as f32 * s, low as f32 - LOOP as f32 * (1.0 - c))));
+    line.extend(curve(&after));
+    coaster(&mut p, &line);
     // a ponte de tábuas por cima do vão
     let (a, z) = (GAP.0 - 14, GAP.1 + 14);
     for x in a..z {
@@ -126,6 +153,75 @@ pub fn build(land: &mut Land, d: &mut Dice) {
             p.back(x, y - 15 + sag / 4, 1, 15 - sag / 4, VINE);
         }
     }
+}
+
+/// Curva que passa por todos os pontos (menos o primeiro e o último, que só dão a direção… e entram também).
+fn curve(knots: &[(i32, i32)]) -> Vec<(f32, f32)> {
+    let at = |i: i32| knots[i.clamp(0, knots.len() as i32 - 1) as usize];
+    let mut line = Vec::new();
+    for i in 0..knots.len() as i32 - 1 {
+        let q = [at(i - 1), at(i), at(i + 1), at(i + 2)].map(|p| [p.0 as f32, p.1 as f32]);
+        for s in 0..40 {
+            let t = s as f32 / 40.0;
+            let on = |k: usize| {
+                let [a, b, c, e] = [q[0][k], q[1][k], q[2][k], q[3][k]];
+                0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t + (3.0 * b - a - 3.0 * c + e) * t * t * t)
+            };
+            line.push((on(0), on(1)));
+        }
+    }
+    line.push((at(i32::MAX).0 as f32, at(i32::MAX).1 as f32));
+    line
+}
+
+/// O trilho, as colunas, e por onde (e quando) o trem passa.
+fn coaster(p: &mut Pen, line: &[(f32, f32)]) {
+    // um ponto a cada 2 pixels de trilho
+    let mut dots: Vec<(f32, f32)> = vec![line[0]];
+    for &(x, y) in &line[1..] {
+        loop {
+            let (lx, ly) = dots[dots.len() - 1];
+            let far = ((x - lx) * (x - lx) + (y - ly) * (y - ly)).sqrt();
+            if far < 2.0 {
+                break;
+            }
+            dots.push((lx + (x - lx) * 2.0 / far, ly + (y - ly) * 2.0 / far));
+        }
+    }
+    let low = line.iter().filter(|p| (p.0 - 1486.0).abs() < 1.0).map(|p| p.1).fold(0.0, f32::max);
+    let ring = |x: f32, y: f32| (x - 1486.0).abs() < LOOP as f32 + 2.0 && y < low - 7.0 && y > low - 2.0 * LOOP as f32 - 4.0;
+    for (i, &(x, y)) in dots.iter().enumerate() {
+        let (xi, yi) = (x as i32, y as i32);
+        // encostado no chão, é só desenho: dá para passar andando
+        let bed = (0..24).any(|k| matches!(p.land.mat(p.b.x(xi), yi + k), GROUND | BACK));
+        if bed {
+            p.back(xi - 2, yi, 5, 4, TRACK);
+            p.land.back_only(p.b.left(xi - 2, 5), yi, 5, 4, TRACK);
+        } else {
+            p.rect(xi - 2, yi, 5, 4, RAIL);
+        }
+        if i % 24 == 0 && !ring(x, y) {
+            // coluna até o chão
+            let foot = (yi + 5..p.land.h).find(|&k| matches!(p.land.mat(p.b.x(xi), k), GROUND | BACK)).unwrap_or(yi);
+            p.back(xi - 1, yi + 4, 3, foot - yi - 4, STEEL);
+            if let Some(&(nx, ny)) = dots.get(i + 24).filter(|n| foot - n.1 as i32 > 60 && foot - yi > 60) {
+                p.thin((xi, yi + 50), (nx as i32, ny as i32 + 6), 1, STEEL);
+                p.thin((xi, yi + 6), (nx as i32, ny as i32 + 50), 1, STEEL);
+            }
+        }
+    }
+    // embalo: quanto mais baixo, mais depressa
+    let top = dots.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let mut at = 0.0;
+    let ms = dots
+        .iter()
+        .map(|&(_, y)| {
+            at += 2000.0 / (250.0 * 250.0 + 1000.0 * (y - top)).sqrt();
+            at as u32
+        })
+        .collect();
+    let dots = dots.iter().map(|&(x, y)| (p.b.x(x as i32), y as i32)).collect();
+    p.land.rail = Rail { dots, ms };
 }
 
 /// O túnel do trem fantasma antigo, de ponta a ponta, com salas e rampas até o parque.

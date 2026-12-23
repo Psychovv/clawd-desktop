@@ -213,11 +213,20 @@ pub struct Land {
     pub spots: Vec<(Spot, i32, i32)>,
     /// Janelas abertas, da mais de cima para a mais de baixo.
     pub panes: Vec<Pane>,
+    /// Por onde o trem do parque passa.
+    pub rail: Rail,
+}
+
+/// O caminho do trem: um ponto a cada 2 pixels de trilho, e quantos ms depois da saída ele chega lá.
+#[derive(Clone, Default, PartialEq)]
+pub struct Rail {
+    pub dots: Vec<(i32, i32)>,
+    pub ms: Vec<u32>,
 }
 
 impl Land {
     pub fn empty(w: i32, h: i32) -> Land {
-        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new() }
+        Land { w, h, cells: vec![0; (w * h) as usize], spots: Vec::new(), panes: Vec::new(), rail: Rail::default() }
     }
 
     pub fn mat(&self, x: i32, y: i32) -> u8 {
