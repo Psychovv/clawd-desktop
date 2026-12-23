@@ -22,7 +22,7 @@ const HAZE: u32 = 0xff4a2a6e;
 const NIGHT: u32 = 0xff14081a;
 const BLOOD: u32 = 0xff9c1626;
 
-/// Algarismos de 5 × 7, uma linha por byte.
+/// Algarismos e letras de 5 × 7, uma linha por byte.
 fn glyph(c: char) -> [u8; 7] {
     match c {
         '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
@@ -30,8 +30,8 @@ fn glyph(c: char) -> [u8; 7] {
         '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
         '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
         '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-
-
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
         _ => [0; 7],
     }
 }
@@ -158,6 +158,16 @@ fn paint(pose: &Pose, size: f32) -> Canvas {
     let at = |u: f32, v: f32| (((u + ROOM.0) * r) as i32, ((v + ROOM.2) * r) as i32);
     if pose.left > 0 {
         balloon(&mut c, at(-1.42, -0.55), at(-1.2, 0.98), r, haze, pose.left);
+    }
+    if pose.laughing {
+        // HA HA HA em volta dele
+        for (i, (u, v)) in [(1.12, -0.95), (-1.45, -1.0), (-1.72, -0.1), (1.12, 0.3)].into_iter().enumerate() {
+            let step = (beat + i as i32 * 3) % 12;
+            if step < 8 {
+                let (x, y) = at(u, v - step as f32 * 0.02);
+                write(&mut c, "HA", x, y, ((r * 0.035) as i32 + step / 4).max(2), if i % 2 == 0 { 0xffffe27a } else { 0xffff6a5a });
+            }
+        }
     }
     c
 }
