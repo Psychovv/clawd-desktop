@@ -303,7 +303,7 @@ fn thumb<R>(map: Map, w: usize, h: usize, show: impl FnOnce(&Canvas) -> R) -> R 
     show(&list[at].1)
 }
 
-/// Os mapas, em duas fileiras; o do dia ocupa três lugares.
+/// Os mapas, em duas fileiras; o do dia ocupa dois lugares.
 fn maps<T: TextRaster>(cx: &mut Ctx<T>, st: &State, top: f32) {
     let (cols, gap, th, strip) = (7usize, 6.0, 47.0, 15.0);
     let one = (cx.cw - gap * (cols - 1) as f32) / cols as f32;
@@ -311,7 +311,7 @@ fn maps<T: TextRaster>(cx: &mut Ctx<T>, st: &State, top: f32) {
     let order = [0, WAR_DESK].into_iter().chain(1..=WAR_DAILY);
     for (place, i) in order.enumerate() {
         let daily = i == WAR_DAILY;
-        let tw = if daily { 3.0 * one + 2.0 * gap } else { one };
+        let tw = if daily { 2.0 * one + gap } else { one };
         let (x, y) = (CX + (place % cols) as f32 * (one + gap), top + (place / cols) as f32 * (th + gap));
         let (act, on) = (Act::WarMap(i), st.war_map == i);
         let hover = !on && cx.hovered(act);
