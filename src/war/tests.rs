@@ -1266,8 +1266,9 @@ fn nobody_is_born_on_top_of_another() {
             all.spawn(move || {
                 for map in crate::warmap::PLACES {
                     for seed in (0..24).filter(|s| s % 4 == part) {
+                        let land = crate::warmap::generate(map, seed);
                         for size in 0..3 {
-                            let war = War::with_rules(map, seed, Rules::from_picks([size, 1, 1, 1, 1, 0]));
+                            let war = War::on_land(map, land.clone(), seed, Rules::from_picks([size, 1, 1, 1, 1, 0]));
                             for (i, a) in war.fighters.iter().enumerate() {
                                 for b in &war.fighters[i + 1..] {
                                     let far = (a.x - b.x).hypot(a.y - b.y);
