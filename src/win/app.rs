@@ -1678,7 +1678,9 @@ impl App {
         }
 
         let mut ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
-        if self.war.is_some() || self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
+        if self.war.is_some() {
+            ms = field::FAST_MS as u32;
+        } else if self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
             ms = 16;
         }
         self.set_timer(ms);

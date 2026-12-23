@@ -1,4 +1,4 @@
-//! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 30 vezes
+//! A Guerra de Clawds pela rede. Quem convidou roda o jogo e manda como tudo está, umas 60 vezes
 //! por segundo; quem aceitou manda as teclas e onde o mouse está. Nada disso tem confirmação: o
 //! próximo pacote já corrige. A terra não vai inteira: os dois geram a mesma e só os buracos
 //! viajam, até o outro lado dizer que já tem.

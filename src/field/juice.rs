@@ -11,6 +11,8 @@ use crate::war::{Fighter, Fx, Phase, War, Weapon};
 const BITS: usize = 420;
 /// A tremida acaba nisto (ms).
 const SHAKE_MS: f32 = 340.0;
+/// De quanto em quanto tempo quem voa solta um pedaço de rastro.
+const TRAIL_MS: f32 = 30.0;
 /// Clarão da explosão (ms).
 const FLASH_MS: f32 = 300.0;
 
@@ -51,6 +53,8 @@ pub(super) struct Juice {
     shake: (f32, f32),
     rng: Rng,
     at: u64,
+    /// Tempo guardado para o próximo pedaço de rastro (ms).
+    trail: f32,
     /// Efeitos reduzidos: sem tremida nem clarão.
     calm: bool,
 }
@@ -65,6 +69,7 @@ impl Juice {
             shake: (0.0, SHAKE_MS),
             rng: Rng::new(war.now ^ 0x51ab),
             at: war.now,
+            trail: 0.0,
             calm: false,
         }
     }
@@ -89,7 +94,12 @@ impl Juice {
             self.burst(war, e.fx, e.x, e.y);
         }
         self.seen = new;
-        self.trails(war);
+        // o rastro sai no mesmo passo com 30 ou 60 quadros por segundo
+        self.trail += ms;
+        if self.trail >= TRAIL_MS {
+            self.trail %= TRAIL_MS;
+            self.trails(war);
+        }
         self.shake.1 += ms;
         if war.train().is_some() && self.power() < 0.8 {
             self.shake = (0.9, 0.0);
@@ -211,6 +221,16 @@ impl Juice {
                 *slot = None;
             }
         }
+    }
+
+    /// Ainda tem fumaça, terra ou tremida para acabar?
+    pub fn busy(&self) -> bool {
+        !self.bits.is_empty() || self.power() > 0.0
+    }
+
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.bits.len()
     }
 
     #[cfg(test)]
