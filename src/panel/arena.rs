@@ -12,8 +12,8 @@ use crate::warmap::{self, Map};
 const TALL: f32 = 206.0;
 const SHORT: f32 = 98.0;
 
-const GOLD: u32 = 0xffffd75e;
-const INK: u32 = 0xff120b06;
+pub(super) const GOLD: u32 = 0xffffd75e;
+pub(super) const INK: u32 = 0xff120b06;
 /// Os três robôs: a cor do botão e o que ele veste.
 const LEVELS: [(&str, u32, Skin); 3] = [("Fácil", 0xff3f9a68, Skin::None), ("Normal", ACCENT, Skin::Bandana), ("Difícil", 0xffc2453d, Skin::General)];
 
@@ -23,7 +23,7 @@ thread_local! {
 }
 
 /// Uma partida diferente cada vez que o painel abre (nos testes, sempre a mesma).
-fn fresh() -> u64 {
+pub(super) fn fresh() -> u64 {
     if cfg!(test) {
         return 11;
     }
@@ -55,7 +55,7 @@ fn pitch(map: Map) -> &'static str {
     }
 }
 
-fn sides(st: &State) -> [Side; 2] {
+pub(super) fn sides(st: &State) -> [Side; 2] {
     let me = Side::new(st.name.clone(), st.body(), st.kind, st.skin);
     let robot = me.robot();
     [me, robot]
@@ -66,6 +66,7 @@ fn letter(c: char) -> [u8; 7] {
     match c {
         'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
         'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
         'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
         'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
         'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
@@ -81,7 +82,7 @@ fn letter(c: char) -> [u8; 7] {
 impl<T: TextRaster> Ctx<'_, T> {
     /// Palavra em pixel art com o canto em (x, y); `px` é o lado de cada quadradinho, em pontos.
     /// `shine`: onde está o brilho que passa, em quadradinhos.
-    fn logo(&mut self, word: &str, x: f32, y: f32, px: f32, tones: [u32; 3], shine: i32) {
+    pub(super) fn logo(&mut self, word: &str, x: f32, y: f32, px: f32, tones: [u32; 3], shine: i32) {
         let p = (px * self.s).round().max(1.0) as i32;
         let (x0, y0) = (self.d(x).round() as i32, self.d(y).round() as i32);
         let on: Vec<(i32, i32)> = word
@@ -100,7 +101,7 @@ impl<T: TextRaster> Ctx<'_, T> {
     }
 
     /// Texto por cima do cartaz, com sombra para dar para ler.
-    fn over(&mut self, s: &str, x: f32, y: f32, px: f32, color: u32, bold: bool) {
+    pub(super) fn over(&mut self, s: &str, x: f32, y: f32, px: f32, color: u32, bold: bool) {
         for (dx, dy) in [(0.0, 1.5), (1.0, 1.0), (-1.0, 1.0), (0.0, -0.5)] {
             self.write(s, x + dx, y + dy, px, 0xc0120b06, bold, Some(self.cw - 120.0));
         }
@@ -109,7 +110,7 @@ impl<T: TextRaster> Ctx<'_, T> {
 
     /// Cola a imagem com o canto em (x, y), em pixels, cortando os cantos: `round` diz o raio de cada
     /// um (cima/esquerda, cima/direita, baixo/direita, baixo/esquerda).
-    fn picture(&mut self, src: &Canvas, x: i32, y: i32, round: [f32; 4]) {
+    pub(super) fn picture(&mut self, src: &Canvas, x: i32, y: i32, round: [f32; 4]) {
         let (w, h) = (src.w as f32, src.h as f32);
         for (sy, row) in src.px.chunks_exact(src.w).enumerate() {
             let fy = sy as f32 + 0.5;
@@ -137,7 +138,7 @@ impl<T: TextRaster> Ctx<'_, T> {
 
     /// Botão de fliperama: gordinho, com a borda de baixo mais escura; com o mouse em cima ele sobe.
     #[allow(clippy::too_many_arguments)]
-    fn arcade(&mut self, (x, y, w, h): (f32, f32, f32, f32), label: &str, color: u32, act: Act, enabled: bool, who: Option<(&Side, Skin)>) {
+    pub(super) fn arcade(&mut self, (x, y, w, h): (f32, f32, f32, f32), label: &str, color: u32, act: Act, enabled: bool, who: Option<(&Side, Skin)>) {
         let hover = enabled && self.hovered(act);
         let color = if enabled { color } else { BUTTON };
         let dark = 0xff000000 | (color >> 1 & 0x7f7f7f) + (color >> 3 & 0x1f1f1f);
@@ -180,7 +181,7 @@ impl<T: TextRaster> Ctx<'_, T> {
     }
 
     /// Lugar no ranking: moeda de ouro, prata e bronze para os três primeiros.
-    fn coin(&mut self, cx: f32, cy: f32, place: usize, won: bool) {
+    pub(super) fn coin(&mut self, cx: f32, cy: f32, place: usize, won: bool) {
         let n = (place + 1).to_string();
         match [(0xffffd75e, 0xffb8860b), (0xffd5dbe3, 0xff7e8896), (0xffe0a06a, 0xff8f5a2b)].get(place).filter(|_| won) {
             Some((face, edge)) => {

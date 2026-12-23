@@ -5,6 +5,7 @@
 //! Tudo é medido em "pontos" (pixels a 100% de zoom) e multiplicado pela escala do monitor.
 
 mod arena;
+mod dojo;
 
 use crate::behavior::Action;
 use crate::canvas::{Canvas, Mask};
@@ -94,7 +95,7 @@ impl Tab {
             Tab::Collection => "Coisinhas que ele achou pela tela.",
             Tab::Reminders => "Avisos de ponto, água e reuniões.",
             Tab::Online => "Colegas na mesma rede: visitas, batalhas e duelos.",
-            Tab::Duel => "Seu placar, o treino, o torneio e os controles da luta.",
+            Tab::Duel => "", // (idem)
             Tab::War => "", // (o cartaz já diz)
             Tab::Team => "O placar dos colegas na rede. Dá para assistir aos duelos deles.",
             Tab::Medals => "Medalhas pelas coisas que vocês fazem juntos.",
@@ -364,14 +365,14 @@ impl Ui {
     /// uma partida rolando).
     pub fn frame(&self) -> u64 {
         match self.tab {
-            Tab::Look | Tab::War => self.t / self.pace(),
+            Tab::Look | Tab::Duel | Tab::War => self.t / self.pace(),
             _ => 0,
         }
     }
 
     /// De quanto em quanto tempo a aba pode mudar (ms).
     pub fn pace(&self) -> u64 {
-        if self.tab == Tab::War {
+        if matches!(self.tab, Tab::Duel | Tab::War) {
             33
         } else {
             66
@@ -748,13 +749,15 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, 
     if tab == Tab::War {
         // a Guerra tem um cartaz no lugar do título
         arena::poster(&mut cx, st);
+    } else if tab == Tab::Duel {
+        dojo::poster(&mut cx, st);
     } else {
         cx.write(tab.name(), CX, 30.0, 22.0, TEXT, true, None);
         cx.write(tab.about(), CX, 62.0, 13.0, MUTED, false, Some(cx.cw));
     }
     let (bx, by, bs) = (cx.w - 48.0, 18.0, 30.0);
     let close_hover = cx.hovered(Act::Close);
-    if close_hover || tab == Tab::War {
+    if close_hover || matches!(tab, Tab::Duel | Tab::War) {
         cx.rect(bx, by, bs, bs, 8.0, if close_hover { HOVER } else { SIDE_BG });
     }
     cx.cross(bx + bs / 2.0, by + bs / 2.0, 5.5, if close_hover { TEXT } else { MUTED });
@@ -767,7 +770,7 @@ pub fn draw(canvas: &mut Canvas, backdrop: &mut Canvas, view: View, st: &State, 
         Tab::Collection => collection(&mut cx, st),
         Tab::Reminders => reminders(&mut cx, st),
         Tab::Online => online(&mut cx, st),
-        Tab::Duel => duel(&mut cx, st),
+        Tab::Duel => dojo::draw(&mut cx, st),
         Tab::War => arena::draw(&mut cx, st),
         Tab::Team => team(&mut cx, st),
         Tab::Medals => medals(&mut cx, st),
@@ -1233,85 +1236,6 @@ fn checks<T: TextRaster>(cx: &mut Ctx<T>, y: f32, list: &[Check]) {
     }
 }
 
-fn duel<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
-    let r = &st.record;
-    let stats = [(r.wins, "vitórias"), (r.losses, "derrotas"), (r.streak, "seguidas agora"), (r.best_streak, "melhor sequência")];
-    let gap = 10.0;
-    let tw = (cx.cw - 3.0 * gap) / 4.0;
-    for (i, (n, what)) in stats.iter().enumerate() {
-        let x = CX + i as f32 * (tw + gap);
-        cx.framed(x, TOP, tw, 74.0, 12.0, CARD, BORDER);
-        cx.write(&n.to_string(), x + 16.0, TOP + 10.0, 24.0, if i == 0 { ACCENT } else { TEXT }, true, None);
-        cx.write(what, x + 16.0, TOP + 46.0, 12.0, MUTED, false, None);
-    }
-    let title = skins::title(r.wins);
-    let line = if title.is_empty() {
-        format!("Sem título ainda · {} no treino", plural(r.practice_wins, "vitória", "vitórias"))
-    } else {
-        format!("Título: {title} · {} no treino", plural(r.practice_wins, "vitória", "vitórias"))
-    };
-    cx.write(&line, CX + 2.0, TOP + 86.0, 12.0, MUTED, false, Some(cx.cw));
-
-    let y = TOP + 116.0;
-    let ys = cx.card(y, &[96.0]);
-    if st.dueling {
-        cx.label(ys[0], 52.0, "Duelo acontecendo", "Esc no ringue também sai.", cx.cw - 40.0);
-        cx.button(CX + 18.0, ys[0] + 50.0, "Sair do duelo", Look::Danger, Act::QuitDuel, true);
-    } else {
-        cx.label(ys[0], 52.0, "Treinar contra o computador", "Vencer 5 treinos libera a Faixa de lutador.", cx.cw - 40.0);
-        let mut x = CX + 18.0;
-        for (label, n) in [("Luta única", 1u8), ("Melhor de 3", 3), ("Melhor de 5", 5)] {
-            x += cx.button(x, ys[0] + 50.0, label, if n == 1 { Look::Primary } else { Look::Secondary }, Act::Practice(n), st.can_duel) + 8.0;
-        }
-    }
-
-    // torneio: chave com os colegas (e robôs para completar)
-    let y = y + 96.0 + 10.0;
-    let ys = cx.card(y, &[56.0]);
-    if st.tourney_on {
-        let w = cx.button_w("Sair");
-        cx.label(ys[0], 56.0, "Torneio 🏆", &st.tourney, cx.cw - w - 60.0);
-        cx.button(CX + cx.cw - 18.0 - w, ys[0] + 12.0, "Sair", Look::Secondary, Act::Tourney(0), true);
-    } else {
-        let about = if st.tourney.is_empty() { "Mata-mata com os colegas. Quem vence ganha skin.".to_string() } else { st.tourney.clone() };
-        let (w4, w8) = (cx.button_w("4 lutadores"), cx.button_w("8 lutadores"));
-        cx.label(ys[0], 56.0, "Torneio 🏆", &about, cx.cw - w4 - w8 - 68.0);
-        let bx = CX + cx.cw - 18.0 - w8;
-        cx.button(bx, ys[0] + 12.0, "8 lutadores", Look::Secondary, Act::Tourney(8), st.can_duel);
-        cx.button(bx - 8.0 - w4, ys[0] + 12.0, "4 lutadores", Look::Primary, Act::Tourney(4), st.can_duel);
-    }
-
-    let y = y + 56.0 + 16.0;
-    cx.section(y, "Controles");
-    let ys = cx.card(y + 24.0, &[148.0]);
-    let top = ys[0] + 18.0;
-    let col = cx.cw / 2.0;
-    let left: [(&[&str], &str); 5] = [
-        (&["A", "D"], "andar · para trás defende"),
-        (&["S"], "agachar"),
-        (&["W"], "pular"),
-        (&["J", "K"], "soco · chute"),
-        (&["U"], "agarrar"),
-    ];
-    let right: [(&[&str], &str); 5] = [
-        (&["I"], "especial · 2 barras: super"),
-        (&["L"], "bola de laser  ↓ → J"),
-        (&["O"], "gancho  → ↓ → J"),
-        (&["P"], "rasteira  ↓ ← K"),
-        (&["Esc"], "sair"),
-    ];
-    for (c, list) in [left, right].iter().enumerate() {
-        for (i, (keys, what)) in list.iter().enumerate() {
-            let cy = top + i as f32 * 27.0;
-            let mut x = CX + 18.0 + c as f32 * col;
-            for k in keys.iter() {
-                x += cx.key(x, cy, k) + 4.0;
-            }
-            cx.write_mid(what, x + 6.0, cy, 12.5, MUTED, false);
-        }
-    }
-}
-
 fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let rh = 68.0;
     let ys = cx.card(TOP, &[rh; 4]);
@@ -1623,6 +1547,7 @@ mod tests {
         assert!(!online.contains(&Act::Visit(3)), "só os 3 primeiros colegas aparecem");
         let duel = acts(Tab::Duel);
         assert!(duel.contains(&Act::Practice(1)) && duel.contains(&Act::Practice(5)));
+        assert!(duel.contains(&Act::Duel(0)) && duel.contains(&Act::Duel(2)), "chama os colegas dali mesmo");
         let system = acts(Tab::System);
         for a in [Act::Connect, Act::Disconnect, Act::Toggle(Switch::Autostart), Act::Update, Act::Quit] {
             assert!(system.contains(&a), "{a:?}");
@@ -1684,7 +1609,7 @@ mod tests {
         let (b, _) = render(&st, &Ui { hover: Some(Act::Toggle(Switch::Silent)), ..ui }, 1.0);
         assert_ne!(a.fingerprint(), b.fingerprint());
         assert_eq!(Ui { t: 5000, ..ui }.frame(), 0);
-        for tab in [Tab::Look, Tab::War] {
+        for tab in [Tab::Look, Tab::Duel, Tab::War] {
             assert_ne!(Ui { tab, t: 5000, ..ui }.frame(), Ui { tab, t: 0, ..ui }.frame());
         }
     }

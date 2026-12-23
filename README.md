@@ -76,7 +76,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) e o modo foco (pomodoro) |
 | **Online** | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Equipe** | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
-| **Duelo** | seu placar, o título, o treino contra o computador, o torneio e os controles |
+| **Duelo** | um cartaz com uma luta rolando, o treino contra o robô, o placar, os colegas, o ranking, o torneio e as teclas |
 | **Guerra** | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
 
@@ -533,7 +533,7 @@ tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois
 
 - **Treinar luta** (menu rápido ou aba **Duelo** do painel, funciona até sem rede): você contra um Clawd do
   computador, em **luta única**, **melhor de 3** ou **melhor de 5**. Bom para pegar o jeito.
-- **Chamar para um duelo** (menu rápido → Colegas → pessoa, ou o botão **Duelo** na aba Online; escolha
+- **Chamar para um duelo** (menu rápido → Colegas → pessoa, ou o botão **Duelo** nas abas Online e Duelo; escolha
   luta única, melhor de 3 ou melhor de 5): o colega
   recebe o convite já dizendo quantos rounds e, se aceitar, o ringue abre **nas duas telas ao mesmo
   tempo**. Cada um controla só o seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o
