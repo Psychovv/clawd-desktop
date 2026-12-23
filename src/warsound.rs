@@ -47,6 +47,11 @@ pub enum Cue {
     Slither,
     Gulp,
     Spit,
+    /// O ídolo de ouro na mão de alguém, o templo tremendo e a pedra: o tombo e um pedacinho dela rolando.
+    Idol,
+    Temple,
+    Thud,
+    Roll,
     /// Pedra: a parede subindo, a estalactite quebrando.
     Stone,
     /// A janela que fecha, e a terra que volta.
@@ -331,6 +336,32 @@ pub fn render(cue: Cue, n: u64) -> Vec<i16> {
             t.hiss(0.0, 210.0, (900.0, 4200.0), 0.5, 1.0);
             t.tone(0.0, 190.0, (150.0 * odd, 620.0), Sine, 0.45, 1.0);
         }
+        Cue::Idol => {
+            // um acorde de tesouro, com um brilho no fim
+            for (i, f) in [523.0, 659.0, 784.0, 1047.0, 1319.0].into_iter().enumerate() {
+                t.tone(i as f32 * 70.0, 420.0, (f, f), Sine, 0.22, 1.4);
+                t.tone(i as f32 * 70.0, 260.0, (f * 2.0, f * 2.0), Square, 0.06, 1.8);
+            }
+            for i in 0..5 {
+                t.tone(420.0 + i as f32 * 55.0, 120.0, (2093.0 + 260.0 * i as f32, 2200.0 + 260.0 * i as f32), Sine, 0.1, 1.6);
+            }
+        }
+        Cue::Temple => {
+            // pedra arrastando em pedra, cada vez mais forte
+            t.put(0.0, 1300.0, 0.7, 0.25, |k, rng| (rng.next() * 2.0 - 1.0) * k * (0.6 + 0.4 * (k * 95.0).sin()) * 0.5);
+            t.hiss(0.0, 1300.0, (130.0, 330.0), 0.7, 0.3);
+            t.tone(0.0, 1300.0, (44.0, 58.0), Sine, 0.6, 0.4);
+        }
+        Cue::Thud => {
+            t.tone(0.0, 260.0, (95.0 * odd, 34.0), Sine, 0.95, 1.4);
+            t.hiss(0.0, 240.0, (1300.0, 200.0), 0.6, 1.8);
+        }
+        Cue::Roll => {
+            for at in [0.0, 85.0] {
+                t.hiss(at, 110.0, (520.0 * odd, 240.0), 0.5, 1.2);
+                t.tone(at, 95.0, (70.0 * odd, 46.0), Sine, 0.55, 1.2);
+            }
+        }
         Cue::Stone => {
             t.hiss(0.0, 170.0, (1500.0 * odd, 300.0), 0.6, 1.6);
             t.tone(0.0, 110.0, (120.0, 55.0), Sine, 0.5, 1.5);
@@ -408,7 +439,8 @@ impl Ear {
                 Fx::Trace => out.push(Cue::Fire(Weapon::Shotgun)),
                 Fx::Block(_) => out.push(Cue::Stone),
                 Fx::Gush => out.push(Cue::Plane),
-                Fx::Idol | Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
+                Fx::Idol => out.push(Cue::Idol),
+                Fx::Damage(_) | Fx::Heal(_) | Fx::Puff | Fx::Dust => {}
             }
         }
         self.seen = effects;
@@ -449,6 +481,9 @@ impl Ear {
         if new(Weapon::Snake) {
             out.push(Cue::Hiss);
         }
+        if new(Weapon::Boulder) {
+            out.push(Cue::Temple);
+        }
         if war.visitor().is_some_and(|v| v.weapon == Weapon::Train) && now >= self.laugh {
             self.laugh = now + 2100;
             out.push(Cue::Laugh);
@@ -461,6 +496,9 @@ impl Ear {
         for s in &war.shells {
             let hops = matches!(s.weapon, Weapon::Grenade | Weapon::Triple | Weapon::Cat);
             let old = self.shells.iter().find(|o| o.weapon == s.weapon && o.owner == s.owner && o.age <= s.age);
+            if s.weapon == Weapon::Boulder && old.is_some_and(|o| o.vy > 90.0 && s.vy < 1.0) {
+                out.push(Cue::Thud);
+            }
             if hops && old.is_some_and(|o| o.vy > 25.0 && s.vy < 0.0) {
                 out.push(Cue::Bounce);
             }
@@ -497,7 +535,7 @@ impl Ear {
         }
         self.wind = war.wind;
         if now >= self.loops {
-            let hum = if let Some(v) = war.visitor() { Some(if v.weapon == Weapon::Snake { Cue::Slither } else { Cue::Rails }) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
+            let hum = if let Some(v) = war.visitor() { Some(if v.weapon == Weapon::Snake { Cue::Slither } else { Cue::Rails }) } else if war.boulder().is_some_and(|b| b.vx != 0.0) { Some(Cue::Roll) } else if war.drill.is_some() { Some(Cue::Drill) } else if war.jet.is_some() && !who.grounded && who.vy < 0.0 { Some(Cue::Jet) } else { None };
             if let Some(hum) = hum {
                 self.loops = now + 150;
                 out.push(hum);
@@ -546,7 +584,7 @@ mod tests {
     fn all() -> Vec<Cue> {
         let mut list = vec![
             Cue::Splash, Cue::Hurt(0), Cue::Talk(1, 6), Cue::Bounce, Cue::Beep, Cue::Tick, Cue::Turn(true), Cue::Turn(false), Cue::Got, Cue::Warp, Cue::Plane, Cue::Hop, Cue::Land,
-            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Whistle, Cue::Rails, Cue::Laugh, Cue::Hiss, Cue::Slither, Cue::Gulp, Cue::Spit, Cue::Stone, Cue::Win, Cue::Lose,
+            Cue::Jet, Cue::Drill, Cue::Rumble, Cue::Whistle, Cue::Rails, Cue::Laugh, Cue::Hiss, Cue::Slither, Cue::Gulp, Cue::Spit, Cue::Idol, Cue::Temple, Cue::Thud, Cue::Roll, Cue::Stone, Cue::Win, Cue::Lose,
         ];
         list.extend([4.0, 10.0, 15.0, 22.0, 30.0, 40.0].map(Cue::Boom));
         list.extend((0..10).map(Cue::Charge));
@@ -652,6 +690,23 @@ mod tests {
         let count = |c: Cue| heard.iter().filter(|h| **h == c).count();
         assert_eq!((count(Cue::Hiss), count(Cue::Rails), count(Cue::Laugh)), (1, 0, 0));
         assert!(count(Cue::Gulp) >= 1 && count(Cue::Gulp) == count(Cue::Spit) && count(Cue::Slither) > 25, "{} {}", count(Cue::Gulp), count(Cue::Slither));
+    }
+
+    #[test]
+    fn the_temple_is_heard() {
+        let mut war = War::new(Map::Jungle, 2);
+        let (x, y) = war.world.land.spot(crate::warmap::Spot::Idol).unwrap();
+        let mut ear = Ear::default();
+        let mut heard = ear.listen(&war, 0);
+        let me = war.active;
+        (war.fighters[me].x, war.fighters[me].y) = (x as f32, y as f32);
+        for _ in 0..700 {
+            war.step(Input::default());
+            heard.extend(ear.listen(&war, 0));
+        }
+        let count = |c: Cue| heard.iter().filter(|h| **h == c).count();
+        assert_eq!((count(Cue::Idol), count(Cue::Temple)), (1, 1));
+        assert!((1..=4).contains(&count(Cue::Thud)) && count(Cue::Roll) > 12, "{} {}", count(Cue::Thud), count(Cue::Roll));
     }
 
     #[test]
