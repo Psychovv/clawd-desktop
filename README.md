@@ -360,7 +360,7 @@ tela, enquanto o seu Clawd continua passeando do lado. Abra o painel, aba **Guer
 O cartaz da aba é uma partida de verdade, robô contra robô, com o seu Clawd e os nomes do seu time, no mapa e com as
 regras que você escolheu. Ela para quando você abre outra janela ou começa a jogar.
 
-![Guerra de Clawds: a câmera segue os tiros pelo mapa de queijo](docs/guerra.gif)
+![Guerra de Clawds: a câmera segue os tiros pelo mapa do vulcão](docs/guerra.gif)
 
 **A janelinha**
 
@@ -394,6 +394,10 @@ regras que você escolheu. Ela para quando você abre outra janela ou começa a 
 | **Vulcão** | **o maior de todos**: um cone (ou uma caldeira) com a câmara de magma por dentro, túneis que saem em alturas diferentes e, do outro lado da lava, um templo, uma garra de pedra ou o esqueleto de um bicho enorme. **Pule em cima do vapor** e ele joga você lá no alto, sem machucar na queda. **Entra em erupção** a cada 5 vezes (o jogo avisa antes) e a lava começa a subir no turno 10 (nos outros, é no 16) |
 
 ![Erupção, avalanche, estalactite, foguete, folha da impressora e barco](docs/guerra-surpresas.png)
+
+Os mapas grandes, inteiros (cada jogo sorteia as peças de novo, e o lado delas):
+
+![O vulcão com a caldeira e o esqueleto, a neve com a vila, a lua com o disco voador e o cânion, e o queijo com a fatia gigante](docs/guerra-mapas-grandes.png)
 
 **E um nono: a sua tela** 🪟. Escolha **Sua tela** e o mapa nasce das janelas que você tem abertas: cada uma vira uma
 plataforma do mesmo formato e no mesmo lugar, com a barra de tarefas embaixo e a tela azul no lugar do mar. A cada 4 vezes
