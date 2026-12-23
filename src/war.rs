@@ -22,6 +22,7 @@ pub mod reel;
 mod route;
 mod rules;
 mod shell;
+mod snake;
 mod stunt;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
 pub use news::{News, Talk};
 pub use rules::{Rules, Twist, RULES};
 pub use shell::Shell;
+pub use snake::{Gulp, LONG};
 pub use things::{Crate, Loot, Prop, Thing, HEAL};
 pub use tools::{Rope, BUILD_REACH, UNDO_R, UNDO_REACH};
 pub use trigger::JET_FUEL;
@@ -354,6 +356,7 @@ impl War {
                 landed_at: 0,
                 double: false,
                 shield: 0,
+                gulp: None,
             });
         }
     }

@@ -1,5 +1,6 @@
-//! Quem passa pelo mapa de tempos em tempos, por um caminho marcado: o trem fantasma do Parque. No fundo,
-//! alguém conta quantas vezes faltam; no caminho cai uma isca, e no zero ele vem.
+//! Quem passa pelo mapa de tempos em tempos, por um caminho marcado: o trem fantasma do Parque e a
+//! cobra gigante da Selva. No fundo, alguém conta quantas vezes faltam; no caminho cai uma isca, e no
+//! zero vem o susto.
 
 use super::{Crate, Phase, Shell, War, Weapon};
 use crate::warmap::{Car, Map};
@@ -14,6 +15,7 @@ impl Map {
     pub fn visitor(self) -> Option<Weapon> {
         match self {
             Map::Park => Some(Weapon::Train),
+            Map::Jungle => Some(Weapon::Snake),
             _ => None,
         }
     }
@@ -31,22 +33,26 @@ impl War {
         self.shells.iter().find(|s| s.weapon == who)
     }
 
-    /// Faltando três vezes, aparece um presente bem no alto do trilho. Quem vai buscar?
+    /// Faltando três vezes, aparece um presente no caminho dele. Quem vai buscar?
     pub(super) fn bait(&mut self) {
         if self.visit_in() != Some(BAIT) {
             return;
         }
-        let rail = &self.world.land.rail;
-        let sunk = self.world.sea - 200.0;
-        // (em cima do looping não: ali ele passa por dentro, de cabeça para baixo)
-        let flat = |c: &Car| c.uy < -0.93 && c.y < sunk && self.world.land.at(c.x as i32, c.y as i32 + 1);
-        let tops: Vec<(i32, i32)> = (0..rail.dots.len()).filter(|&i| rail.car(i as i32).as_ref().is_some_and(flat)).map(|i| rail.dots[i]).collect();
+        let (land, sea) = (&self.world.land, self.world.sea);
+        let cave = self.map == Map::Jungle;
+        // o trem anda em cima do trilho (no looping não: ali é de cabeça para baixo); a cobra, no meio da gruta
+        let flat = |c: &Car| {
+            let (x, y) = (c.x as i32, c.y as i32);
+            if cave { land.mat(x, y) != 0 && c.y < sea - 24.0 && self.standing(c.x).iter().any(|h| (c.y..c.y + 26.0).contains(h)) } else { c.uy < -0.93 && c.y < sea - 200.0 && land.at(x, y + 1) }
+        };
+        let near = (0..land.rail.dots.len()).step_by(if cave { 8 } else { 1 });
+        let tops: Vec<(i32, i32)> = near.filter(|&i| land.rail.car(i as i32).as_ref().is_some_and(flat)).map(|i| land.rail.dots[i]).collect();
         if tops.is_empty() {
             return;
         }
         let (x, y) = tops[((self.rng.next() * tops.len() as f32) as usize).min(tops.len() - 1)];
         let loot = self.loot();
-        self.crates.push(Crate { x: x as f32, y: (y - 60) as f32, loot, grounded: false });
+        self.crates.push(Crate { x: x as f32, y: (y - if cave { 4 } else { 60 }) as f32, loot, grounded: false });
     }
 
     /// Lá vem ele!
@@ -54,8 +60,8 @@ impl War {
         let Some(who) = self.map.visitor() else { return false };
         let rail = &self.world.land.rail;
         let (Some(&(x, y)), Some(last)) = (rail.dots.first(), rail.ms.last()) else { return false };
-        // some quando o último vagão entra no túnel
-        let fuse = u64::from(*last) + 350;
+        // some quando o último pedaço dele passa
+        let fuse = u64::from(*last) + if who == Weapon::Snake { 800 } else { 350 };
         self.shells.push(Shell { y: y as f32, fuse, ..Shell::new(who, x as f32, self.active) });
         true
     }
@@ -66,6 +72,9 @@ impl War {
             return false;
         }
         let rail = &self.world.land.rail;
+        if self.map == Map::Jungle {
+            return rail.dots.iter().any(|&(rx, ry)| (x - rx as f32).hypot(y - 4.5 - ry as f32) < 20.0);
+        }
         rail.dots.iter().enumerate().any(|(i, &(rx, ry))| {
             let (dx, dy) = (x - rx as f32, y - ry as f32);
             // do lado do trilho em que ele anda

@@ -57,8 +57,14 @@ impl War {
     pub(super) fn move_shells(&mut self, input: Input) {
         let mut i = 0;
         while i < self.shells.len() {
-            if self.shells[i].weapon == Weapon::Train {
-                if self.chug(i) {
+            // quem está só de passagem não voa
+            let passing = match self.shells[i].weapon {
+                Weapon::Train => Some(self.chug(i)),
+                Weapon::Snake => Some(self.slither(i)),
+                _ => None,
+            };
+            if let Some(on) = passing {
+                if on {
                     i += 1;
                 } else {
                     self.shells.remove(i);

@@ -92,7 +92,7 @@ impl War {
             return Some("o vulcão vai explodir no fim desta vez!");
         }
         if self.visit_in() == Some(1) {
-            return Some("o trem fantasma passa no fim desta vez: saia do trilho!");
+            return Some(if self.map == Map::Jungle { "a cobra gigante passa no fim desta vez: saia das grutas!" } else { "o trem fantasma passa no fim desta vez: saia do trilho!" });
         }
         self.stuck_pane().map(|_| "uma janela travou: fecha no fim desta vez!")
     }

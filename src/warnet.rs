@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Boost, Crate, Effect, Fighter, Fx, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
+use crate::war::{Boost, Crate, Effect, Fighter, Fx, Gulp, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, SHIELD, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -100,7 +100,7 @@ pub fn state_json(war: &War, known: usize) -> Value {
         .fighters
         .iter()
         .map(|f| {
-            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6;
+            let flags = f.alive as u8 | (f.grounded as u8) << 1 | (f.walking as u8) << 2 | ((f.dir > 0.0) as u8) << 3 | (f.flip_at.is_some() as u8) << 4 | ((f.vy < 0.0) as u8) << 5 | (f.double as u8) << 6 | (f.swallowed() as u8) << 7;
             json!([t(f.x), t(f.y), f.hp, f.aim.round() as i32, flags, f.hurt_until.saturating_sub(war.now), f.shield])
         })
         .collect();
@@ -201,6 +201,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dir: if flags & 8 != 0 { 1.0 } else { -1.0 },
             hurt_until: now + f.u(5, 700)?,
             double: flags & 64 != 0,
+            gulp: (flags & 128 != 0).then_some(Gulp::Belly),
             shield: f.u(6, SHIELD as u64)? as i32,
             ..old.clone()
         });
@@ -219,7 +220,7 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
             dive: s.u(7, 1)? == 1,
             grounded: false,
             hits: 0,
-            fuse: s.u(8, 100)? * 100,
+            fuse: s.u(8, 200)? * 100,
         });
     }
     let mut crates = Vec::new();
@@ -401,7 +402,7 @@ mod tests {
         });
         assert!(both(Map::Cave, |_| ()).props.iter().any(|p| p.thing == Thing::Spike));
         assert!(both(Map::Moon, |_| ()).props.iter().any(|p| p.thing == Thing::Rocket));
-        const LOOSE: [Weapon; 5] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train];
+        const LOOSE: [Weapon; 6] = [Weapon::Ember, Weapon::Snow, Weapon::Rocket, Weapon::Paper, Weapon::Train, Weapon::Snake];
         let seen = both(Map::Volcano, |w| w.shells = LOOSE.map(|k| Shell::new(k, 300.0, 0)).to_vec());
         assert!(seen.shells.iter().map(|s| s.weapon).eq(LOOSE));
     }

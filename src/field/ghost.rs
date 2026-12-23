@@ -5,7 +5,7 @@ use super::scene::bayer;
 use super::{mix, speck};
 use crate::canvas::Canvas;
 use crate::war::{Phase, Shell, War};
-use crate::warmap::Car;
+use crate::warmap::{Car, Map};
 
 /// O quadro em volta da cara, em caras: esquerda, direita, cima e baixo.
 pub(super) const ROOM: [f32; 4] = [2.2, 1.5, 1.45, 2.0];
@@ -213,7 +213,7 @@ pub(super) fn train(c: &mut Canvas, war: &War, train: &Shell, s: i32) {
     }
 }
 
-/// Na vez do trem, luzinhas correm pelo trilho, no sentido em que ele vem.
+/// Na vez da visita, luzinhas correm pelo caminho, no sentido em que ela vem.
 pub(super) fn alarm(c: &mut Canvas, war: &War, s: i32) {
     if war.visit_in() != Some(1) || !matches!(war.phase, Phase::Turn { .. }) {
         return;
@@ -222,7 +222,11 @@ pub(super) fn alarm(c: &mut Canvas, war: &War, s: i32) {
     for (i, (x, y)) in war.world.land.rail.dots.iter().enumerate().step_by(8) {
         let on = (i / 8 + 1_000_000 - step % 1_000_000) % 6;
         if on < 2 {
-            let color = if on == 0 { 0xfffff0a0 } else { 0xffff5040 };
+            let color = match (on, war.map) {
+                (0, _) => 0xfffff0a0,
+                (_, Map::Jungle) => 0xff74c653,
+                _ => 0xffff5040,
+            };
             c.fill((x - 1) * s, (y + 1) * s, (x + 1) * s, (y + 3) * s, color);
         }
     }

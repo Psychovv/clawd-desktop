@@ -7,6 +7,7 @@ mod ghost;
 mod juice;
 mod omen;
 mod scene;
+mod snake;
 pub mod show;
 
 use crate::behavior::{Action, CROUCH_MS};
@@ -645,7 +646,7 @@ impl Field {
         self.stage(c, war, info, cam, text);
         self.minimap(c, war, info, cam);
         if !self.scene.gone(war) {
-            train_clock(c, war, cam, text);
+            visit_clock(c, war, cam, text);
         }
         top_bar(c, war, info, cam, text);
         weapons(c, war, cam, text);
@@ -692,17 +693,20 @@ impl Field {
         for k in &war.crates {
             crate_at(c, war, k, s);
         }
-        for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
+        for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive && !f.swallowed()) {
             fighter(c, war, i, f, &info.sides[f.team], s);
             bubble(c, war, f, s);
         }
-        juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
+        if !war.acting().swallowed() {
+            juice::held(c, war, war.acting(), &info.sides[war.acting().team], s);
+        }
         rope(c, war, s);
         umbrella(c, war, s);
         for shell in &war.shells {
             shell_at(c, war, shell.weapon, (shell.x, shell.y), (shell.vx, shell.vy), shell.age, &info.sides[war.fighters[shell.owner].team], s);
         }
         match war.visitor() {
+            Some(who) if who.weapon == Weapon::Snake => snake::crawl(c, war, who, s),
             Some(train) => ghost::train(c, war, train, s),
             None => ghost::alarm(c, war, s),
         }
@@ -755,13 +759,14 @@ impl Field {
     }
 }
 
-/// Quanto falta para o trem fantasma, embaixo do minimapa: o palhaço pode estar atrás de alguma coisa.
-fn train_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
+/// Quanto falta para a visita passar, embaixo do minimapa: quem conta pode estar atrás de alguma coisa.
+fn visit_clock(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     let Some(left) = war.visit_in().filter(|_| war.visitor().is_none() && !matches!(war.phase, Phase::Over { .. })) else { return };
     let (x, y, w, h) = cam.mini();
+    let who = war.map.visitor().map_or("", Weapon::name).to_lowercase();
     let (line, color) = match left {
-        1 => ("trem fantasma nesta vez!".to_string(), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
-        n => (format!("trem fantasma em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
+        1 => (format!("{who} nesta vez!"), if war.now / 350 % 2 == 0 { RED } else { YELLOW }),
+        n => (format!("{who} em {n} vezes"), if n == 2 { YELLOW } else { WHITE }),
     };
     outlined(c, text, &line, (4 * cam.s).max(11), x + w / 2, y + h + 5 * cam.s, color);
 }
@@ -1416,8 +1421,8 @@ fn shell_at(c: &mut Canvas, war: &War, weapon: Weapon, (x, y): (f32, f32), (vx, 
     match weapon {
         // nenhuma das duas sai voando
         Weapon::Umbrella | Weapon::Undo => {}
-        // (`stage` desenha: são vários vagões)
-        Weapon::Train => {}
+        // (`stage` desenha: não cabem num ponto só)
+        Weapon::Train | Weapon::Snake => {}
         Weapon::Bazooka => {
             let v = vx.hypot(vy).max(1.0);
             let (dx, dy) = (vx / v, vy / v);
@@ -1806,7 +1811,7 @@ fn icon(c: &mut Canvas, weapon: Weapon, cx: i32, cy: i32, u: i32) {
             r(0, -4, 1, 2, HINT);
             r(1, -5, 2, 1, YELLOW);
         }
-        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train => {}
+        Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake => {}
         Weapon::Strike | Weapon::Bomb => {
             r(-5, -4, 10, 2, WHITE);
             r(-1, -5, 5, 1, HINT);

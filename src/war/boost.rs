@@ -57,7 +57,7 @@ impl War {
 
     /// Quantas vezes o dano desta arma vale agora. (O que o mapa solta não conta.)
     pub(super) fn power(&self, w: Weapon) -> f32 {
-        let wild = matches!(w, Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train);
+        let wild = matches!(w, Weapon::Ember | Weapon::Snow | Weapon::Rocket | Weapon::Paper | Weapon::Train | Weapon::Snake);
         if self.strong && !wild { 2.0 } else { 1.0 }
     }
 
