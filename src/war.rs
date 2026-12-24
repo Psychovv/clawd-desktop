@@ -13,6 +13,7 @@ mod arms;
 mod blast;
 mod body;
 mod boost;
+pub mod boss;
 mod bot;
 mod breath;
 pub mod daily;
@@ -44,6 +45,7 @@ mod wild;
 pub use arms::{Weapon, ENDLESS, WEAPONS};
 pub use body::{Fighter, World};
 pub use boost::{Boost, BOOSTS, SHIELD};
+pub use boss::{Boss, Kind, BOSSES};
 pub use bot::{Bot, Level};
 pub(crate) use breath::toil;
 use breath::Breath;
@@ -180,6 +182,9 @@ pub struct War {
     /// A terra como era no começo.
     origin: Arc<Land>,
     pub fighters: Vec<Fighter>,
+    /// O chefe, no Chefão em Dupla, e os pedaços dele como alvos para o robô.
+    pub boss: Option<Boss>,
+    dummies: Vec<Fighter>,
     pub shells: Vec<Shell>,
     pub crates: Vec<Crate>,
     pub props: Vec<Prop>,
@@ -271,11 +276,16 @@ impl War {
     }
 
     fn on_land(map: Map, land: Land, seed: u64, rules: Rules) -> War {
+        War::against(map, land, seed, rules, None)
+    }
+
+    /// A guerra pronta; com `boss`, os dois times contra ele.
+    fn against(map: Map, land: Land, seed: u64, rules: Rules, boss: Option<(Kind, Level)>) -> War {
         let h = land.h;
         let lift = if rules.twist() == Twist::Light { (map.gravity() * 0.55).max(0.35) } else { map.gravity() };
         let gust = if rules.twist() == Twist::Gale { map.wind().max(0.6) * 1.5 } else { map.wind() };
         let origin = Arc::new(land.clone());
-        let world = World { land, sea: h as f32 - SEA, gravity: GRAVITY * lift, gust };
+        let world = World { land, sea: h as f32 - SEA, gravity: GRAVITY * lift, gust, bulk: Vec::new() };
         let mut war = War {
             map,
             rules,
@@ -283,6 +293,8 @@ impl War {
             world,
             origin,
             fighters: Vec::new(),
+            boss: None,
+            dummies: Vec::new(),
             shells: Vec::new(),
             crates: Vec::new(),
             props: Vec::new(),
@@ -323,6 +335,9 @@ impl War {
             armed: false,
             rng: Rng::new(seed),
         };
+        if let Some((kind, level)) = boss {
+            war.wake_boss(kind, level);
+        }
         war.place();
         war.scatter();
         war.prepare();
@@ -330,6 +345,7 @@ impl War {
         war.active = rules.team() * first;
         war.next[first] = 1 % rules.team();
         war.begin_turn();
+        war.scheme();
         war
     }
 
@@ -348,7 +364,8 @@ impl War {
         let w = self.world.land.w as f32;
         let swap = usize::from(self.rng.chance(0.5));
         // uma faixa do campo para cada um, alternando os times
-        let (start, wide) = (w * 0.05, w * 0.9 / n as f32);
+        let (start, end) = self.arena();
+        let wide = if self.boss.is_some() { (end - start) / n as f32 } else { w * 0.9 / n as f32 };
         let lanes: Vec<(f32, f32)> = (0..n)
             .map(|i| {
                 let slot = (i % size * 2 + (i / size + swap) % 2) as f32;
@@ -438,10 +455,11 @@ impl War {
         self.move_shells(input);
         self.move_crates();
         self.move_props();
+        self.move_boss();
         match self.phase {
             // caiu na água ou se machucou na própria vez: acabou a vez
             Phase::Turn { .. } if !self.acting().alive || self.acting().hurt_until > now => self.settle(),
-            Phase::Flying if self.shells.is_empty() && !self.fleeing() => self.settle(),
+            Phase::Flying if self.shells.is_empty() && !self.fleeing() && !self.boss_busy() => self.settle(),
             Phase::Settle { since, calm } => self.count_damage(since, calm),
             _ => {}
         }

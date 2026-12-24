@@ -84,7 +84,7 @@ impl War {
         near.filter(|x| (8..self.world.land.w - 8).contains(x)).find_map(on).unwrap_or((x as f32, y as f32))
     }
 
-    fn spit(&mut self, from: (f32, f32), shore: (i32, i32)) {
+    pub(super) fn spit(&mut self, from: (f32, f32), shore: (i32, i32), hit: i32) {
         let (x, y) = self.dry(shore);
         let g = self.world.gravity;
         for k in 0..self.fighters.len() {
@@ -101,7 +101,7 @@ impl War {
             (f.vx, f.vy) = ((x - from.0) / (up + down), -up * g);
             f.gulp = Some(Gulp::Spat(y));
             self.effect(Fx::Splash, from.0, from.1);
-            self.hurt(k, HIT);
+            self.hurt(k, hit);
         }
     }
 
@@ -116,7 +116,7 @@ impl War {
         if snake.age >= snake.fuse {
             // não leva ninguém embora
             if let Some((_, shore)) = self.shores().into_iter().max_by_key(|s| s.0).filter(|_| full) {
-                self.spit((shore.0 as f32, shore.1 as f32 + 30.0), shore);
+                self.spit((shore.0 as f32, shore.1 as f32 + 30.0), shore, HIT);
             }
             return false;
         }
@@ -126,7 +126,7 @@ impl War {
             (s.x, s.y, s.vx, s.vy) = (head.x, head.y, head.dx * 100.0, head.dy * 100.0);
             self.bite(i, (head.x + head.dx * MOUTH, head.y + head.dy * MOUTH));
             if let Some((_, shore)) = shore {
-                self.spit((head.x + head.dx * MOUTH, head.y + head.dy * MOUTH), shore);
+                self.spit((head.x + head.dx * MOUTH, head.y + head.dy * MOUTH), shore, HIT);
             }
         }
         // quem está dentro vai junto

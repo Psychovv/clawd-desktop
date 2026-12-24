@@ -33,6 +33,8 @@ struct Hit {
     x: f32,
     y: f32,
     who: Option<usize>,
+    /// Pegou no chefe (`true`: no ponto fraco).
+    boss: Option<bool>,
 }
 
 impl War {
@@ -51,12 +53,13 @@ impl War {
             };
             let who = (0..self.fighters.len()).find(|&i| i != self.active && body(&self.fighters[i]));
             let thing = self.props.iter().any(|p| (p.x - x).hypot(p.y - 4.0 - y) < 5.0) || self.crates.iter().any(|c| (c.x - x).hypot(c.y - 4.0 - y) < 5.0);
-            if who.is_some() || thing || self.world.land.at(x.round() as i32, y.round() as i32) {
-                return Hit { x, y, who };
+            let boss = self.world.bulk.iter().find(|p| (p.x - x).powi(2) + (p.y - y).powi(2) <= p.r * p.r).map(|p| p.weak);
+            if who.is_some() || boss.is_some() || thing || self.world.land.at(x.round() as i32, y.round() as i32) {
+                return Hit { x, y, who, boss: boss.filter(|_| who.is_none()) };
             }
         }
         let (x, y) = at(RANGE);
-        Hit { x, y, who: None }
+        Hit { x, y, who: None, boss: None }
     }
 
     /// Um tiro de espingarda. O primeiro gasta a arma e deixa a vez correr; o segundo encerra.
@@ -78,13 +81,16 @@ impl War {
             f.grounded = false;
             self.hurt(i, PELLETS * self.power(Weapon::Shotgun) as i32);
         }
+        if let Some(weak) = hit.boss {
+            self.wound(PELLETS * self.power(Weapon::Shotgun) as i32, weak);
+        }
         let q = |v: f32| (v * 10.0).round() / 10.0;
         if hit.who.is_some() || self.world.land.at(hit.x.round() as i32, hit.y.round() as i32) {
             self.dig(q(hit.x), q(hit.y), NICK);
         }
         self.chain(hit.x, hit.y, NICK);
         // o segundo tiro, ou não sobrou em quem atirar
-        if self.barrels == 0 || self.team_hp(1 - self.acting().team) == 0 {
+        if self.barrels == 0 || self.beaten() {
             self.barrels = 0;
             self.start_retreat();
         }
@@ -107,7 +113,7 @@ impl War {
 
     /// Quanto a água sobe no turno `turn`.
     fn rise(&self, turn: u32) -> f32 {
-        let since = turn.checked_sub(self.rules.tide_turn(self.map));
+        let since = turn.checked_sub(self.tide_turn());
         since.map_or(0.0, |n| (TIDE_FIRST + n as f32 * TIDE_MORE).min(TIDE_MAX))
     }
 
@@ -147,8 +153,12 @@ pub(super) fn aims(me: &Fighter) -> impl Iterator<Item = Plan> {
 
 /// Apontando assim tem alguém do outro time na linha? Quanto vale.
 pub(super) fn sight(war: &War, p: Plan) -> Option<f32> {
-    let foe = war.trace(p.dir, p.aim).who.map(|i| &war.fighters[i]).filter(|f| f.team != war.acting().team && f.hp > 0)?;
+    let hit = war.trace(p.dir, p.aim);
     let hits = if war.half_done() { 1 } else { BARRELS as i32 };
+    if let Some(weak) = hit.boss {
+        return Some((PELLETS * hits) as f32 * if weak { 1.5 } else { 1.0 } + 6.0);
+    }
+    let foe = hit.who.map(|i| &war.fighters[i]).filter(|f| war.rival(war.acting().team, f.team) && f.hp > 0)?;
     // é tiro certo: vale um pouco mais que um tirão que pode errar
     let dmg = (PELLETS * hits).min(foe.hp + 10) as f32 + 6.0;
     Some(dmg + if foe.hp <= PELLETS * hits { 25.0 } else { 0.0 })

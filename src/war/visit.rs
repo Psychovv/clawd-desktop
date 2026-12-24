@@ -24,7 +24,7 @@ impl Map {
 impl War {
     /// Em quantas vezes ele passa: 1 é no fim desta. (Sai só do que os dois PCs já sabem.)
     pub fn visit_in(&self) -> Option<u32> {
-        (self.map.visitor().is_some() && !self.world.land.rail.dots.is_empty()).then(|| EVERY - (self.turn.max(1) - 1) % EVERY)
+        (self.map.visitor().is_some() && self.boss.is_none() && !self.world.land.rail.dots.is_empty()).then(|| EVERY - (self.turn.max(1) - 1) % EVERY)
     }
 
     /// Ele, se está passando agora.
@@ -68,6 +68,9 @@ impl War {
 
     /// Este lugar fica no caminho de quem sai no fim desta vez?
     pub fn on_the_line(&self, x: f32, y: f32) -> bool {
+        if self.boss.is_some() {
+            return self.marked(x, y);
+        }
         if self.visit_in() != Some(1) || !matches!(self.phase, Phase::Turn { .. }) {
             return false;
         }

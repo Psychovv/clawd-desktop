@@ -137,7 +137,7 @@ impl War {
 
     /// Cabe alguém com os pés em (x, y)?
     pub fn can_warp(&self, x: f32, y: f32) -> bool {
-        (6.0..self.world.land.w as f32 - 6.0).contains(&x) && y > TALL as f32 && y < self.world.sea - 2.0 && !self.world.blocked(x, y)
+        (6.0..self.world.land.w as f32 - 6.0).contains(&x) && y > TALL as f32 && y < self.world.sea - 2.0 && !self.world.blocked(x, y) && !self.world.bumps(x, y - 4.0)
     }
 
     /// Gasta a munição da arma de agora.

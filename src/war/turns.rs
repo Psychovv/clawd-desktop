@@ -10,6 +10,8 @@ const END_MS: u64 = 2200;
 const CALM_MS: u64 = 700;
 /// E um pouco mais quando alguém tem algo a dizer.
 const TALK_MS: u64 = 600;
+/// Quantas vezes a mais a maré espera no Chefão.
+const LATE: u32 = 8;
 /// Ninguém para quieto por esse tempo: segue o jogo assim mesmo.
 const SETTLE_MAX_MS: u64 = 9000;
 
@@ -23,7 +25,12 @@ impl War {
     }
 
     pub fn tide(&self) -> bool {
-        self.turn >= self.rules.tide_turn(self.map)
+        self.turn >= self.tide_turn()
+    }
+
+    /// Turno em que a maré começa. Contra um chefe ela espera mais: quem tem que apertar é ele.
+    pub fn tide_turn(&self) -> u32 {
+        self.rules.tide_turn(self.map) + if self.boss.is_some() { LATE } else { 0 }
     }
 
     pub(super) fn begin_turn(&mut self) {
@@ -43,6 +50,7 @@ impl War {
         self.stand();
         self.picking = false;
         self.tally = Tally::start(self);
+        self.boss_rests();
         self.weapon = Weapon::Bazooka;
         self.charge = None;
         (self.fuse, self.barrels) = (guns::FUSE, 0);
@@ -60,8 +68,14 @@ impl War {
 
     /// Passa a vez para o próximo vivo do outro time, ou acaba.
     fn next_turn(&mut self) {
+        if self.boss.is_some() {
+            if let Some(winner) = self.verdict() {
+                self.phase = Phase::Over { winner, at: self.now };
+                return;
+            }
+        }
         let left = [0, 1].map(|t| if self.king(t).is_some_and(|k| !self.fighters[k].alive) { 0 } else { self.alive(t) });
-        if left.contains(&0) {
+        if self.boss.is_none() && left.contains(&0) {
             let winner = match left {
                 [0, 0] => None,
                 [0, _] => Some(1),
@@ -71,6 +85,8 @@ impl War {
             return;
         }
         let team = self.next_team();
+        // (no Chefão, com um time todo fora, o outro joga as duas)
+        let team = if left[team] == 0 { 1 - team } else { team };
         let size = self.rules.team();
         let pick = (0..size).map(|i| (self.next[team] + i) % size).find(|&i| self.fighters[team * size + i].alive).unwrap_or(0);
         self.next[team] = (pick + 1) % size;
@@ -112,7 +128,7 @@ impl War {
                 return;
             }
         }
-        if !self.surprise() {
+        if !self.surprise() && !self.boss_turn() {
             self.next_turn();
         }
     }
@@ -123,7 +139,8 @@ impl War {
             self.charge = None;
             self.drop_tools();
             self.shells.clear();
-            self.phase = Phase::Over { winner: Some(1 - team), at: self.now };
+            let winner = if self.boss.is_some() { None } else { Some(1 - team) };
+            self.phase = Phase::Over { winner, at: self.now };
         }
     }
 }

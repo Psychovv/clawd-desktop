@@ -199,7 +199,7 @@ impl War {
                 p.fuse = match p.fuse {
                     Some(left) => Some(left.saturating_sub(STEP_MS)),
                     None if p.born == self.turn => None,
-                    None => self.fighters.iter().any(|f| f.alive && (f.x - p.x).abs() < 13.0 && (f.y - p.y).abs() < 11.0).then_some(MINE_MS),
+                    None => (self.fighters.iter().any(|f| f.alive && (f.x - p.x).abs() < 13.0 && (f.y - p.y).abs() < 11.0) || self.world.bulk.iter().any(|b| (b.x - p.x).hypot(b.y - p.y) < b.r + 9.0)).then_some(MINE_MS),
                 };
             }
             if p.fuse == Some(0) {

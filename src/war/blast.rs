@@ -14,6 +14,8 @@ impl War {
         let (dx, dy) = me.aim_dir();
         self.effect(Fx::Puff, me.x + me.dir * 9.0, me.y - 5.0);
         let hits: Vec<usize> = (0..self.fighters.len()).filter(|&j| j != i && in_reach(&me, &self.fighters[j])).collect();
+        let push = Weapon::Shove.blast().1 * self.power(Weapon::Shove);
+        self.jostle(push);
         for j in hits {
             let f = &mut self.fighters[j];
             f.vx = dx * 90.0 + me.dir * 90.0;
@@ -81,6 +83,7 @@ impl War {
             f.walking = false;
             self.hurt(i, (dmg * force).round() as i32);
         }
+        self.scorch(x, y, r, dmg);
         self.chain(x, y, r);
         self.stir(x, y, r);
     }

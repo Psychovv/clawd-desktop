@@ -13,6 +13,8 @@ pub struct World {
     pub(super) gravity: f32,
     /// Quanto o vento empurra neste mapa.
     pub(super) gust: f32,
+    /// O corpo do chefe, se tem um: tiro que encosta explode.
+    pub(super) bulk: Vec<super::boss::Part>,
 }
 
 impl World {
@@ -43,7 +45,7 @@ impl World {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Fighter {
     pub team: usize,
     pub name: String,

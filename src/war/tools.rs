@@ -43,12 +43,13 @@ impl War {
     /// O vampiro: quem joga se cura com o que tirou do outro time.
     pub(super) fn drain(&mut self, team: usize, lost: i32) {
         let max = self.rules.hp();
-        let f = &mut self.fighters[self.active];
-        if self.rules.twist() != Twist::Vampire || f.team == team || !f.alive || f.hp <= 0 {
+        let f = &self.fighters[self.active];
+        if self.rules.twist() != Twist::Vampire || f.team == team || !f.alive || f.hp <= 0 || !self.rival(f.team, team) {
             return;
         }
         let gain = ((lost as f32 * DRAIN) as i32).min(max - f.hp);
         if gain > 0 {
+            let f = &mut self.fighters[self.active];
             f.hp += gain;
             let (x, y) = (f.x, f.y - 16.0);
             self.effect(Fx::Heal(gain), x, y);
@@ -84,6 +85,7 @@ impl War {
 
     pub(super) fn undo(&mut self, x: f32, y: f32) {
         self.dig(x.trunc(), y.trunc(), super::wild::UNDO);
+        self.make_room();
         self.effect(Fx::Warp, x, y + 8.0);
     }
 
@@ -105,6 +107,7 @@ impl War {
             && y < self.world.sea
             && !self.world.land.at(x as i32, y as i32)
             && !self.someone_in(x - hw, y - hh, x + hw, y + hh)
+            && !(-5..=5).any(|k| self.world.bumps(x, y + k as f32 / 5.0 * hh))
     }
 
     pub(super) fn build(&mut self, x: f32, y: f32) {

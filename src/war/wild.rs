@@ -155,7 +155,7 @@ impl War {
 
     /// Entre uma vez e outra. `true`: aprontou, espera acabar.
     pub(super) fn surprise(&mut self) -> bool {
-        if self.wild.done == self.turn || self.alive(0) == 0 || self.alive(1) == 0 {
+        if self.wild.done == self.turn || self.decided() {
             return false;
         }
         self.wild.done = self.turn;

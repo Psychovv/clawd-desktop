@@ -166,16 +166,18 @@ pub(super) fn bombs(x: f32, dir: f32, owner: usize) -> [Shell; 5] {
 pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight {
     super::toil(1);
     s.age += STEP_MS;
+    let boss = !world.bulk.is_empty();
     let touches = |s: &Shell| {
-        fighters.iter().enumerate().any(|(i, f)| {
+        boss && world.bumps(s.x, s.y) || fighters.iter().enumerate().any(|(i, f)| {
             let own = i == s.owner && s.age < 400;
             // o gatinho só para nos inimigos
-            let friend = s.weapon == Weapon::Cat && fighters[s.owner].team == f.team;
+            let friend = s.weapon == Weapon::Cat && (boss || fighters[s.owner].team == f.team);
             let (cx, cy) = f.center();
             f.alive && !own && !friend && (s.x - cx).abs() <= HALF as f32 + 2.0 && (s.y - cy).abs() <= TALL as f32 / 2.0 + 2.0
         })
     };
-    let hit = |x: f32, y: f32| world.land.at(round(x), round(y));
+    // (o que quica também quica no chefe, e o que gruda gruda nele)
+    let hit = |x: f32, y: f32| world.land.at(round(x), round(y)) || boss && world.bumps(x, y);
     if s.weapon == Weapon::Cat {
         if s.age >= CAT_MS {
             return Flight::Boom;
@@ -265,7 +267,7 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
         return Flight::Boom;
     }
     let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
-    super::toil(n as u32);
+    super::toil(if boss { 2 * n as u32 } else { n as u32 });
     for _ in 0..n as i32 {
         let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
         if s.weapon.on_contact() {

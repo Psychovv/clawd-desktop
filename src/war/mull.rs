@@ -2,6 +2,7 @@
 //! um pouco por passo do jogo.
 
 use super::blast::{blast_on, in_reach};
+use super::boss::graze;
 use super::bot::Plan;
 use super::gadgets::{pigeon, POISON, POISON_TURNS};
 use super::shell::{bombs, fly, shot, Flight};
@@ -82,7 +83,7 @@ fn tries(war: &War, level: Level) -> Vec<Plan> {
     let me = war.acting();
     let smart = level != Level::Easy;
     let has = |w: Weapon| war.has(me.team, w);
-    let foes = || war.fighters.iter().filter(|o| o.alive && o.team != me.team);
+    let foes = || war.foes(me.team);
     let base = Plan::idle(me);
     let mut out = Vec::new();
     for dir in [-1.0, 1.0] {
@@ -113,14 +114,14 @@ fn tries(war: &War, level: Level) -> Vec<Plan> {
             let at = me.x + dir * 5.0;
             let wakes = foes().any(|o| (o.x - at).abs() < 11.0 && (o.y - me.y).abs() < 9.0);
             let others = war.fighters.iter().enumerate().filter(|(i, o)| *i != war.active && o.alive);
-            let hits = others.filter_map(|(_, o)| blast_on(o, at, me.y - 2.0, r).map(|b| dmg * b.0 * if o.team == me.team { -1.4 } else { 0.8 }));
+            let hits = others.filter_map(|(_, o)| blast_on(o, at, me.y - 2.0, r).map(|b| dmg * b.0 * if war.rival(me.team, o.team) { 0.8 } else { -1.4 }));
             if wakes {
                 out.push(Plan { weapon: Weapon::Mine, score: hits.sum(), ..base });
             }
         }
         // empurrão: vale muito se tem água ou buraco do outro lado
         let f = Fighter { dir, ..me.clone() };
-        for foe in war.fighters.iter().filter(|o| o.team != me.team && in_reach(&f, o)) {
+        for foe in war.foes(me.team).filter(|o| in_reach(&f, o)) {
             let far = foe.x + dir * 55.0;
             let wet = !(0..90).any(|d| war.world.support(far, foe.y - 10.0 + d as f32) && foe.y - 10.0 + (d as f32) < war.world.sea);
             out.push(Plan { weapon: Weapon::Shove, aim: 25.0, score: if wet { 120.0 } else { 16.0 }, ..base });
@@ -132,7 +133,7 @@ fn tries(war: &War, level: Level) -> Vec<Plan> {
         if has(Weapon::Dynamite) && safe_run(war, me, -dir, 45.0) {
             let (r, dmg) = Weapon::Dynamite.blast();
             let near = war.fighters.iter().enumerate().filter(|(i, o)| *i != war.active && o.alive && (o.x - me.x) * dir > -4.0);
-            let hits = near.filter_map(|(_, o)| blast_on(o, me.x, me.y - 2.0, r).map(|b| dmg * b.0 * if o.team == me.team { -1.4 } else { 1.0 }));
+            let hits = near.filter_map(|(_, o)| blast_on(o, me.x, me.y - 2.0, r).map(|b| dmg * b.0 * if war.rival(me.team, o.team) { 1.0 } else { -1.4 }));
             out.push(Plan { weapon: Weapon::Dynamite, score: hits.sum(), ..base });
         }
         if smart && has(Weapon::Cat) {
@@ -217,11 +218,17 @@ fn worth(war: &War, x: f32, y: f32, weapon: Weapon) -> f32 {
         if war.king(f.team) == Some(i) {
             v *= 1.6;
         }
-        score += match (f.team == team, i == war.active) {
+        score += match (!war.rival(team, f.team), i == war.active) {
             (true, true) => -2.0 * v,
             (true, false) => -1.4 * v,
             _ => v,
         };
+    }
+    if let Some((force, weak)) = graze(&war.world.bulk, x, y, r) {
+        super::toil(50);
+        let sick = war.foe().is_some_and(|b| b.poison > 0);
+        let later = if weapon == Weapon::Stink && !sick { 45.0 } else { 0.0 };
+        score += dmg * force * if weak { 1.5 } else { 1.0 } + later;
     }
     score
 }
@@ -239,8 +246,8 @@ pub(super) fn safe_run(war: &War, me: &Fighter, dir: f32, far: f32) -> bool {
 fn dive_at(war: &War, f: &Fighter, power: f32) -> Option<(u64, f32, f32)> {
     let mut s = shot(f, war.active, Weapon::Bird, power, war.force);
     while fly(&war.world, &war.fighters, &mut s, war.wind) == Flight::On && s.age < 6000 {
-        let above = |o: &Fighter| o.alive && o.team != f.team && (o.x - s.x).abs() < 4.0 && o.y > s.y + 14.0;
-        if s.age > 250 && war.fighters.iter().any(above) {
+        let above = |o: &Fighter| (o.x - s.x).abs() < 4.0 && o.y > s.y + 14.0;
+        if s.age > 250 && war.foes(f.team).any(above) {
             let mut d = s.clone();
             d.dive();
             for _ in 0..200 {

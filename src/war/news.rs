@@ -138,8 +138,8 @@ impl War {
         let lost = |i: usize| self.tally.before.get(i).map_or(0, |b| b.0 - self.fighters[i].hp);
         let died = |i: usize| self.tally.before.get(i).is_some_and(|b| b.1) && !self.fighters[i].alive;
         let wet = |i: usize| self.tally.wet.contains(&i);
-        let fighters = &self.fighters;
-        let ids = |foes: bool| (0..fighters.len()).filter(move |&i| i != me && (fighters[i].team != team) == foes);
+        let (fighters, war) = (&self.fighters, &*self);
+        let ids = |foes: bool| (0..fighters.len()).filter(move |&i| i != me && war.rival(team, fighters[i].team) == foes);
         let hardest = |foes: bool| ids(foes).filter(|&i| lost(i) > 0).max_by_key(|&i| lost(i));
         let dead: Vec<usize> = ids(true).filter(|&i| died(i)).collect();
         let (talk, foe) = if died(me) {

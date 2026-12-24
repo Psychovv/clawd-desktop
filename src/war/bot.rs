@@ -191,7 +191,7 @@ impl Bot {
             if !good && self.walks == 0 && self.level != Level::Easy {
                 // daqui não dá: chega mais perto de alguém
                 self.walks = 1;
-                let foes: Vec<(f32, f32)> = war.fighters.iter().filter(|f| f.alive && f.team != me.team).map(|f| (f.x, f.y)).collect();
+                let foes: Vec<(f32, f32)> = war.foes(me.team).map(|f| (f.x, f.y)).collect();
                 let dry = war.tide_mark().unwrap_or(war.world.sea);
                 self.hunt = Some(route::Hunt::new(war, 9_000, Goal::Near { foes, dry }));
                 return input;
@@ -206,7 +206,7 @@ impl Bot {
             // nada bom daqui, nem andando: uma manobra?
             if !good && self.level != Level::Easy {
                 if !std::mem::replace(&mut self.mused, true) {
-                    let foes = war.fighters.iter().filter(|f| f.alive && f.team != me.team);
+                    let foes = war.foes(me.team);
                     let foe = foes.min_by(|a, b| (a.x - me.x).abs().total_cmp(&(b.x - me.x).abs()));
                     self.ideas = Stunt::all(if foe.is_some_and(|f| f.x < me.x) { -1.0 } else { 1.0 });
                 }
@@ -351,7 +351,7 @@ impl Bot {
         if self.level == Level::Easy || !war.has(me.team, Weapon::Wall) || !self.rng.chance(0.25) {
             return None;
         }
-        let foes = war.fighters.iter().filter(|f| f.alive && f.team != me.team);
+        let foes = war.foes(me.team);
         let foe = foes.min_by(|a, b| (a.x - me.x).abs().total_cmp(&(b.x - me.x).abs())).filter(|f| (f.x - me.x).abs() > 70.0)?;
         let at = (me.x + (foe.x - me.x).signum() * 18.0, me.y - 10.0);
         let plan = Plan { weapon: Weapon::Wall, dir: me.dir, aim: me.aim, power: 1.0, score: 1.0, target: Some(at), ..Plan::idle(me) };
@@ -387,7 +387,7 @@ impl Bot {
     pub(super) fn walk(&mut self, war: &War) -> Input {
         let me = war.acting();
         let mut input = Input::default();
-        let foes = war.fighters.iter().filter(|f| f.alive && f.team != me.team);
+        let foes = war.foes(me.team);
         let Some(foe) = foes.min_by(|a, b| (a.x - me.x).abs().total_cmp(&(b.x - me.x).abs())) else { return input };
         // caixa por perto vale o passeio
         let goal = near_crate(war).unwrap_or(foe.x);
@@ -431,7 +431,7 @@ impl Bot {
         if !war.has(me.team, Weapon::Teleport) {
             return None;
         }
-        let foes: Vec<&Fighter> = war.fighters.iter().filter(|f| f.alive && f.team != me.team).collect();
+        let foes: Vec<&Fighter> = war.foes(me.team).collect();
         if foes.is_empty() {
             return None;
         }

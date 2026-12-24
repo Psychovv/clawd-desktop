@@ -57,6 +57,7 @@ impl War {
             f.poison = POISON_TURNS;
             self.hurt(i, (dmg * force).round() as i32);
         }
+        self.stink_boss(x, y, r, dmg, POISON_TURNS);
     }
 
     /// Começou a vez do time: o veneno tira mais um pouco de cada um dele.
