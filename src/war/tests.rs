@@ -2,7 +2,7 @@
 
 use super::arms::AMMO;
 use super::body::step_along;
-use super::bot::land_at;
+use super::mull::land_at;
 use super::things::MAX_CRATES;
 use super::*;
 use crate::warmap::PLACES as MAPS;
@@ -1516,6 +1516,60 @@ fn stunts_are_only_done_when_they_pay_off() {
     assert!(done > 0, "nunca usou uma ferramenta");
 }
 
+/// Pensar não segura a janela: cada chamada faz só um pouco do trabalho (contado, porque o relógio do CI
+/// varia), mesmo com cinco por time e fartura de armas. E contado assim dá sempre a mesma partida.
+#[test]
+fn the_robot_thinks_a_little_at_a_time() {
+    use super::breath::{Breath, MAX};
+    let play = |map: Map, seed: u64| {
+        let mut war = War::with_rules(map, seed, Rules::from_picks([4, 1, 1, 1, 2]));
+        let mut bots = [Bot::new(Level::Hard, seed), Bot::new(Level::Normal, seed + 9)];
+        let mut most = 0;
+        while war.turn < 24 && !matches!(war.phase, Phase::Over { .. }) {
+            let breath = Breath::new();
+            let input = bots[war.acting().team].input(&war);
+            most = most.max(breath.spent());
+            war.step(input);
+        }
+        (most, war.now, war.holes)
+    };
+    std::thread::scope(|s| {
+        for map in [Map::Park, Map::Jungle, Map::Moon, Map::Desert] {
+            s.spawn(move || {
+                let (most, now, holes) = play(map, 2);
+                // o que não dá para parar no meio (um tiro, um ensaio de manobra) passa um pouco da conta
+                assert!((MAX..MAX * 2).contains(&most), "{map:?}: {most} de trabalho numa chamada só");
+                if map == Map::Desert {
+                    let again = play(map, 2);
+                    assert!(again.1 == now && again.2 == holes, "a mesma semente deu outra partida");
+                }
+            });
+        }
+    });
+}
+
+/// O que ele já pensou não vale mais se alguém saiu do lugar enquanto isso.
+#[test]
+fn the_robot_thinks_again_when_something_moves() {
+    let mut war = flat();
+    for f in war.fighters.iter_mut().skip(1) {
+        f.x = 60.0;
+    }
+    let foe = war.fighters.iter().position(|f| f.team == 1).unwrap();
+    war.fighters[foe].x = 330.0;
+    let mut bot = Bot::new(Level::Hard, 4);
+    while matches!(war.phase, Phase::Turn { .. }) {
+        if war.now == 50 * STEP_MS {
+            // (já sabia o tiro, e ainda não era hora de atirar)
+            war.fighters[foe].x = 250.0;
+        }
+        let input = bot.input(&war);
+        war.step(input);
+    }
+    until_next_turn(&mut war);
+    assert!(war.fighters[foe].hp < 100 || !war.fighters[foe].alive, "atirou onde ele estava");
+}
+
 /// O difícil ganha do fácil na maioria das vezes, e pensar não trava a tela.
 #[test]
 #[ignore = "estatística: cargo test --release bot_levels -- --ignored --nocapture"]
@@ -1627,4 +1681,39 @@ fn weapon_stats() {
         }
     }
     assert!((16.0..32.0).contains(&mean), "a partida ficou curta ou comprida demais");
+}
+
+/// Quanto o computador segura a janela: a pior chamada de `input` em cada mapa.
+#[test]
+#[ignore = "relógio: CARGO_PROFILE_TEST_OPT_LEVEL=s cargo test bot_pace -- --ignored --nocapture"]
+fn bot_pace() {
+    // a mesma partida três vezes, ficando com o menor tempo de cada chamada: tira o que é do sistema
+    let play = |map: Map| {
+        let (mut war, mut bots) = (War::new(map, 1), [Bot::new(Level::Normal, 1), Bot::new(Level::Normal, 10)]);
+        // de cada chamada: em que vez foi e quanto levou (µs)
+        let (mut calls, mut waits) = (Vec::new(), Vec::new());
+        while !matches!(war.phase, Phase::Over { .. }) {
+            let t = std::time::Instant::now();
+            let input = bots[war.acting().team].input(&war);
+            calls.push((war.turn, t.elapsed().as_micros()));
+            let was = war.phase;
+            war.step(input);
+            if matches!(was, Phase::Turn { .. }) && war.phase == Phase::Flying {
+                waits.push(war.now - war.turn_at);
+            }
+        }
+        (calls, waits)
+    };
+    for map in [Map::Park, Map::Jungle, Map::Moon, Map::Isles, Map::Volcano, Map::Cheese] {
+        let (mut calls, mut waits) = play(map);
+        for _ in 0..2 {
+            calls.iter_mut().zip(play(map).0).for_each(|(a, b)| a.1 = a.1.min(b.1));
+        }
+        waits.sort();
+        let turns = calls.last().map_or(0, |c| c.0);
+        let slow = |us: u128| (1..=turns).filter(|t| calls.iter().any(|c| c.0 == *t && c.1 > us)).count();
+        let top = calls.iter().map(|c| c.1).max().unwrap_or(0) as f32 / 1000.0;
+        let wait = waits.get(waits.len() / 2).unwrap_or(&0);
+        eprintln!("{:<8} pior {top:>5.1} ms; vezes com chamada de mais de 33 ms: {}, de 8 ms: {}, de {turns}; tiro aos {wait} ms (mediana)", map.name(), slow(33_000), slow(8_000));
+    }
 }

@@ -2,12 +2,15 @@
 //! testada numa cópia do jogo antes, e só vale se deixar um tiro melhor do que o de agora.
 
 use super::trigger::CHARGE_MS;
-use super::{Bot, Input, Phase, War, Weapon, STEP_MS};
+use super::mull::Mull;
+use super::{Bot, Breath, Input, Phase, War, Weapon, STEP_MS};
 
 /// Desiste da manobra depois disso (passos).
 const LONG: u16 = 600;
 /// Quanto sobe pela corda antes de só balançar (passos).
 const CLIMB: u16 = 28;
+/// O trabalho de um passo do jogo inteiro (ver `breath`).
+const STEP: u32 = 25;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stunt {
@@ -82,6 +85,7 @@ impl Stunt {
         let (me, hp, turn) = (war.active, war.acting().hp, war.turn);
         while let Some(input) = self.input(&war) {
             war.step(input);
+            super::toil(STEP);
             if war.turn != turn || !matches!(war.phase, Phase::Turn { .. }) || war.fighters[me].hp < hp {
                 return None;
             }
@@ -90,22 +94,36 @@ impl Stunt {
     }
 }
 
+/// Uma manobra sendo testada: o jogo como fica depois dela, e o tiro que dá para dar dali.
+pub(super) struct Trial {
+    stunt: Stunt,
+    after: War,
+    mull: Mull,
+}
+
 impl Bot {
-    /// Testa uma manobra por quadro, para não travar a tela. `true`: ainda está pensando.
-    pub(super) fn ponder(&mut self, war: &War, score: f32) -> bool {
-        let Some(mut stunt) = self.ideas.pop() else { return false };
-        if war.has(war.acting().team, stunt.weapon) {
-            if let Some(after) = stunt.rehearse(war) {
-                let got = self.think(&after).map_or(0.0, |p| p.score);
+    /// Testa as manobras aos poucos, para não travar a tela. `true`: ainda está pensando.
+    pub(super) fn ponder(&mut self, war: &War, score: f32, breath: &Breath) -> bool {
+        if self.trial.is_none() && self.ideas.is_empty() {
+            return false;
+        }
+        while !breath.out() {
+            if let Some(t) = &mut self.trial {
+                let Some(plan) = t.mull.more(&t.after, self.level, breath) else { return true };
+                let (got, stunt) = (plan.map_or(0.0, |p| p.score), t.stunt);
+                self.trial = None;
                 // só se o que vem depois compensa
                 if got > 18.0 && got > score + 10.0 && self.best.is_none_or(|(s, _)| got > s) {
-                    stunt.tick = 0;
                     self.best = Some((got, stunt));
                 }
+            } else if let Some(stunt) = self.ideas.pop() {
+                if war.has(war.acting().team, stunt.weapon) {
+                    self.trial = stunt.rehearse(war).map(|after| Trial { stunt, mull: Mull::new(&after, self.level), after });
+                }
+            } else {
+                self.stunt = self.best.take().map(|b| b.1);
+                break;
             }
-        }
-        if self.ideas.is_empty() {
-            self.stunt = self.best.take().map(|b| b.1);
         }
         true
     }

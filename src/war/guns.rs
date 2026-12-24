@@ -1,7 +1,7 @@
 //! A espingarda (tiro reto, dois por vez), a marca do último tiro e a maré que avisa antes.
 
 use super::bot::Plan;
-use super::{Bot, Fx, Input, War, Weapon, DT, HALF, TALL};
+use super::{Fighter, Fx, Input, War, Weapon, DT, HALF, TALL};
 use crate::geom::clamp;
 
 /// Quantos tiros a espingarda dá na mesma vez, quanto cada um tira e até onde vai.
@@ -44,7 +44,8 @@ impl War {
         let at = |d: i32| (cx + dx * d as f32, cy + dy * d as f32);
         for d in 4..=RANGE {
             let (x, y) = at(d);
-            let body = |f: &super::Fighter| {
+            super::toil(2);
+            let body = |f: &Fighter| {
                 let (fx, fy) = f.center();
                 f.alive && (x - fx).abs() <= HALF as f32 + 1.0 && (y - fy).abs() <= TALL as f32 / 2.0 + 1.0
             };
@@ -138,26 +139,19 @@ impl War {
     }
 }
 
-impl Bot {
-    /// O melhor ângulo da espingarda: alguém do outro time na linha.
-    pub(super) fn sight(&self, war: &War) -> Option<Plan> {
-        let me = war.acting();
-        let mut best: Option<Plan> = None;
-        for dir in [-1.0, 1.0] {
-            for a in 0..76 {
-                let aim = -70.0 + a as f32 * 2.0;
-                let Some(foe) = war.trace(dir, aim).who.map(|i| &war.fighters[i]).filter(|f| f.team != me.team && f.hp > 0) else { continue };
-                let hits = if war.half_done() { 1 } else { BARRELS as i32 };
-                // é tiro certo: vale um pouco mais que um tirão que pode errar
-                let dmg = (PELLETS * hits).min(foe.hp + 10) as f32 + 6.0;
-                let score = dmg + if foe.hp <= PELLETS * hits { 25.0 } else { 0.0 };
-                if best.is_none_or(|b| score > b.score) {
-                    best = Some(Plan { weapon: Weapon::Shotgun, dir, aim, score, ..Plan::idle(me) });
-                }
-            }
-        }
-        best
-    }
+/// Os jeitos de apontar a espingarda.
+pub(super) fn aims(me: &Fighter) -> impl Iterator<Item = Plan> {
+    let base = Plan { weapon: Weapon::Shotgun, ..Plan::idle(me) };
+    [-1.0, 1.0].into_iter().flat_map(move |dir| (0..76).map(move |a| Plan { dir, aim: -70.0 + a as f32 * 2.0, ..base }))
+}
+
+/// Apontando assim tem alguém do outro time na linha? Quanto vale.
+pub(super) fn sight(war: &War, p: Plan) -> Option<f32> {
+    let foe = war.trace(p.dir, p.aim).who.map(|i| &war.fighters[i]).filter(|f| f.team != war.acting().team && f.hp > 0)?;
+    let hits = if war.half_done() { 1 } else { BARRELS as i32 };
+    // é tiro certo: vale um pouco mais que um tirão que pode errar
+    let dmg = (PELLETS * hits).min(foe.hp + 10) as f32 + 6.0;
+    Some(dmg + if foe.hp <= PELLETS * hits { 25.0 } else { 0.0 })
 }
 
 /// Mira devagar (com Shift) ou no passo normal.

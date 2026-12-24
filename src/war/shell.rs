@@ -164,6 +164,7 @@ pub(super) fn bombs(x: f32, dir: f32, owner: usize) -> [Shell; 5] {
 
 /// Um passo de um tiro no ar (ou do gatinho andando).
 pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32) -> Flight {
+    super::toil(1);
     s.age += STEP_MS;
     let touches = |s: &Shell| {
         fighters.iter().enumerate().any(|(i, f)| {
@@ -264,6 +265,7 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
         return Flight::Boom;
     }
     let n = (s.vx.abs().max(s.vy.abs()) * DT).ceil().max(1.0);
+    super::toil(n as u32);
     for _ in 0..n as i32 {
         let (x, y) = (s.x + s.vx * DT / n, s.y + s.vy * DT / n);
         if s.weapon.on_contact() {
