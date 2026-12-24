@@ -147,7 +147,7 @@ impl Boss {
                 all.extend(NECK.map(|(dx, dy)| part(x - d * dx, y + dy, 13.0, false)));
                 all
             }
-            Kind::Clown => vec![part(x + d * 18.0, y - 60.0, 6.5, true), part(x, y - 62.0, 18.0, false), part(x, y - 32.0, 17.0, false), part(x, y - 12.0, 15.0, false)],
+            Kind::Clown => vec![part(x + d * 16.0, y - 60.0, 8.0, true), part(x, y - 62.0, 18.0, false), part(x, y - 32.0, 17.0, false), part(x, y - 12.0, 15.0, false)],
             Kind::Giant => [-42.0, 0.0, 42.0].map(|dx| part(x + dx, y - 42.0, 26.0, self.dizzy)).to_vec(),
         }
     }
@@ -376,7 +376,7 @@ impl War {
     }
 
     /// Ele ainda está fazendo a parte dele?
-    pub(super) fn boss_busy(&self) -> bool {
+    pub fn boss_busy(&self) -> bool {
         self.boss.as_ref().is_some_and(|b| b.act.is_some())
     }
 

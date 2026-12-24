@@ -177,7 +177,7 @@ impl Boss {
             Some((Act::Bite, age)) => {
                 let i = ((age.saturating_sub(300)) / BITE_EACH) as usize;
                 let Some(&mark) = self.marks.get(i) else { return home };
-                let at = age - 300 - BITE_EACH * i as u64;
+                let at = age.saturating_sub(300 + BITE_EACH * i as u64);
                 let back = (home.0 - (mark.0 - home.0).signum() * 16.0, home.1 - 10.0);
                 match at {
                     0..=299 => lerp(home, back, ease(part(at, 0, 300))),
