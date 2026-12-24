@@ -2,7 +2,7 @@
 
 use super::body::step_along;
 use super::{gadgets, guns, wild, Fighter, Fx, Input, War, Weapon, World, DT, HALF, JUMP_VY, STEP_MS, TALL};
-use crate::geom::clamp;
+use crate::geom::{clamp, round};
 
 /// Pavio do gatinho e da dinamite.
 const CAT_MS: u64 = 6000;
@@ -174,7 +174,7 @@ pub(super) fn fly(world: &World, fighters: &[Fighter], s: &mut Shell, wind: f32)
             f.alive && !own && !friend && (s.x - cx).abs() <= HALF as f32 + 2.0 && (s.y - cy).abs() <= TALL as f32 / 2.0 + 2.0
         })
     };
-    let hit = |x: f32, y: f32| world.land.at(x.round() as i32, y.round() as i32);
+    let hit = |x: f32, y: f32| world.land.at(round(x), round(y));
     if s.weapon == Weapon::Cat {
         if s.age >= CAT_MS {
             return Flight::Boom;
