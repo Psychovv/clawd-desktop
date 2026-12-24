@@ -1344,9 +1344,10 @@ pub(super) fn ask_names() {
 
 /// Chegou convite para a guerra: pergunta se aceita.
 pub(super) fn war_invite_dialog() {
-    let Some((from, name, map, rules, boss)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map, o.rules.line(), o.boss))).flatten() else {
+    let Some((from, name, map, rules, boss)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map, o.rules, o.boss))).flatten() else {
         return;
     };
+    let rules = if boss.is_some() { rules.line_duo() } else { rules.line() };
     let what = match boss {
         // os dois do mesmo lado
         Some((kind, level)) => {

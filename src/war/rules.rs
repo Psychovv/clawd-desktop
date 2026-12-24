@@ -132,13 +132,25 @@ impl Rules {
     /// "3 contra 3, 100 de vida, 30 s por vez".
     pub fn line(self) -> String {
         let n = self.team();
+        format!("{n} contra {n}, {}", self.rest())
+    }
+
+    /// O mesmo no Chefão em Dupla, em que ninguém está contra ninguém: "3 Clawds por time, 100 de vida...".
+    pub fn line_duo(self) -> String {
+        match self.team() {
+            1 => format!("1 Clawd por time, {}", self.rest()),
+            n => format!("{n} Clawds por time, {}", self.rest()),
+        }
+    }
+
+    fn rest(self) -> String {
         let arms = match self.0[4] {
             0 => ", só armas básicas",
             1 => "",
             _ => ", fartura de armas",
         };
         let twist = self.twist().about().split(':').next().filter(|t| !t.is_empty()).map_or(String::new(), |t| format!(", regra {t}"));
-        format!("{n} contra {n}, {} de vida, {} s por vez{arms}{twist}", self.hp(), self.turn_ms() / 1000)
+        format!("{} de vida, {} s por vez{arms}{twist}", self.hp(), self.turn_ms() / 1000)
     }
 }
 
@@ -162,6 +174,7 @@ mod tests {
         assert_eq!(Rules::from_picks([99, u64::MAX, 7]), Rules::default());
         assert_eq!(Rules::from_picks([]), Rules::default());
         assert_eq!(Rules::default().line(), "3 contra 3, 100 de vida, 30 s por vez");
+        assert_eq!(Rules::default().line_duo(), "3 Clawds por time, 100 de vida, 30 s por vez");
         assert_eq!(Rules::from_picks([0, 0, 0, 1, 1, 1]).line(), "1 contra 1, 50 de vida, 15 s por vez, regra vampiro");
     }
 
