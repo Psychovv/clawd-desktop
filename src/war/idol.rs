@@ -31,6 +31,7 @@ enum Rolled {
 
 /// Um passo da pedra. O (x, y) dela é onde ela encosta no chão.
 fn tumble(world: &World, s: &mut Shell, dir: f32) -> Rolled {
+    super::toil(4);
     s.age += STEP_MS;
     if s.age < TREMBLE {
         return Rolled::On;

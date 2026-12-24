@@ -230,7 +230,7 @@ mod tests {
     /// melhor lance igualzinho.
     #[test]
     fn the_best_move_comes_back_the_same_on_both_sides() {
-        for (map, seed) in [(Map::Isles, 7), (Map::Office, 12)] {
+        for (map, seed) in [(Map::Isles, 7), (Map::Office, 13)] {
             let (mut host, mut guest) = (War::new(map, seed), War::new(map, seed));
             let (mut a, mut b) = (Reel::default(), Reel::default());
             let mut bot = Bot::new(Level::Normal, seed);

@@ -14,11 +14,13 @@ mod blast;
 mod body;
 mod boost;
 mod bot;
+mod breath;
 pub mod daily;
 mod gadgets;
 mod guns;
 mod idol;
 mod moves;
+mod mull;
 mod news;
 pub mod reel;
 mod rope;
@@ -41,6 +43,8 @@ pub use arms::{Weapon, ENDLESS, WEAPONS};
 pub use body::{Fighter, World};
 pub use boost::{Boost, BOOSTS, SHIELD};
 pub use bot::{Bot, Level};
+pub(crate) use breath::toil;
+use breath::Breath;
 pub use gadgets::{MAX_PROPS, WHISTLE_MS};
 pub use guns::{Mark, FUSES};
 pub(crate) use moves::{CLING, FLIP_VX, FLIP_VY, REST_MS};
@@ -383,6 +387,7 @@ impl War {
 
     /// Alturas onde dá para ficar em pé na coluna `x`.
     fn standing(&self, x: f32) -> Vec<f32> {
+        toil(2 * self.world.sea.max(0.0) as u32);
         (HEADROOM as i32..self.world.sea as i32 - 3)
             .map(|y| y as f32)
             .filter(|&y| self.world.support(x, y) && !self.world.blocked(x, y))

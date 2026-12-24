@@ -1,7 +1,7 @@
 //! A terra do mapa e o corpo de cada Clawd nela: andar, cair, bater no chão e se afogar.
 
 use super::{moves, Gulp, Fx, Mark, Twist, War, DT, GRAVITY, HALF, SAFE_FALL, STEP_UP, TALL};
-use crate::geom::clamp;
+use crate::geom::{clamp, round};
 use crate::warmap::Land;
 
 /// A terra, a água e a gravidade.
@@ -18,13 +18,13 @@ pub struct World {
 impl World {
     /// Tem terra dentro do corpo com os pés em (x, y)?
     pub(super) fn blocked(&self, x: f32, y: f32) -> bool {
-        let (x, y) = (x.round() as i32, y.round() as i32);
+        let (x, y) = (round(x), round(y));
         (y - TALL..y).any(|cy| (x - HALF..=x + HALF).any(|cx| self.land.at(cx, cy)))
     }
 
     /// Tem chão logo embaixo dos pés?
     pub(super) fn support(&self, x: f32, y: f32) -> bool {
-        let (xi, yi) = (x.round() as i32, y.round() as i32);
+        let (xi, yi) = (round(x), round(y));
         (xi - HALF..=xi + HALF).any(|cx| self.land.at(cx, yi))
     }
 

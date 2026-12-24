@@ -4,6 +4,8 @@
 
 use crate::war::{CLING, DT, GRAVITY, HALF, JUMP_VX, JUMP_VY, SAFE_FALL, STEP_UP, TALL};
 use crate::war::{FLIP_VX, FLIP_VY};
+use crate::geom::round;
+use crate::war::toil;
 use crate::warmap::{Land, THORN};
 
 /// Pulos são testados a cada tantos pixels (andando se chega nos outros).
@@ -11,6 +13,8 @@ const EVERY: i32 = 3;
 /// Mais alto que isso ninguém fica.
 const CEILING: i32 = 24;
 pub const NONE: u32 = u32::MAX;
+/// Fazer as contas de tantas células do mapa dá uma unidade de trabalho (ver `war::toil`).
+const CELLS: u32 = 8;
 
 /// Somas acumuladas: responde "tem algo neste retângulo?" na hora.
 #[derive(Clone)]
@@ -21,23 +25,33 @@ struct Sums {
 }
 
 impl Sums {
-    fn new(land: &Land, pick: impl Fn(u8) -> bool) -> Sums {
+    fn empty(land: &Land) -> Sums {
         let (w, h) = (land.w, land.h);
-        Sums { w, h, sum: vec![0; (w as usize + 1) * (h as usize + 1)] }.below(land, pick, 0)
+        Sums { w, h, sum: vec![0; (w as usize + 1) * (h as usize + 1)] }
+    }
+
+    fn new(land: &Land, pick: impl Fn(u8) -> bool) -> Sums {
+        Sums::empty(land).below(land, pick, 0)
     }
 
     /// As contas de novo, só da linha `from` para baixo.
     fn below(mut self, land: &Land, pick: impl Fn(u8) -> bool, from: i32) -> Sums {
+        self.rows(land, pick, from..self.h);
+        self
+    }
+
+    /// As contas só destas linhas (as de cima já têm que estar feitas).
+    fn rows(&mut self, land: &Land, pick: impl Fn(u8) -> bool, rows: std::ops::Range<i32>) {
         let (w, h, sum) = (self.w, self.h, &mut self.sum);
         let row = w as usize + 1;
-        for y in from.clamp(0, h) as usize..h as usize {
+        for y in rows.start.clamp(0, h) as usize..rows.end.clamp(0, h) as usize {
+            toil(w as u32 / CELLS);
             let mut line = 0;
             for x in 0..w as usize {
                 line += u32::from(pick(land.mat(x as i32, y as i32)));
                 sum[(y + 1) * row + x + 1] = sum[y * row + x + 1] + line;
             }
         }
-        self
     }
 
     /// Alguma coisa em [x0, x1) × [y0, y1)?
@@ -49,111 +63,37 @@ impl Sums {
     }
 }
 
-pub struct Paths {
+/// O terreno para quem anda nele: onde se cabe, onde se pisa e aonde se chega de cada lugar.
+pub struct Ground {
     solid: Sums,
     /// Espinhos, se o mapa tiver.
     thorns: Option<Sums>,
     sea: i32,
     gravity: f32,
-    /// Onde dá para ficar em pé: (x, y dos pés).
-    pub spots: Vec<(i32, i32)>,
-    ids: Vec<u32>,
-    /// Aonde se vai de cada lugar (andando, pulando e no mortal, para a esquerda e para a direita;
-    /// `NONE`: nada), e o mesmo em posições do mapa, que valem de um
-    /// terreno para o outro.
-    pub to: Vec<[u32; 6]>,
-    cells: Vec<[u32; 6]>,
-    /// O maior pedaço em que de qualquer lugar se vai a qualquer outro.
-    pub free: Vec<bool>,
+    /// Linhas do mapa que já têm as contas feitas.
+    done: i32,
 }
 
-impl Paths {
-    /// `gravity`: quanto da gravidade normal.
-    pub fn new(land: &Land, sea: i32, gravity: f32) -> Paths {
-        let has_thorns = land.has(THORN);
-        let mut p = Paths {
-            solid: Sums::new(land, crate::warmap::solid),
-            thorns: has_thorns.then(|| Sums::new(land, |m| m == THORN)),
-            sea,
-            gravity: GRAVITY * gravity,
-            spots: Vec::new(),
-            ids: vec![NONE; (land.w * land.h) as usize],
-            to: Vec::new(),
-            cells: Vec::new(),
-            free: Vec::new(),
-        };
-        p.stand(HALF + 2..p.solid.w - HALF - 2);
-        p.cells = p.each(|i| p.moves(i));
-        p.link();
-        p
+impl Ground {
+    /// Ainda sem conta nenhuma: ver `survey`. `gravity`: quanto da gravidade normal.
+    pub fn new(land: &Land, sea: i32, gravity: f32) -> Ground {
+        Ground { solid: Sums::empty(land), thorns: land.has(THORN).then(|| Sums::empty(land)), sea, gravity: GRAVITY * gravity, done: 0 }
     }
 
-    /// O mesmo terreno com alguma coisa nova no retângulo (x0, y0, x1, y1): só refaz as contas dali.
-    pub fn after(&self, land: &Land, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Paths {
-        let mut p = Paths {
-            solid: self.solid.clone().below(land, crate::warmap::solid, y0 - 20),
-            thorns: land.has(THORN).then(|| Sums::new(land, |m| m == THORN)),
-            sea: self.sea,
-            gravity: self.gravity,
-            spots: Vec::new(),
-            ids: vec![NONE; self.ids.len()],
-            to: Vec::new(),
-            cells: Vec::new(),
-            free: Vec::new(),
-        };
-        // longe dali, os lugares são os mesmos
-        let (left, right) = ((x0 - 20).max(HALF + 2), (x1 + 20).min(p.solid.w - HALF - 2));
-        let (a, b) = (self.spots.partition_point(|s| s.0 < left), self.spots.partition_point(|s| s.0 < right));
-        self.spots[..a].iter().for_each(|s| p.add(*s));
-        p.stand(left..right);
-        self.spots[b..].iter().for_each(|s| p.add(*s));
-        // o pulo mais longo e o mais alto que dá para sair de um lugar
-        let (wide, tall) = if self.gravity < GRAVITY { (125, 130) } else { (75, 72) };
-        let near = |x: i32, y: i32| x > x0 - wide && x < x1 + wide && y > y0 - 200 && y < y1 + tall;
-        p.cells = p.each(|i| {
-            let (x, y) = p.spots[i];
-            let old = self.id(x, y);
-            if old == NONE || near(x, y) { p.moves(i) } else { self.cells[old as usize] }
-        });
-        p.link();
-        p
-    }
-
-    /// Os lugares destas colunas.
-    fn stand(&mut self, columns: std::ops::Range<i32>) {
-        for x in columns {
-            for y in CEILING..self.sea - 3 {
-                if self.support(x, y) && !self.blocked(x, y) && !self.sting(x, y) {
-                    self.add((x, y));
-                }
-            }
+    /// Faz as contas de mais algumas linhas do mapa. `true`: já tem todas.
+    pub fn survey(&mut self, land: &Land, rows: i32) -> bool {
+        let next = self.done..(self.done + rows).min(self.solid.h);
+        self.solid.rows(land, crate::warmap::solid, next.clone());
+        if let Some(t) = &mut self.thorns {
+            t.rows(land, |m| m == THORN, next.clone());
         }
+        self.done = next.end;
+        self.done == self.solid.h
     }
 
-    fn add(&mut self, (x, y): (i32, i32)) {
-        self.ids[(y * self.solid.w + x) as usize] = self.spots.len() as u32;
-        self.spots.push((x, y));
-    }
-
-    /// Uma conta para cada lugar, em pedaços: mapa grande tem dez mil deles.
-    fn each(&self, of: impl Fn(usize) -> [u32; 6] + Sync) -> Vec<[u32; 6]> {
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
-        let n = self.spots.len();
-        let (part, of) = (n.div_ceil(cores).max(1), &of);
-        std::thread::scope(|sc| {
-            let all: Vec<_> = (0..n).step_by(part).map(|a| sc.spawn(move || (a..(a + part).min(n)).map(of).collect::<Vec<_>>())).collect();
-            all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
-        })
-    }
-
-    fn link(&mut self) {
-        self.to = self.cells.iter().map(|c| c.map(|n| if n == NONE { NONE } else { self.ids[n as usize] })).collect();
-        self.free = self.biggest();
-    }
-
-    /// Posição no mapa, se dá para ficar em pé ali.
-    fn cell(&self, x: i32, y: i32) -> u32 {
-        if self.id(x, y) == NONE { NONE } else { (y * self.solid.w + x) as u32 }
+    /// Dá para ficar em pé ali?
+    pub fn stands(&self, x: i32, y: i32) -> bool {
+        (HALF + 2..self.solid.w - HALF - 2).contains(&x) && (CEILING..self.sea - 3).contains(&y) && self.support(x, y) && !self.blocked(x, y) && !self.sting(x, y)
     }
 
     fn blocked(&self, x: i32, y: i32) -> bool {
@@ -168,13 +108,9 @@ impl Paths {
         self.thorns.as_ref().is_some_and(|t| t.any(x - HALF - 1, y - TALL - 1, x + HALF + 2, y + 1))
     }
 
-    pub fn id(&self, x: i32, y: i32) -> u32 {
-        if x < 0 || y < 0 || x >= self.solid.w || y >= self.sea { NONE } else { self.ids[(y * self.solid.w + x) as usize] }
-    }
-
-    fn moves(&self, i: usize) -> [u32; 6] {
-        let (x, y) = self.spots[i];
-        let mut out = [NONE; 6];
+    /// Aonde se vai de (x, y), na ordem de `Paths::to`. (Pode ser um lugar em que não se fica: ver `stands`.)
+    pub fn moves(&self, x: i32, y: i32) -> [Option<(i32, i32)>; 6] {
+        let mut out = [None; 6];
         for (k, dir) in [-1, 1].into_iter().enumerate() {
             out[k] = self.walk(x, y, dir);
             if x % EVERY == 0 {
@@ -186,21 +122,21 @@ impl Paths {
     }
 
     /// Um pixel para o lado; na beirada, cai.
-    fn walk(&self, x: i32, y: i32, dir: i32) -> u32 {
+    fn walk(&self, x: i32, y: i32, dir: i32) -> Option<(i32, i32)> {
         let nx = x + dir;
-        let Some(ny) = (0..=STEP_UP).map(|up| y - up).find(|&ny| !self.blocked(nx, ny)) else { return NONE };
+        let ny = (0..=STEP_UP).map(|up| y - up).find(|&ny| !self.blocked(nx, ny))?;
         match (0..=STEP_UP).map(|d| ny + d).find(|&d| self.support(nx, d) && !self.blocked(nx, d)) {
-            Some(d) => self.cell(nx, d),
+            Some(d) => Some((nx, d)),
             None => self.leap((nx as f32, ny as f32), (0.0, 0.0)),
         }
     }
 
-    /// Onde cai quem sai de (x, y) com essa velocidade (a mesma conta do jogo). `NONE`: na água, ou se machuca.
-    fn leap(&self, (mut x, mut y): (f32, f32), (mut vx, mut vy): (f32, f32)) -> u32 {
-        let round = |v: f32| v.round() as i32;
+    /// Onde cai quem sai de (x, y) com essa velocidade (a mesma conta do jogo). `None`: na água, ou se machuca.
+    fn leap(&self, (mut x, mut y): (f32, f32), (mut vx, mut vy): (f32, f32)) -> Option<(i32, i32)> {
         for _ in 0..400 {
             vy += self.gravity * DT;
             let steps = ((vx.abs().max(vy.abs()) * DT).ceil() as i32).max(1);
+            toil(steps as u32);
             let (sx, sy) = (vx * DT / steps as f32, vy * DT / steps as f32);
             for _ in 0..steps {
                 if vx != 0.0 {
@@ -229,15 +165,127 @@ impl Paths {
                         }
                         y -= 1;
                     }
-                    return if vy <= SAFE_FALL { self.cell(x, y) } else { NONE };
+                    return (vy <= SAFE_FALL).then_some((x, y));
                 }
                 y = ny;
             }
             if y >= self.sea as f32 || self.sting(round(x), round(y)) {
-                return NONE;
+                return None;
             }
         }
-        NONE
+        None
+    }
+}
+
+pub struct Paths {
+    ground: Ground,
+    /// Onde dá para ficar em pé: (x, y dos pés).
+    pub spots: Vec<(i32, i32)>,
+    ids: Vec<u32>,
+    /// Aonde se vai de cada lugar (andando, pulando e no mortal, para a esquerda e para a direita;
+    /// `NONE`: nada), e o mesmo em posições do mapa, que valem de um
+    /// terreno para o outro.
+    pub to: Vec<[u32; 6]>,
+    cells: Vec<[u32; 6]>,
+    /// O maior pedaço em que de qualquer lugar se vai a qualquer outro.
+    pub free: Vec<bool>,
+}
+
+impl Paths {
+    /// `gravity`: quanto da gravidade normal.
+    pub fn new(land: &Land, sea: i32, gravity: f32) -> Paths {
+        let mut ground = Ground::new(land, sea, gravity);
+        ground.survey(land, land.h);
+        let mut p = Paths {
+            ground,
+            spots: Vec::new(),
+            ids: vec![NONE; (land.w * land.h) as usize],
+            to: Vec::new(),
+            cells: Vec::new(),
+            free: Vec::new(),
+        };
+        p.stand(HALF + 2..p.ground.solid.w - HALF - 2);
+        p.cells = p.each(|i| p.moves(i));
+        p.link();
+        p
+    }
+
+    /// O mesmo terreno com alguma coisa nova no retângulo (x0, y0, x1, y1): só refaz as contas dali.
+    pub fn after(&self, land: &Land, (x0, y0, x1, y1): (i32, i32, i32, i32)) -> Paths {
+        let mut p = Paths {
+            ground: Ground {
+                solid: self.ground.solid.clone().below(land, crate::warmap::solid, y0 - 20),
+                thorns: land.has(THORN).then(|| Sums::new(land, |m| m == THORN)),
+                ..self.ground
+            },
+            spots: Vec::new(),
+            ids: vec![NONE; self.ids.len()],
+            to: Vec::new(),
+            cells: Vec::new(),
+            free: Vec::new(),
+        };
+        // longe dali, os lugares são os mesmos
+        let (left, right) = ((x0 - 20).max(HALF + 2), (x1 + 20).min(p.ground.solid.w - HALF - 2));
+        let (a, b) = (self.spots.partition_point(|s| s.0 < left), self.spots.partition_point(|s| s.0 < right));
+        self.spots[..a].iter().for_each(|s| p.add(*s));
+        p.stand(left..right);
+        self.spots[b..].iter().for_each(|s| p.add(*s));
+        // o pulo mais longo e o mais alto que dá para sair de um lugar
+        let (wide, tall) = if self.ground.gravity < GRAVITY { (125, 130) } else { (75, 72) };
+        let near = |x: i32, y: i32| x > x0 - wide && x < x1 + wide && y > y0 - 200 && y < y1 + tall;
+        p.cells = p.each(|i| {
+            let (x, y) = p.spots[i];
+            let old = self.id(x, y);
+            if old == NONE || near(x, y) { p.moves(i) } else { self.cells[old as usize] }
+        });
+        p.link();
+        p
+    }
+
+    /// Os lugares destas colunas.
+    fn stand(&mut self, columns: std::ops::Range<i32>) {
+        for x in columns {
+            for y in CEILING..self.ground.sea - 3 {
+                if self.ground.stands(x, y) {
+                    self.add((x, y));
+                }
+            }
+        }
+    }
+
+    fn add(&mut self, (x, y): (i32, i32)) {
+        self.ids[(y * self.ground.solid.w + x) as usize] = self.spots.len() as u32;
+        self.spots.push((x, y));
+    }
+
+    /// Uma conta para cada lugar, em pedaços: mapa grande tem dez mil deles.
+    fn each(&self, of: impl Fn(usize) -> [u32; 6] + Sync) -> Vec<[u32; 6]> {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+        let n = self.spots.len();
+        let (part, of) = (n.div_ceil(cores).max(1), &of);
+        std::thread::scope(|sc| {
+            let all: Vec<_> = (0..n).step_by(part).map(|a| sc.spawn(move || (a..(a + part).min(n)).map(of).collect::<Vec<_>>())).collect();
+            all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+        })
+    }
+
+    fn link(&mut self) {
+        self.to = self.cells.iter().map(|c| c.map(|n| if n == NONE { NONE } else { self.ids[n as usize] })).collect();
+        self.free = self.biggest();
+    }
+
+    /// Posição no mapa, se dá para ficar em pé ali.
+    fn cell(&self, x: i32, y: i32) -> u32 {
+        if self.id(x, y) == NONE { NONE } else { (y * self.ground.solid.w + x) as u32 }
+    }
+
+    pub fn id(&self, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.ground.solid.w || y >= self.ground.sea { NONE } else { self.ids[(y * self.ground.solid.w + x) as usize] }
+    }
+
+    fn moves(&self, i: usize) -> [u32; 6] {
+        let (x, y) = self.spots[i];
+        self.ground.moves(x, y).map(|to| to.map_or(NONE, |(x, y)| self.cell(x, y)))
     }
 
     fn flood(&self, from: usize, next: impl Fn(usize, &mut dyn FnMut(u32))) -> Vec<bool> {
