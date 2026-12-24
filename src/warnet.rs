@@ -8,7 +8,8 @@
 
 use serde_json::{json, Value};
 
-use crate::war::{Bend, Boost, Crate, Effect, Fighter, Fx, Gulp, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, BENDS, MAX_PROPS, SHIELD, WEAPONS};
+use crate::war::boss::{Act, MAX_MARKS};
+use crate::war::{Bend, Boost, Boss, Crate, Effect, Fighter, Fx, Gulp, Input, Loot, Mark, News, Phase, Prop, Rope, Shell, Talk, Thing, War, Weapon, BOOSTS, JET_FUEL, BENDS, MAX_PROPS, SHIELD, WEAPONS};
 
 /// Quantos buracos e efeitos cabem num pacote.
 const HOLES: usize = 12;
@@ -93,6 +94,40 @@ fn loot_from(n: u64) -> Loot {
     }
 }
 
+/// O chefe: vida, lugar, o que marcou e o que está fazendo; e as marcas, uma atrás da outra.
+fn boss_json(b: &Boss, now: u64) -> Value {
+    let flags = (b.dir > 0.0) as u8 | (b.dizzy as u8) << 1 | (b.gone as u8) << 2 | ((b.poison > 0) as u8) << 3;
+    let (act, age) = b.act.map_or((0, 0), |(a, age)| (a.code() + 1, age));
+    let marks: Vec<i64> = b.marks.iter().take(MAX_MARKS).flat_map(|m| [t(m.0), t(m.1)]).collect();
+    json!([[b.hp, t(b.x), t(b.y), flags, b.plan.code(), act, age, b.hurt_until.saturating_sub(now), b.leg.0, b.leg.1], marks])
+}
+
+/// O chefe como chegou. Golpe que não é dele, ou número que não existe: pacote torto.
+fn boss_from(war: &War, old: &Boss, v: &Value, now: u64) -> Option<Boss> {
+    let (w, h) = (war.world.land.w as f32, war.world.land.h as f32);
+    let v = v.as_array()?;
+    let (k, marks) = (Nums(v.first()?.as_array()?), v.get(1)?.as_array()?);
+    let mut b = old.clone();
+    let flags = k.u(3, 15)?;
+    let mine = |a: &Act| a.of() == Some(b.kind);
+    let plan = Act::from_code(k.u(4, 255)?).filter(mine)?;
+    let act = match k.u(5, 255)? {
+        0 => None,
+        n => Some(Act::from_code(n - 1).filter(|a| mine(a) || *a == Act::Fall)?),
+    };
+    let last = war.world.land.rail.dots.len().saturating_sub(1) as u64;
+    b.hp = k.u(0, b.full as u64)? as i32;
+    (b.x, b.y) = (k.tenth(1, 0.0, w)?, k.tenth(2, -200.0, h)?);
+    b.dir = if flags & 1 != 0 { 1.0 } else { -1.0 };
+    (b.dizzy, b.gone, b.poison) = (flags & 2 != 0, flags & 4 != 0, u8::from(flags & 8 != 0));
+    b.plan = plan;
+    b.act = act.zip(Some(k.u(6, 20_000)?));
+    b.hurt_until = now + k.u(7, 700)?;
+    b.leg = (k.u(8, last)? as i32, k.u(9, last)? as i32);
+    b.marks = marks.chunks_exact(2).take(MAX_MARKS).map(|m| Some((Nums(m).tenth(0, 0.0, w)?, Nums(m).tenth(1, -200.0, h)?))).collect::<Option<_>>()?;
+    Some(b)
+}
+
 /// Tudo o que o outro PC precisa para desenhar o jogo. `known`: quantos buracos ele já tem.
 pub fn state_json(war: &War, known: usize) -> Value {
     let ago = |at: u64| war.now.saturating_sub(at);
@@ -156,13 +191,17 @@ pub fn state_json(war: &War, known: usize) -> Value {
         v.extend([b.x as i64, b.y as i64]);
         v
     }));
-    json!({
+    let mut out = json!({
         "g": war.id, "um": war.glide, "ns": news, "ro": rope, "dr": war.drill.is_some(), "tr": war.throws, "pk": war.picking,
         "now": war.now, "p": phase, "a": war.active, "tn": war.turn, "ta": ago(war.turn_at),
         "wp": war.weapon.code(), "c": war.charge.map_or(-1, |c| (c * 100.0) as i32), "wi": (war.wind * 100.0).round() as i32,
         "s": t(war.world.sea), "am": war.ammo, "f": fighters, "sh": shells, "cr": crates, "e": effects,
         "pr": props, "j": war.jet.map_or(-1, |j| (j * 100.0) as i32), "hf": from, "h": holes, "fu": war.fuse, "mk": mark, "sg": t(war.sea_goal), "bl": war.barrels,
-    })
+    });
+    if let Some(b) = &war.boss {
+        out["b"] = boss_json(b, war.now);
+    }
+    out
 }
 
 /// Põe o jogo como quem convidou mandou. `None`: pacote torto, nada muda.
@@ -311,11 +350,20 @@ pub fn apply(war: &mut War, v: &Value) -> Option<()> {
     let wind = (num("wi")? as f32 / 100.0).clamp(-1.0, 1.0);
     let sea = (num("s")? as f32 / 10.0).clamp(-100.0, h);
 
+    let boss = match &war.boss {
+        Some(b) => Some(boss_from(war, b, v.get("b")?, now)?),
+        None => None,
+    };
+
     // conferido: agora vale
     for (i, &(x, y, r)) in holes.iter().enumerate() {
         if first.checked_add(i) == Some(war.holes.len()) {
             war.dig(x, y, r);
         }
+    }
+    if boss.is_some() {
+        war.boss = boss;
+        war.embody();
     }
     war.now = now;
     war.phase = phase;
@@ -405,6 +453,82 @@ mod tests {
         }
         // cabe num pacote sem a rede precisar partir
         assert!(biggest < 1400, "{map:?}: {biggest} bytes");
+    }
+
+    /// Contra cada chefe, com dez Clawds e a rede perdendo metade dos pacotes: a vida dele, o que ele marcou e a
+    /// terra terminam iguais, e o pacote continua cabendo.
+    #[test]
+    fn the_boss_travels() {
+        use crate::war::{Kind, BOSSES};
+        let both = |kind: Kind| {
+            let make = || War::with_boss(kind, Level::Easy, 11, crate::war::Rules::from_picks([4, 1, 1, 1, 2]));
+            let (mut host, mut guest) = (make(), make());
+            let mut bot = Bot::new(Level::Normal, 3);
+            let mut rng = crate::rng::Rng::new(5);
+            let (mut known, mut biggest, mut acts) = (0, 0, std::collections::HashSet::new());
+            for step in 0..400_000 {
+                let input = bot.input(&host);
+                host.step(input);
+                if step % 2 == 0 {
+                    let text = state_json(&host, known).to_string();
+                    biggest = biggest.max(text.len());
+                    if host.finished().is_some() || rng.chance(0.5) {
+                        apply(&mut guest, &serde_json::from_str(&text).unwrap()).expect("pacote bom");
+                        let (a, b) = (host.boss.as_ref().unwrap(), guest.boss.as_ref().unwrap());
+                        assert_eq!((a.hp, a.plan, a.act, a.leg, a.gone, a.dizzy, a.marks.len()), (b.hp, b.plan, b.act, b.leg, b.gone, b.dizzy, b.marks.len()));
+                        assert!((a.x - b.x).abs() < 0.1 && (a.y - b.y).abs() < 0.1 && a.dir == b.dir);
+                        acts.extend(b.act.map(|a| a.0.code()));
+                    }
+                    if rng.chance(0.5) {
+                        known = guest.holes.len();
+                    }
+                }
+                if host.finished().is_some() && guest.finished().is_some() {
+                    break;
+                }
+            }
+            assert!(host.finished().is_some() && host.finished() == guest.finished() && host.won(1) == guest.won(1));
+            assert!(host.world.land == guest.world.land, "mesmos buracos");
+            assert!(acts.len() >= 3, "{kind:?}: {acts:?}");
+            assert!(biggest < 1400, "{kind:?}: {biggest} bytes");
+        };
+        std::thread::scope(|s| BOSSES.iter().for_each(|&k| drop(s.spawn(move || both(k)))));
+    }
+
+    /// O bloco do chefe torto não muda nada, e golpe de outro chefe não passa.
+    #[test]
+    fn a_wild_boss_is_harmless() {
+        use crate::war::Kind;
+        let start = || War::with_boss(Kind::Cobra, Level::Normal, 4, crate::war::Rules::default());
+        let good = state_json(&start(), 0);
+        let mut war = start();
+        assert!(apply(&mut war, &good).is_some());
+        let mut bad = vec![json!(null), json!([]), json!([[], []]), json!([[1, 2], [3]]), json!("x")];
+        // (o quinto número é o golpe marcado, e o sexto, o que ela está fazendo)
+        for (at, n) in [(4, json!(Act::Leap.code())), (4, json!(99)), (5, json!(Act::Train.code() + 1)), (5, json!(77)), (0, json!("x")), (1, json!(null)), (6, json!(-4))] {
+            let mut b = good["b"].clone();
+            b[0][at] = n;
+            bad.push(b);
+        }
+        for b in bad {
+            let mut v = good.clone();
+            v["b"] = b.clone();
+            assert!(apply(&mut start(), &v).is_none(), "{b}");
+        }
+        let mut v = good.clone();
+        v["b"][0] = json!([u64::MAX, 1e300, -1e300, 9999, Act::Bite.code(), 1, u64::MAX, u64::MAX, u64::MAX, u64::MAX]);
+        v["b"][1] = json!([1e300, -1e300, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]);
+        assert!(apply(&mut war, &v).is_some());
+        let b = war.boss.as_ref().unwrap();
+        assert!(b.hp <= b.full && b.x.is_finite() && b.y.is_finite() && b.marks.len() <= MAX_MARKS && b.marks.iter().all(|m| m.0.is_finite() && m.1.is_finite()));
+        // e o jogo continua andando, até na mão de quem assumiu
+        war.adopt();
+        (0..2000).for_each(|_| war.step(Input::default()));
+        // numa guerra sem chefe, o bloco não quer dizer nada
+        let mut calm = on(Map::Volcano);
+        let mut v = state_json(&calm, 0);
+        v["b"] = json!([1, 2, 3]);
+        assert!(apply(&mut calm, &v).is_some() && calm.boss.is_none());
     }
 
     /// O que os mapas aprontam chega do outro lado: folha, barco, estalactite, foguete e brasas.
