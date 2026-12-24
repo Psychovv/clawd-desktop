@@ -729,6 +729,11 @@ Crie uma release pelo GitHub (Releases › Draft a new release, com uma tag maio
 e publique. O CI compila no Windows, grava esse número dentro do exe e anexa o `clawd.exe` na release em
 uns minutos.
 
+A cada build o CI também abre o `clawd.exe` no Windows por uns segundos (`tools/abrir_clawd.ps1`), confere se
+ele ficou de pé, criou a janela e não gravou registro de erro, e guarda uma foto da tela no artefato
+`clawd-aberto`. Se o Clawd cair, o build falha e o exe **não** vai para a release; se o problema for da máquina
+do GitHub, sai só um aviso e o exe é anexado do mesmo jeito.
+
 ## Atualizar
 
 No painel, aba **Sistema**, **Procurar** pergunta ao GitHub qual é a release mais nova. Se tiver uma, ele oferece
@@ -805,6 +810,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/netcheck.rs` | O teste de conexão: regras do firewall, os códigos de erro e o relatório |
 | `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
+| `tools/abrir_clawd.ps1` | Abre o `clawd.exe` compilado e diz se ele ficou de pé (roda no CI) |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |

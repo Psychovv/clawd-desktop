@@ -36,6 +36,38 @@ jobs:
         with:
           name: clawd-windows
           path: target/release/clawd.exe
+      # Abre o exe de verdade. Aqui dentro nada reprova o build: um tropeço do runner, ou deste passo,
+      # não pode deixar a release sem o clawd.exe. Quem decide é o passo "O Clawd abriu?".
+      - name: Abrir o clawd.exe
+        id: abrir
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./tools/abrir_clawd.ps1 -Exe target/release/clawd.exe -Saida "$env:RUNNER_TEMP/clawd-aberto"
+      - name: Guardar a foto da tela e o registro de erro
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: clawd-aberto
+          path: |
+            ${{ runner.temp }}/clawd-aberto/tela.png
+            ${{ runner.temp }}/clawd-aberto/erro.txt
+          if-no-files-found: ignore
+      # Só reprova quando o problema é comprovadamente do app: aí é melhor a release ficar sem o exe do
+      # que todo mundo atualizar para um Clawd que não abre. (O exe continua no artefato clawd-windows.)
+      - name: O Clawd abriu?
+        shell: bash
+        env:
+          VEREDITO: ${{ steps.abrir.outputs.veredito }}
+          PORQUE: ${{ steps.abrir.outputs.porque }}
+        run: |
+          case "$VEREDITO" in
+            ok) echo "$PORQUE" ;;
+            quebrou)
+              echo "::error title=O clawd.exe não abriu direito::$PORQUE Veja o passo \"Abrir o clawd.exe\" e o artefato clawd-aberto."
+              exit 1 ;;
+            *) echo "::warning title=Não deu para testar o clawd.exe::${PORQUE:-O passo \"Abrir o clawd.exe\" não chegou ao fim.} O build seguiu sem essa conferência." ;;
+          esac
       - name: Anexar o clawd.exe na release
         if: github.event_name == 'release' || inputs.release != ''
         shell: bash
