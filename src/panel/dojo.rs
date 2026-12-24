@@ -1,13 +1,14 @@
 //! A aba Duelo, irmã da Guerra: em cima, um cartaz com uma luta de verdade rolando (você contra o
-//! robô); embaixo, o treino, o placar, os colegas, o ranking e o torneio.
+//! robô); embaixo, o treino, o seu lutador, os colegas, o ranking e o torneio. Na outra parte da aba
+//! se escolhe o lutador e o cenário.
 
 use std::cell::RefCell;
 
 use super::arena::{sides, GOLD, INK};
 use super::*;
-use crate::duel::{self, Bot, Duel, Finish, Stage, ARENA_W};
+use crate::duel::{self, Bot, Duel, Finish, Stage, Who, ARENA_W, FIGHTERS};
 use crate::field::Side;
-use crate::ring;
+use crate::ring::{self, scenes::{self, Scene, SCENES}};
 
 /// Altura do cartaz.
 const TALL: f32 = 236.0;
@@ -30,9 +31,9 @@ struct Fight {
 }
 
 impl Fight {
-    fn new() -> Fight {
+    fn new(me: Who, scene: Scene) -> Fight {
         let seed = arena::fresh();
-        let mut f = Fight { duel: Duel::with_rules(duel::Rules::new(3), 0), bots: [Bot::new(seed), Bot::new(seed ^ 0x5bd1)], at: None, now: 0 };
+        let mut f = Fight { duel: against(me, scene, seed, 0), bots: [Bot::new(seed), Bot::new(seed ^ 0x5bd1)], at: None, now: 0 };
         // pula a contagem e já abre no meio da troca de golpes
         while f.duel.stage() == Stage::Countdown {
             f.step();
@@ -48,7 +49,8 @@ impl Fight {
         let inputs = [self.bots[0].input(&self.duel, 0, self.now), self.bots[1].input(&self.duel, 1, self.now)];
         self.duel.tick(inputs, self.now);
         if self.duel.stage() == Stage::Over {
-            self.duel = Duel::with_rules(duel::Rules::new(3), self.now);
+            let v = self.duel.view();
+            self.duel = against(v.fighters[0].who, v.scene, self.now / 1000, self.now);
         }
     }
 
@@ -60,6 +62,12 @@ impl Fight {
             self.step();
         }
     }
+}
+
+/// Você contra um robô sorteado.
+fn against(me: Who, scene: Scene, seed: u64, now: u64) -> Duel {
+    let foe = FIGHTERS[(crate::rng::Rng::new(seed).next() * FIGHTERS.len() as f32) as usize % FIGHTERS.len()];
+    Duel::between([me, foe], scene, duel::Rules::new(3), now)
 }
 
 thread_local! {
@@ -150,6 +158,10 @@ fn frame(view: &duel::View, (w, h): (i32, i32), floor: i32, s: f32, fighters: &[
     let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
     let p = ((2.0 * s).round() as i32).max(1);
     scenery(&mut c, p, floor, t);
+    if let Some(step) = view.scene.phase(t) {
+        c.fill(0, 0, w, floor, 0xff141220);
+        scenes::draw(&mut c, view.scene, scenes::Place { x: 0, y: 0, w, h: floor, s: p as f32 }, step);
+    }
     // o maior zoom inteiro em que a arena cabe
     let k = (w * 24 / 25 / ARENA_W as i32).clamp(1, (3.0 * s).round().max(1.0) as i32);
     let shake = (view.shake * k as f32).round() as i32;
@@ -160,22 +172,17 @@ fn frame(view: &duel::View, (w, h): (i32, i32), floor: i32, s: f32, fighters: &[
             *px = mix(*px, 0xff000000, 150);
         }
     }
+    ring::flying(&mut c, view, [fighters[0].color, fighters[1].color], k as f32, at);
     for (i, f) in view.fighters.iter().enumerate() {
         let side = &fighters[i];
         let (x, y) = at(f.x, f.y);
         // sombra no tablado
         let (sx, _) = at(f.x, 0.0);
         c.fill(sx + 3 * k, floor, sx + 17 * k, floor + p, 0xff3a2016);
-        if ring::beam_phase(view, i).is_some() {
-            let (from, to) = if f.facing > 0 { (f.x + 19.0, ARENA_W) } else { (0.0, f.x + 1.0) };
-            let ((bx0, by0), (bx1, by1)) = (at(from, f.y + 11.0), at(to, f.y + 2.0));
-            c.fill(bx0, by0, bx1, by1, 0xffef4444);
-            c.fill(bx0, by0 + 3 * k, bx1, by1 - 3 * k, 0xfffde68a);
-        }
         let mut pt = Painter::new(&mut c, x as f32, y as f32 - sprite::H * k as f32, k as f32, f.facing < 0);
         pt.body = side.color;
-        pt.kind = side.kind;
-        pt.skin = side.skin;
+        (pt.kind, pt.skin) = f.who.dress(side.skin);
+        pt.armed = true;
         sprite::draw(&mut pt, f.action, f.t, (0.0, 0.0));
         // a vida em cima da cabeça
         let (bx, by) = (x + 2 * k, y - (sprite::H as i32 + 5) * k);
@@ -185,24 +192,13 @@ fn frame(view: &duel::View, (w, h): (i32, i32), floor: i32, s: f32, fighters: &[
         let color = if f.hp > 0.5 { 0xff4ade80 } else if f.hp > 0.25 { 0xfffacc15 } else { 0xffef4444 };
         c.fill(bx, by, bx + fill, by + 2 * k, color);
     }
-    for shot in &view.shots {
-        let (x, y) = at(shot.x, 8.0);
-        let r = (5 * k / 2).max(3);
-        for n in 1..=3 {
-            let tx = x - shot.dir as i32 * n * r;
-            let tr = r - n * r / 4;
-            c.fill(tx - tr, y - tr / 2, tx + tr, y + tr / 2 + 1, fighters[shot.owner].color);
-        }
-        c.fill(x - r, y - r / 2, x + r, y + r / 2, 0xffef4444);
-        c.fill(x - r / 2, y - r, x + r / 2, y + r, 0xffef4444);
-        c.fill(x - r / 2, y - r / 2, x + r / 2, y + r / 2, 0xfffde68a);
-    }
     if let Some(sp) = view.spark.filter(|sp| sp.age < 220) {
         let (x, y) = at(sp.x, sp.y);
         let grow = 1.0 + sp.age as f32 / 150.0;
         let (size, color) = match sp.kind {
             1 => (2.5, 0xff93c5fd),
             2 => (5.0, 0xfffde68a),
+            3 => (3.5, 0xffd5dbe3),
             _ => (3.5, 0xfffde68a),
         };
         ring::burst(&mut c, x, y, (size * grow * k as f32) as i32, color, 0xffffffff);
@@ -227,7 +223,13 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let (x1, y1) = (cx.d(cx.w).round() as i32 - 1, cx.d(TALL + more).round() as i32);
     let floor = cx.d(FLOOR + more).round() as i32 - y0;
     let (picture, view) = FIGHT.with_borrow_mut(|slot| {
-        let fight = slot.get_or_insert_with(Fight::new);
+        // o cartaz mostra o cenário escolhido (sorteado: o entardecer de sempre)
+        let scene = if st.duel_scene == 0 { Scene::Ring } else { Scene::picked(st.duel_scene, 0) };
+        let now = slot.as_ref().map(|f| f.duel.view()).map(|v| (v.fighters[0].who, v.scene));
+        if now != Some((st.fighter, scene)) {
+            *slot = None;
+        }
+        let fight = slot.get_or_insert_with(|| Fight::new(st.fighter, scene));
         if !st.reduced && !st.dueling {
             fight.run(cx.ui.t);
         }
@@ -239,9 +241,18 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let shine = if st.reduced { -99 } else { (cx.ui.t % 5200 / 28) as i32 - 6 };
     cx.logo("DUELO", CX, 24.0, 4.0, [0xfffff0a0, 0xffffc83d, 0xfff08a3c], shine);
     cx.logo("DE CLAWDS", CX, 62.0, 2.0, [0xffffffff, 0xffffe3d3, 0xffffb898], shine - 12);
-    let title = skins::title(st.record.wins);
+    let r = &st.record;
+    let title = skins::title(r.wins);
     let line = if title.is_empty() { "Sem título ainda".to_string() } else { format!("Título: {title}") };
     cx.over(&line, CX, 90.0, 12.5, 0xffe6e3da, true);
+    let mut line = format!("{}, {}", plural(r.wins, "vitória", "vitórias"), plural(r.losses, "derrota", "derrotas"));
+    if r.best_streak > 1 {
+        line.push_str(&format!(", recorde de {} seguidas", r.best_streak));
+    }
+    cx.over(&line, CX, 109.0, 12.0, 0xffe6e3da, false);
+    let pages = [("Lutar", Act::DuelPage(0), st.duel_page == 0), ("Lutador e cenário", Act::DuelPage(1), st.duel_page != 0)];
+    let w = pages.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
+    cx.segments(cx.w - 18.0 - w, 54.0, &pages);
     if let Some(big) = shout(&view) {
         let mid = CX + cx.cw / 2.0;
         for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 3.0)] {
@@ -253,11 +264,14 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
 pub(super) fn draw<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let more = cx.h - H;
+    if st.duel_page != 0 {
+        return pick(cx, st, more);
+    }
     play(cx, st, 200.0 + more);
-    stats(cx, st, 264.0 + more);
+    mine(cx, st, 264.0 + more);
     people(cx, st, 318.0 + more);
     tourney(cx, st, 456.0 + more);
-    foot(cx, 532.0 + more);
+    foot(cx, st, 532.0 + more);
 }
 
 /// O cartão de treinar, por cima do pé do cartaz.
@@ -291,20 +305,108 @@ fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     }
 }
 
-/// O placar, numa linha só.
-fn stats<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
-    let r = &st.record;
-    let stats = [(r.wins, "vitórias"), (r.losses, "derrotas"), (r.streak, "seguidas"), (r.best_streak, "recorde")];
-    let gap = 8.0;
-    let tw = (cx.cw - 3.0 * gap) / 4.0;
-    for (i, (n, what)) in stats.iter().enumerate() {
-        let x = CX + i as f32 * (tw + gap);
-        cx.framed(x, y, tw, 40.0, 10.0, CARD, BORDER);
-        let n = n.to_string();
-        let w = cx.measure(&n, 18.0, true).0;
-        cx.write_mid(&n, x + 12.0, y + 20.0, 18.0, if i == 0 { ACCENT } else { TEXT }, true);
-        cx.write_mid(what, x + 20.0 + w, y + 21.0, 11.5, MUTED, false);
+/// O lutador na guarda, com a cor e a skin da pessoa, numa caixa.
+fn portrait<T: TextRaster>(cx: &mut Ctx<T>, st: &State, who: Who, (x, y, w, h): (f32, f32, f32, f32), zoom: f32, action: Action, t: u64) {
+    let mut tmp = Canvas::new((w * cx.s).round().max(1.0) as usize, (h * cx.s).round().max(1.0) as usize);
+    let k = zoom * cx.s;
+    let (ox, oy) = ((tmp.w as f32 - sprite::W * k) / 2.0, tmp.h as f32 - sprite::H * k - 3.0 * cx.s);
+    let mut pt = Painter::new(&mut tmp, ox.round(), oy.round(), k, false);
+    (pt.kind, pt.skin) = who.dress(st.skin);
+    pt.body = st.body();
+    pt.armed = true;
+    sprite::draw(&mut pt, action, t, (0.0, 0.0));
+    let (dx, dy) = (cx.d(x).round() as i32, cx.d(y).round() as i32);
+    cx.c.draw_over(&tmp, dx, dy);
+}
+
+/// Com quem você luta, numa linha.
+fn mine<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
+    let h = 46.0;
+    cx.framed(CX, y, cx.cw, h, 12.0, CARD, BORDER);
+    portrait(cx, st, st.fighter, (CX + 6.0, y + 2.0, 60.0, h - 4.0), 1.6, Action::Guard, 0);
+    cx.write_mid(&format!("Você luta de {}", st.fighter.name()), CX + 72.0, y + 15.0, 13.5, TEXT, true);
+    cx.write_mid(st.fighter.about(), CX + 72.0, y + 32.0, 11.5, MUTED, false);
+    let w = cx.button_w("Trocar");
+    cx.button(CX + cx.cw - 8.0 - w, y + 7.0, "Trocar", Look::Secondary, Act::DuelPage(1), true);
+}
+
+/// O golpe que o cartão do lutador mostra quando o mouse passa em cima.
+fn pose_of(who: Who) -> Action {
+    match who {
+        Who::Clawd => Action::Fireball,
+        Who::Cat => Action::Claws,
+        Who::Pirate => Action::Uppercut,
+        Who::Viking => Action::Axe,
+        Who::Astronaut => Action::Jet,
     }
+}
+
+/// A outra parte da aba: os lutadores, o que o escolhido faz, e o cenário.
+fn pick<T: TextRaster>(cx: &mut Ctx<T>, st: &State, more: f32) {
+    let (top, gap, h) = (200.0 + more, 8.0, 92.0);
+    let w = (cx.cw - 4.0 * gap) / 5.0;
+    for (i, who) in FIGHTERS.into_iter().enumerate() {
+        let x = CX + i as f32 * (w + gap);
+        let (act, on) = (Act::Fighter(i as u8), who == st.fighter);
+        let hover = !on && cx.hovered(act);
+        let edge = if on { 2.0 } else { 1.0 };
+        cx.rect(x - edge, top - edge, w + 2.0 * edge, h + 2.0 * edge, 12.0 + edge, if on { ACCENT } else if hover { MUTED } else { BORDER });
+        cx.rect(x, top, w, h, 12.0, if hover { HOVER } else { CARD });
+        let action = if hover && !st.reduced { pose_of(who) } else { Action::Guard };
+        let t = if hover { cx.ui.t % 900 } else { 0 };
+        portrait(cx, st, who, (x + 1.0, top + 4.0, w - 2.0, h - 26.0), 2.6, action, t);
+        cx.write_center(who.name(), x + w / 2.0, top + h - 13.0, 13.0, if on { ACCENT } else { TEXT }, true);
+        if !on {
+            cx.hit(x, top, w, h, act);
+        }
+    }
+
+    // o escolhido: a frase, o corpo e os golpes
+    let who = st.fighter;
+    let (y, h) = (top + 104.0, 178.0);
+    cx.framed(CX, y, cx.cw, h, 12.0, CARD, BORDER);
+    cx.write_mid(who.name(), CX + 18.0, y + 20.0, 15.0, TEXT, true);
+    cx.write_mid(who.about(), CX + 18.0, y + 40.0, 12.0, MUTED, false);
+    cx.line(CX + 16.0, y + 54.0, cx.cw - 32.0, BORDER);
+    let body = who.stats();
+    // o pulo é a altura que ele alcança; o alcance, o do soco
+    let high = |s: duel::fighters::Stats| s.jump * s.jump / (2.0 * s.gravity);
+    let bars = [
+        ("Andar", body.walk / 0.12),
+        ("Pulo", high(body) / 46.0),
+        ("Vida", body.hp / 125.0),
+        ("Força", body.power / 1.25),
+        ("Alcance", (15.0 + body.reach) / 18.0),
+    ];
+    let col = 74.0;
+    for (i, (what, q)) in bars.into_iter().enumerate() {
+        let cy = y + 74.0 + i as f32 * 22.0;
+        cx.write_mid(what, CX + 18.0, cy, 12.0, MUTED, false);
+        let long = 0.46 * cx.cw - col - 18.0;
+        cx.rect(CX + col, cy - 4.0, long, 8.0, 4.0, SIDE_BG);
+        cx.rect(CX + col, cy - 4.0, long * q.clamp(0.05, 1.0), 8.0, 4.0, ACCENT);
+    }
+    let moves = who.moves();
+    let mut rows = vec![("L", moves[0]), ("O", moves[1]), ("P", moves[2]), ("I", moves[3])];
+    if who == Who::Astronaut {
+        rows = vec![("W", "no ar: jato"), ("L", "no ar: tiro para baixo"), ("P", "no ar: meteoro"), ("O", moves[1]), ("I", moves[3])];
+    }
+    let x = CX + 0.5 * cx.cw;
+    let step = 114.0 / rows.len() as f32;
+    for (i, (k, what)) in rows.into_iter().enumerate() {
+        let cy = y + 61.0 + (i as f32 + 0.5) * step;
+        let kw = cx.key(x, cy, k);
+        cx.write_mid(what, x + kw + 8.0, cy, 12.5, TEXT, false);
+    }
+
+    let y = y + h + 12.0;
+    cx.framed(CX, y, cx.cw, 50.0, 12.0, CARD, BORDER);
+    cx.write_mid("Cenário", CX + 18.0, y + 25.0, 14.0, TEXT, true);
+    let mut options = vec![("Sorteado", Act::DuelScene(0), st.duel_scene == 0)];
+    options.extend(SCENES.into_iter().map(|s| (s.name(), Act::DuelScene(s.code() + 1), st.duel_scene == s.code() + 1)));
+    let w = options.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 22.0).sum::<f32>() + 6.0;
+    cx.chips(CX + cx.cw - 12.0 - w, y + 10.0, &options, 22.0);
+    cx.write("Só muda o fundo. Contra um colega, vale o de quem convidou.", CX + 2.0, y + 58.0, 12.0, FAINT, false, None);
 }
 
 /// Colegas à esquerda, ranking à direita.
@@ -371,10 +473,11 @@ fn tourney<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
 }
 
 /// Embaixo, as teclas, em duas linhas.
-fn foot<T: TextRaster>(cx: &mut Ctx<T>, y: f32) {
+fn foot<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
+    let [l, o, p, _] = st.fighter.moves();
     let lines: [&[(&[&str], &str)]; 2] = [
         &[(&["A", "D"], "andar/defender"), (&["W"], "pular"), (&["S"], "agachar"), (&["J"], "soco"), (&["K"], "chute")],
-        &[(&["U"], "agarrar"), (&["I"], "especial"), (&["L"], "laser"), (&["O"], "gancho"), (&["P"], "rasteira"), (&["Esc"], "sair")],
+        &[(&["U"], "agarrar"), (&["I"], "especial"), (&["L"], l), (&["O"], o), (&["P"], p), (&["Esc"], "sair")],
     ];
     for (n, keys) in lines.into_iter().enumerate() {
         let (mut x, cy) = (CX + 2.0, y + n as f32 * 27.0);
