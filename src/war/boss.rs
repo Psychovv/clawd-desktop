@@ -17,7 +17,7 @@ use crate::rng::Rng;
 use crate::warmap::{self, Map, Spot};
 
 /// Vida do chefe para cada Clawd em campo, no Fácil, no Normal e no Difícil.
-const HP: [[i32; 3]; 3] = [[80, 120, 145], [65, 85, 100], [75, 115, 130]];
+const HP: [[i32; 3]; 3] = [[115, 152, 172], [61, 80, 90], [96, 122, 130]];
 /// E quanto ele bate em cada uma.
 const FIST: [f32; 3] = [0.85, 1.0, 1.25];
 /// Com esta parte da vida (em centésimos) ele fica bravo.

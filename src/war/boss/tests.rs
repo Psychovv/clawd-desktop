@@ -12,13 +12,15 @@ fn play(mut war: War, seed: u64, level: Level) -> (bool, u32, War) {
 }
 
 /// O equilíbrio: dois robôs Normais contra cada chefe, em cada dificuldade.
-/// `cargo test boss_balance -- --ignored --nocapture`
+/// `cargo test boss_balance -- --ignored --nocapture`, em mais ou menos um minuto; com `CLAWD_GAMES=60` são
+/// cinco, e a conta sai bem mais certa.
 #[test]
 #[ignore]
 fn boss_balance() {
-    let games = std::env::var("CLAWD_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40u64);
+    let games = std::env::var("CLAWD_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(12u64);
+    let mut off = Vec::new();
     for kind in BOSSES {
-        for level in [Level::Easy, Level::Normal, Level::Hard] {
+        for (level, goal) in [(Level::Easy, 80.0), (Level::Normal, 55.0), (Level::Hard, 30.0)] {
             let next = std::sync::atomic::AtomicU64::new(0);
             let all = std::sync::Mutex::new(Vec::new());
             std::thread::scope(|s| {
@@ -40,8 +42,13 @@ fn boss_balance() {
             let left = all.iter().filter(|g| !g.0).map(|g| g.2).sum::<i32>() as f32 / (n - wins).max(1.0);
             let alive = all.iter().filter(|g| g.0).map(|g| g.3).sum::<usize>() as f32 / wins.max(1.0);
             println!("{:18} {level:?}: ganhou {:3.0}%, {turns:.1} vezes, sobrou {left:.0} de vida nas derrotas, {alive:.1} Clawds nas vitórias", kind.name(), wins / n * 100.0);
+            // (com poucas partidas a sorte pesa: a folga é larga de propósito)
+            if (wins / n * 100.0 - goal).abs() > 35.0 || !(15.0..45.0).contains(&turns) {
+                off.push((kind, level, wins, turns));
+            }
         }
     }
+    assert!(off.is_empty(), "longe do alvo: {off:?}");
 }
 
 /// Tudo o que importa no jogo, para comparar dois lado a lado.
