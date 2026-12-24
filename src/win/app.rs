@@ -877,8 +877,6 @@ pub fn run() {
             if updated {
                 let now = a.now();
                 a.home.sim.say(&format!("atualizei! versão {}", update::VERSION), now);
-            } else {
-                a.tell_crash();
             }
             a.set_timer(33);
             a.tick();
@@ -1379,12 +1377,12 @@ impl App {
     }
 
     /// Caiu da última vez: conta numa fala, uma vez só (no silencioso, fica só na aba Sistema).
-    fn tell_crash(&mut self) {
-        let Some(id) = self.crash.as_ref().map(|c| c.id().to_string()).filter(|id| *id != self.cfg.crash_seen) else { return };
-        self.cfg.crash_seen = id;
+    /// Espera um pouco depois de abrir, para não falar por cima do "atualizei!" nem do "bom dia".
+    fn tell_crash(&mut self, now: u64) {
+        let Some(log) = self.crash.as_ref().filter(|c| now > 5000 && c.id() != self.cfg.crash_seen) else { return };
+        self.cfg.crash_seen = log.id().to_string();
         self.cfg.save();
-        let now = self.now();
-        self.home.sim.chat("opa, fechei sozinho da última vez… (painel → Sistema)", now);
+        self.home.sim.chat("fechei sozinho da última vez… (painel → Sistema)", now);
     }
 
     fn agent_line(&self) -> String {
@@ -1526,6 +1524,7 @@ impl App {
             if !self.cfg.paused && !self.fullscreen {
                 self.castle_tick(now);
                 self.bird_tick(now);
+                self.tell_crash(now);
             }
             if self.cfg.saude && !self.cfg.paused && !self.fullscreen && self.duel.is_none() && !self.ponto.nagging() {
                 let away = self.desk.idle_ms() > crate::saude::AWAY_MS;
