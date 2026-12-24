@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use crate::war;
 use crate::warmap::{self, Map, Pane};
 use crate::warnet::{self, Order};
-use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, Stage, View};
+use crate::duel::{self, Finish, FighterView, Input, Outcome, ShotView, Spark, Stage, View, Who};
+use crate::ring::scenes::Scene;
 
 /// Porta de todos os Clawds (precisa ser a mesma em todo mundo para se acharem).
 pub const PORT: u16 = 47474;
@@ -72,11 +73,14 @@ pub struct Look {
     pub skin: crate::sprite::Skin,
     /// Duelos vencidos contra colegas (para o título no placar).
     pub wins: u32,
+    /// Com quem luta no duelo (versões antigas não mandam: o Clawd).
+    pub fighter: Who,
 }
 
 /// Versão do duelo. A 2 tem rounds, combos, golpes especiais e defesa segurando para trás;
-/// quem tem a 1 (ou não manda) não consegue duelar com a 2.
-pub const DUEL_VERSION: u8 = 2;
+/// quem tem a 1 (ou não manda) não consegue duelar com a 2. A 3 tem lutadores diferentes, e os
+/// golpes deles, que a 2 não saberia desenhar.
+pub const DUEL_VERSION: u8 = 3;
 
 /// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
 pub const WAR_VERSION: u8 = 14;
@@ -187,6 +191,9 @@ fn look_into(v: &mut Value, look: &Option<Look>) {
         if l.wins > 0 {
             v["wins"] = json!(l.wins);
         }
+        if l.fighter != Who::Clawd {
+            v["ft"] = json!(l.fighter.id());
+        }
     }
 }
 
@@ -197,12 +204,13 @@ fn look_from(v: &Value) -> Option<Look> {
         kind: crate::sprite::Kind::from_id(v.get("pet").and_then(Value::as_str).unwrap_or("")),
         skin: crate::sprite::Skin::from_id(v.get("skin").and_then(Value::as_str).unwrap_or("")),
         wins: v.get("wins").and_then(Value::as_u64).unwrap_or(0).min(1_000_000) as u32,
+        fighter: Who::from_id(v.get("ft").and_then(Value::as_str).unwrap_or("")),
     })
 }
 
 /// Número curto para a rede (duas casas bastam).
 fn short(x: f32) -> Value {
-    json!(((x * 100.0).round() / 100.0) as f64)
+    json!((x as f64 * 100.0).round() / 100.0)
 }
 
 fn stage_code(s: Stage) -> u8 {
@@ -237,8 +245,13 @@ fn view_json(view: &View) -> Value {
         "f": [f(&view.fighters[0]), f(&view.fighters[1])],
         "rd": [view.round, view.need, view.stage_t.min(60_000), finish],
     });
+    // quem luta e onde: só quando não é o Clawd no ringue de sempre
+    let cast = [view.fighters[0].who.code(), view.fighters[1].who.code(), view.scene.code()];
+    if cast != [0; 3] {
+        v["w"] = json!(cast);
+    }
     if !view.shots.is_empty() {
-        v["b"] = json!(view.shots.iter().map(|s| json!([short(s.x), s.dir, s.owner])).collect::<Vec<_>>());
+        v["b"] = json!(view.shots.iter().map(|s| json!([short(s.x), s.dir, s.owner, duel::shot_code(s.kind), short(s.y)])).collect::<Vec<_>>());
     }
     if let Some(sp) = view.spark {
         v["sp"] = json!([short(sp.x), short(sp.y), sp.kind, sp.age]);
@@ -253,10 +266,12 @@ fn view_json(view: &View) -> Value {
 }
 
 fn view_from(v: &Value) -> Option<View> {
-    let fighter = |a: &Value| -> Option<FighterView> {
+    let cast = |i: usize| v.get("w").and_then(|w| w.get(i)).and_then(Value::as_u64).unwrap_or(0);
+    let fighter = |a: &Value, i: usize| -> Option<FighterView> {
         let a = a.as_array()?;
         let num = |i: usize| a.get(i).and_then(Value::as_f64).filter(|n| n.is_finite());
         Some(FighterView {
+            who: Who::from_code(cast(i)),
             x: (num(0)? as f32).clamp(0.0, duel::ARENA_W),
             y: (num(1)? as f32).clamp(0.0, 400.0),
             facing: if num(2)? < 0.0 { -1 } else { 1 },
@@ -279,7 +294,10 @@ fn view_from(v: &Value) -> Option<View> {
             a.iter()
                 .take(2)
                 .filter_map(|s| {
+                    let kind = duel::shot_from(s.get(3).and_then(Value::as_u64).unwrap_or(0));
                     Some(ShotView {
+                        kind,
+                        y: s.get(4).and_then(Value::as_f64).map_or(kind.height(), |y| (y as f32).clamp(0.0, 200.0)),
                         x: (s.get(0)?.as_f64()? as f32).clamp(-10.0, duel::ARENA_W + 10.0),
                         dir: if s.get(1)?.as_i64()? < 0 { -1 } else { 1 },
                         owner: (s.get(2)?.as_u64()? as usize).min(1),
@@ -292,11 +310,12 @@ fn view_from(v: &Value) -> Option<View> {
         Some(Spark {
             x: (s.get(0)?.as_f64()? as f32).clamp(-10.0, duel::ARENA_W + 10.0),
             y: (s.get(1)?.as_f64()? as f32).clamp(0.0, 200.0),
-            kind: s.get(2)?.as_u64()?.min(2) as u8,
+            kind: s.get(2)?.as_u64()?.min(3) as u8,
             age: s.get(3)?.as_u64()?.min(1000),
         })
     });
     Some(View {
+        scene: Scene::from_code(cast(2)),
         stage: match v.get("st")?.as_u64()? {
             0 => Stage::Countdown,
             1 => Stage::Fight,
@@ -311,7 +330,7 @@ fn view_from(v: &Value) -> Option<View> {
             2 => Some(Outcome::Draw),
             _ => None,
         },
-        fighters: [fighter(f.first()?)?, fighter(f.get(1)?)?],
+        fighters: [fighter(f.first()?, 0)?, fighter(f.get(1)?, 1)?],
         round: rd(0).unwrap_or(1).clamp(1, 9) as u8,
         need: rd(1).unwrap_or(1).clamp(1, 5) as u8,
         stage_t: rd(2).unwrap_or(0).clamp(0, 60_000) as u64,
@@ -769,7 +788,7 @@ impl Lan {
             peers: Vec::new(),
             manual: Vec::new(),
             broadcasts: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port)],
-            look: Look { color: crate::sprite::ORANGE, size: 3, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0 },
+            look: Look { color: crate::sprite::ORANGE, size: 3, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0, fighter: Who::Clawd },
             hosting: Vec::new(),
             gone: Vec::new(),
             seq: 0,
@@ -1261,9 +1280,9 @@ mod tests {
             Msg::Watch { id: 8 },
             Msg::Ping { id: 8, n: 3 },
             Msg::Pong { id: 8, n: u32::MAX },
-            Msg::DuelInfo { id: 8, names: ["Ana".into(), "Bruno".into()], looks: [None, Some(Look { color: 0xff5b8def, size: 3, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Champion, wins: 2 })] },
+            Msg::DuelInfo { id: 8, names: ["Ana".into(), "Bruno".into()], looks: [None, Some(Look { color: 0xff5b8def, size: 3, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Champion, wins: 2, fighter: Who::Clawd })] },
             Msg::Throw { id: u64::MAX, seq: 3, name: "Vini".into(), flight: F, note: None, look: None, battle: false },
-            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31 }), battle: false },
+            Msg::Throw { id: 7, seq: 4, name: "Vini".into(), flight: F, note: Some("bora almoçar?".into()), look: Some(Look { color: 0xff5b8def, size: 5, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 31, fighter: Who::Clawd }), battle: false },
             Msg::Note { id: 7, seq: 5, text: "café?".into() },
             Msg::Back { id: 2, seq: 4, flight: F, pets: 2, whips: 5, throws: 3, won: None },
             Msg::Back { id: 2, seq: 6, flight: F, pets: 0, whips: 0, throws: 0, won: Some(true) },
@@ -1272,9 +1291,9 @@ mod tests {
             Msg::Recall { id: 9 },
             Msg::Ack { id: 9, seq: 4 },
             Msg::Bye { id: 9 },
-            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0 }), rounds: 3, v: DUEL_VERSION },
+            Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: Some(Look { color: 0xff5b8def, size: 8, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, wins: 0, fighter: Who::Clawd }), rounds: 3, v: DUEL_VERSION },
             Msg::DuelAsk { id: 3, seq: 8, name: "Vini".into(), look: None, rounds: 1, v: 1 },
-            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4 }), v: DUEL_VERSION },
+            Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4, fighter: Who::Clawd }), v: DUEL_VERSION },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None, v: 1 },
             Msg::DuelQuit { id: 4, seq: 11 },
             Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX, rules: war::Rules::from_picks([0, 2, 3, 0, 2]), names: vec!["Ana".into(), "".into()], panes: vec![[100, 60, 300, 120]] } },
@@ -1298,7 +1317,7 @@ mod tests {
         view.fighters[0].hits = 4;
         view.fighters[1].wins = 1;
         view.fighters[1].meter = 1.5;
-        view.shots = vec![ShotView { x: 50.5, dir: -1, owner: 1 }];
+        view.shots = vec![ShotView { kind: duel::ShotKind::Laser, x: 50.5, y: 8.0, dir: -1, owner: 1 }];
         view.spark = Some(Spark { x: 80.0, y: 8.0, kind: 2, age: 40 });
         view.shake = -1.5;
         view.flash = Some(1);
@@ -1306,6 +1325,46 @@ mod tests {
         assert!(bytes.len() < 400, "{} bytes: {bytes}", bytes.len());
         let Some(Msg::DuelState { view: back, .. }) = decode(bytes.as_bytes()) else { panic!("{bytes}") };
         assert_eq!(back, view);
+    }
+
+    #[test]
+    fn duel_frames_carry_fighters_shots_and_scene() {
+        use crate::behavior::Action;
+        use crate::duel::{ShotKind, FIGHTERS, SHOTS};
+        use crate::ring::scenes::SCENES;
+        let look = Look { color: 0xff5b8def, size: 3, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Crown, wins: 2, fighter: Who::Clawd };
+        for (i, who) in FIGHTERS.into_iter().enumerate() {
+            for (k, scene) in SCENES.into_iter().enumerate() {
+                let mut view = duel::Duel::between([who, FIGHTERS[(i + k) % 5]], scene, duel::Rules::new(3), 0).view();
+                // o quadro mais cheio que existe: os dois falando, duas bolas, faísca, tremida e super
+                for (f, say) in view.fighters.iter_mut().zip(["RAIO ESTELAR!!", "aguentou firme"]) {
+                    (f.x, f.y, f.t, f.hp, f.meter, f.say_n) = (123.45, 41.25, 12_345, 0.12, 1.98, 1234);
+                    f.say = say.into();
+                    f.action = Action::Meteor;
+                }
+                view.stage_t = 59_999;
+                view.shots = [0, 1].map(|n| ShotView { kind: SHOTS[(k + n) % 3], x: 101.25, y: 33.75, dir: -1, owner: n }).to_vec();
+                view.spark = Some(Spark { x: 180.25, y: 18.5, kind: 3, age: 140 });
+                view.shake = -1.25;
+                view.flash = Some(1);
+                let bytes = encode(&Msg::DuelState { id: u64::MAX, n: 9_999, view: view.clone() });
+                assert!(bytes.len() < 400, "{} bytes: {bytes}", bytes.len());
+                let Some(Msg::DuelState { view: back, .. }) = decode(bytes.as_bytes()) else { panic!("{bytes}") };
+                assert_eq!(back, view);
+            }
+            // e o lutador vai no convite e na resposta
+            let m = Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { fighter: who, ..look }), v: DUEL_VERSION };
+            assert_eq!(decode(encode(&m).as_bytes()), Some(m));
+        }
+        // o que esta versão não conhece vira o Clawd, a bola de sempre e o ringue de sempre
+        let odd = br#"{"t":"ds","id":"1","n":1,"st":1,"s":5,"o":-1,"w":[9,-3,77],"b":[[50,1,0,12,1e9],[60,1,1]],"f":[[50,0,1,99,0,1,0,1,""],[90,0,-1,2,10,0.5,0.5,2,""]]}"#;
+        let Some(Msg::DuelState { view, .. }) = decode(odd) else { panic!() };
+        assert_eq!((view.fighters[0].who, view.fighters[1].who, view.scene), (Who::Clawd, Who::Clawd, Scene::Ring));
+        assert_eq!((view.fighters[0].action, view.shots[0].kind, view.shots[0].y), (Action::Guard, ShotKind::Laser, 200.0));
+        assert_eq!(view.shots[1].y, 8.0, "a versão antiga não manda a altura");
+        let odd = br#"{"t":"duel-reply","id":"4","seq":9,"ok":true,"color":16711680,"ft":"dragao","v":3}"#;
+        let Some(Msg::DuelReply { look: Some(look), .. }) = decode(odd) else { panic!() };
+        assert_eq!(look.fighter, Who::Clawd);
     }
 
     #[test]
