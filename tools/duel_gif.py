@@ -5,6 +5,8 @@
     CLAWD_DUEL_DIR=/tmp/duelo cargo test --release duel_preview -- --ignored
     python3 tools/duel_gif.py /tmp/duelo docs   # monta duelo.gif e duelo-momentos.png
 
+O mesmo com `CLAWD_FIGHTERS_DIR` e `fighters_preview` monta duelo-lutadores.png.
+
 Precisa do Pillow.
 """
 
@@ -57,20 +59,38 @@ def build(dir, out):
     out.mkdir(parents=True, exist_ok=True)
     moments = (dir / "moments.bin").read_bytes()
     shots = [Image.frombytes("RGB", (w, h), moments[i * size:(i + 1) * size]) for i in range(len(meta["moments"]))]
-    cols = 2
+    cols = meta.get("cols", 2)
+    # os cinco lutadores, numa faixa em cima
+    cast = None
+    if meta.get("cast"):
+        data = (dir / "cast.bin").read_bytes()
+        cast = Image.frombytes("RGB", (w * 2, len(data) // (w * 6)), data)
+        d = ImageDraw.Draw(cast)
+        for i, name in enumerate(["Clawd", "Gatinho", "Pirata", "Viking", "Astronauta"]):
+            f = font(20)
+            d.text((w * 2 * (i + 0.5) / 5 - f.getlength(name) / 2, 8), name, font=f, fill=(230, 226, 245))
+    top = cast.height if cast else 0
     rows = (len(shots) + cols - 1) // cols
     label = 26
-    sheet = Image.new("RGB", (w * cols, (h + label) * rows), (14, 12, 20))
+    sheet = Image.new("RGB", (w * cols, (h + label) * rows + top), (14, 12, 20))
     d = ImageDraw.Draw(sheet)
+    if cast:
+        sheet.paste(cast, (0, 0))
     for i, (img, name) in enumerate(zip(shots, meta["moments"])):
-        x, y = (i % cols) * w, (i // cols) * (h + label)
+        x, y = (i % cols) * w, top + (i // cols) * (h + label)
         sheet.paste(img, (x, y + label))
         d.text((x + 10, y + 4), name, font=font(16), fill=(230, 226, 245))
-    sheet.save(out / "duelo-momentos.png")
+    sheet.save(out / f"{meta['name']}.png")
     frames = (dir / "gif.bin").read_bytes()
     imgs = [Image.frombytes("RGB", (w, h), frames[i * size:(i + 1) * size]).resize((w * 2 // 3, h * 2 // 3), Image.LANCZOS) for i in range(meta["gif"])]
     if imgs:
-        pal = [im.quantize(colors=64, method=Image.Quantize.MEDIANCUT) for im in imgs]
+        # uma paleta só para todos os quadros (senão a cor do fundo fica pulando)
+        some = imgs[:: max(1, len(imgs) // 12)]
+        strip = Image.new("RGB", (imgs[0].width, imgs[0].height * len(some)))
+        for i, im in enumerate(some):
+            strip.paste(im, (0, i * im.height))
+        shared = strip.quantize(colors=200, method=Image.Quantize.MEDIANCUT)
+        pal = [im.quantize(palette=shared, dither=Image.Dither.NONE) for im in imgs]
         pal[0].save(out / "duelo.gif", save_all=True, append_images=pal[1:], duration=meta["gif_ms"], loop=0, optimize=True)
     print(f"{len(shots)} momentos, {len(imgs)} quadros no GIF")
 

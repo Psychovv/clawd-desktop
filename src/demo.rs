@@ -401,6 +401,179 @@ impl TextRaster for Glyphs {
     }
 }
 
+/// O ringue com os dois lutadores, montado como na tela, para as prévias do duelo.
+struct FilmSet {
+    l: crate::ring::Layout,
+    looks: [(u32, sprite::Kind, sprite::Skin); 2],
+    said: [u32; 2],
+    bubble_until: [u64; 2],
+    bubbles: [String; 2],
+}
+
+impl FilmSet {
+    /// O que aparece da tela em cima do ringue.
+    const ABOVE: i32 = 40;
+
+    /// Quem luta, com a cor e a skin de cada pessoa.
+    fn new(who: [crate::duel::Who; 2], looks: [(u32, sprite::Skin); 2]) -> FilmSet {
+        let looks = [0, 1].map(|i| {
+            let (kind, skin) = who[i].dress(looks[i].1);
+            (looks[i].0, kind, skin)
+        });
+        FilmSet { l: crate::ring::layout(SCALE), looks, said: [0; 2], bubble_until: [0; 2], bubbles: Default::default() }
+    }
+
+    fn size(&self) -> (usize, usize) {
+        (self.l.w as usize + 40, (self.l.h + Self::ABOVE) as usize + 20)
+    }
+
+    /// Um quadro em RGB: fundo, ringue e os dois lutadores.
+    fn shot(&mut self, view: &crate::duel::View, info: &crate::ring::Info, t: u64, glyphs: &mut Glyphs) -> Vec<u8> {
+        let (l, s, above) = (self.l, SCALE, Self::ABOVE);
+        let (w, h) = self.size();
+        let mut c = Canvas::new(w, h);
+        c.fill(0, 0, w as i32, h as i32, 0xff181622);
+        c.fill(0, above + l.h, w as i32, h as i32, 0xff1e2030);
+        let mut ring_c = Canvas::new(1, 1);
+        crate::ring::draw(&mut ring_c, s, view, info, glyphs);
+        let shake = (view.shake * s).round() as i32;
+        c.draw_over(&ring_c, 20 + shake, above);
+        let floor = (above + l.h) as f32;
+        for i in 0..2 {
+            let f = &view.fighters[i];
+            if f.say_n != self.said[i] {
+                self.said[i] = f.say_n;
+                self.bubbles[i] = f.say.clone();
+                self.bubble_until[i] = t + 1200;
+            }
+            let frame = Frame {
+                x: 20.0 + l.arena_x as f32 + (f.x + view.shake) * s,
+                feet: floor - f.y * s,
+                action: f.action,
+                t: f.t,
+                flip: f.facing < 0,
+                eyes: (0.0, 0.0),
+                bubble: (t < self.bubble_until[i] && !self.bubbles[i].is_empty()).then_some(self.bubbles[i].as_str()),
+                turbo: false,
+                body: self.looks[i].0,
+                kind: self.looks[i].1,
+                skin: self.looks[i].2,
+                tag: None,
+                hp: Some(f.hp),
+                catch_pad: false,
+                season: crate::season::Season::None,
+                fall: false,
+                clock: t,
+                face: crate::life::Face::Normal,
+                night: false,
+                tie: false,
+                dream: 0,
+                armed: true,
+            };
+            let mut fc = Canvas::new(1, 1);
+            let work = Rect::new(0.0, 0.0, w as f32, floor);
+            let p = render::render(&mut fc, &frame, s, &work, glyphs);
+            c.draw_over(&fc, p.left, p.top);
+        }
+        c.px.iter().flat_map(|px| [(px >> 16) as u8, (px >> 8) as u8, *px as u8]).collect()
+    }
+}
+
+/// Folha dos lutadores: cada golpe próprio na hora em que acontece, passando pelos cenários.
+/// Mesmo jeito de rodar do `duel_preview` (e o mesmo script), com `CLAWD_FIGHTERS_DIR`.
+/// `CLAWD_FIGHTERS_STRIP=1` grava cada golpe em seis tempos, para conferir o desenho.
+#[test]
+#[ignore]
+fn fighters_preview() {
+    use crate::duel::{Duel, Input, Rules, Stage, Who, FIREBALL, GRAB, JUMP, MAX_METER, PUNCH, SPECIAL, SUPER, SWEEP, UPPER};
+    use crate::ring::{self, scenes::SCENES};
+    let Ok(dir) = std::env::var("CLAWD_FIGHTERS_DIR") else { return };
+    let strip = std::env::var("CLAWD_FIGHTERS_STRIP").is_ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    // quem, contra quem, o golpe, a distância, o botão e quanto tempo depois
+    let cuts = [
+        (Who::Cat, Who::Viking, "bote", 46.0, FIREBALL, 330),
+        (Who::Cat, Who::Clawd, "garras", 19.0, SWEEP, 250),
+        (Who::Pirate, Who::Cat, "arpéu", 66.0, FIREBALL, 410),
+        (Who::Pirate, Who::Astronaut, "barril", 60.0, SWEEP, 560),
+        (Who::Viking, Who::Pirate, "investida", 52.0, FIREBALL, 350),
+        (Who::Viking, Who::Clawd, "terremoto", 62.0, SWEEP, 480),
+        (Who::Viking, Who::Cat, "machadada", 25.0, SPECIAL, 460),
+        (Who::Astronaut, Who::Pirate, "jato", 62.0, JUMP, 150),
+        (Who::Astronaut, Who::Cat, "tiro de cima", 54.0, FIREBALL, 260),
+        (Who::Astronaut, Who::Viking, "meteoro", 14.0, SWEEP, 130),
+    ];
+    let extra = [
+        (Who::Pirate, Who::Clawd, "sabre", 20.0, UPPER, 140),
+        (Who::Pirate, Who::Viking, "super", 60.0, SUPER, 500),
+        (Who::Cat, Who::Viking, "soco", 20.0, PUNCH, 160),
+        (Who::Viking, Who::Astronaut, "agarrão", 16.0, GRAB, 500),
+        (Who::Astronaut, Who::Clawd, "decolar", 24.0, UPPER, 260),
+        (Who::Clawd, Who::Astronaut, "super", 60.0, SUPER, 500),
+    ];
+    let mut film = FilmSet::new([Who::Clawd; 2], [(0, sprite::Skin::None); 2]);
+    let (w, h) = film.size();
+    let (mut names, mut bytes) = (Vec::new(), Vec::new());
+    for (n, (who, foe, name, gap, button, at)) in cuts.into_iter().chain(extra.into_iter().filter(|_| strip)).enumerate() {
+        let scene = SCENES[(n + 1) % SCENES.len()];
+        let times: Vec<u64> = if strip { [30, 110, 200, 300, 420, 540, 700, 860].to_vec() } else { vec![at] };
+        for at in times {
+            let mut duel = Duel::between([who, foe], scene, Rules::new(3), 0);
+            let mut t = 0;
+            let mut input = Input::default();
+            let mut go = |duel: &mut Duel, input: Input, ms: u64| {
+                let end = t + ms;
+                while t < end {
+                    t += 16;
+                    duel.tick([input, Input::default()], t);
+                }
+                t
+            };
+            while duel.stage() != Stage::Fight {
+                go(&mut duel, input, 16);
+            }
+            go(&mut duel, input, 600);
+            duel.fighters[0].x = 100.0 - sprite::W / 2.0 - gap / 2.0;
+            duel.fighters[1].x = duel.fighters[0].x + gap;
+            duel.fighters[0].meter = if button == SPECIAL { 1.5 } else { MAX_METER };
+            // os golpes do astronauta são no ar
+            if who == Who::Astronaut && button != UPPER {
+                input.taps[JUMP] += 1;
+                go(&mut duel, input, 240);
+            }
+            input.taps[button] += 1;
+            let now = go(&mut duel, input, at);
+            let colors = [sprite::PALETTE[(n + 1) % 5], sprite::PALETTE[(n + 3) % 5]];
+            film = FilmSet::new([who, foe], colors.map(|c| (c, sprite::Skin::None)));
+            let info = ring::Info { names: [who.name(), foe.name()], colors, titles: [""; 2], me: 0, focused: true, notice: None, clock: 9_000 + now };
+            bytes.extend(film.shot(&duel.view(), &info, now, &mut glyphs));
+            names.push(if strip { format!("{}: {name} ({at} ms)", who.name()) } else { format!("{}: {name} · {}", who.name(), scene.name()) });
+        }
+    }
+    let wanted: Vec<String> = glyphs.wanted.iter().map(|(t, px)| serde_json::json!([t, px]).to_string()).collect();
+    std::fs::write(format!("{dir}/wanted.json"), format!("[{}]", wanted.join(","))).unwrap();
+    let meta = serde_json::json!({ "w": w, "h": h, "name": "duelo-lutadores", "gif_ms": 48, "gif": 0, "moments": names, "cast": 5 });
+    std::fs::write(format!("{dir}/duel.json"), meta.to_string()).unwrap();
+    std::fs::write(format!("{dir}/moments.bin"), bytes).unwrap();
+    std::fs::write(format!("{dir}/gif.bin"), []).unwrap();
+    // os cinco, grandes, em guarda
+    let mut cast = Canvas::new(w * 2, CAST_H);
+    cast.fill(0, 0, w as i32 * 2, CAST_H as i32, 0xff14121c);
+    for (i, who) in crate::duel::FIGHTERS.into_iter().enumerate() {
+        let (kind, skin) = who.dress(sprite::Skin::None);
+        let step = w as f32 * 2.0 / 5.0;
+        let mut pt = sprite::Painter::new(&mut cast, step * (i as f32 + 0.5) - 70.0, 50.0, 7.0, false);
+        pt.body = if i == 0 { sprite::ORANGE } else { sprite::PALETTE[i % 5] };
+        (pt.kind, pt.skin, pt.armed) = (kind, skin, true);
+        sprite::draw(&mut pt, Action::Guard, 0, (0.0, 0.0));
+    }
+    std::fs::write(format!("{dir}/cast.bin"), cast.px.iter().flat_map(|px| [(px >> 16) as u8, (px >> 8) as u8, *px as u8]).collect::<Vec<u8>>()).unwrap();
+}
+
+/// Altura da faixa com os cinco lutadores.
+const CAST_H: usize = 180;
+
 /// Prévia do duelo: computador contra computador numa melhor de 3, com skins. Grava os quadros
 /// (para o GIF) e os momentos principais.
 ///
@@ -410,28 +583,26 @@ impl TextRaster for Glyphs {
 #[test]
 #[ignore]
 fn duel_preview() {
-    use crate::duel::{Bot, Duel, Rules, Stage, MAX_METER};
+    use crate::duel::{Bot, Duel, Rules, ShotKind, Stage, Who, MAX_METER};
     use crate::ring;
-    use crate::sim::Frame;
     let Ok(dir) = std::env::var("CLAWD_DUEL_DIR") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let mut glyphs = Glyphs::load(&dir);
-    let s = SCALE;
-    let l = ring::layout(s);
-    let above = 40i32;
-    let (w, h) = (l.w as usize + 40, (l.h + above) as usize + 20);
-    let looks = [(sprite::ORANGE, sprite::Kind::Clawd, sprite::Skin::Crown), (sprite::PALETTE[0], sprite::Kind::Cat, sprite::Skin::Fire)];
-    let info = ring::Info {
+    let who = [Who::Clawd, Who::Pirate];
+    let looks = [(sprite::ORANGE, sprite::Skin::Crown), (sprite::PALETTE[0], sprite::Skin::None)];
+    let mut film_set = FilmSet::new(who, looks);
+    let (w, h) = film_set.size();
+    let mut info = ring::Info {
         names: ["Vini", "Ana"],
         colors: [looks[0].0, looks[1].0],
         titles: ["Faixa preta", "Lutador"],
         me: 0,
         focused: true,
         notice: None,
+        clock: 2_000,
     };
-    let mut duel = Duel::with_rules(Rules::new(3), 0);
-    let mut bots = [Bot::new(7), Bot::new(1234)];
-    let (mut said, mut bubble_until, mut bubbles) = ([0u32; 2], [0u64; 2], [String::new(), String::new()]);
+    let mut duel = Duel::between(who, ring::scenes::Scene::Roof, Rules::new(3), 0);
+    let mut bots = [Bot::new(7), Bot::new(21)];
     let mut gif = Vec::new();
     let mut moments: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
@@ -456,9 +627,12 @@ fn duel_preview() {
         inputs[0].taps[crate::duel::SUPER] = super_taps;
         duel.tick(inputs, t);
         let view = duel.view();
+        info.clock = t;
         frame_no += 1;
         let tags = [
-            ("bola de laser", !view.shots.is_empty()),
+            ("bola de laser", view.shots.iter().any(|b| b.kind == ShotKind::Laser)),
+            ("arpéu", view.fighters.iter().any(|f| f.action == Action::Hook && f.t > 380)),
+            ("barril", view.shots.iter().any(|b| b.kind == ShotKind::Barrel && (60.0..130.0).contains(&b.x))),
             ("super", view.flash.is_some()),
             ("combo", view.fighters.iter().any(|f| f.hits >= 2)),
             ("derrubado", view.fighters.iter().any(|f| f.action == Action::Floored)),
@@ -474,54 +648,7 @@ fn duel_preview() {
         if wanted.is_empty() && !film {
             continue;
         }
-        // monta o quadro: fundo, ringue e os dois lutadores
-        let mut c = Canvas::new(w, h);
-        c.fill(0, 0, w as i32, h as i32, 0xff181622);
-        c.fill(0, above + l.h, w as i32, h as i32, 0xff1e2030);
-        let mut ring_c = Canvas::new(1, 1);
-        ring::draw(&mut ring_c, s, &view, &info, &mut glyphs);
-        let shake = (view.shake * s).round() as i32;
-        c.draw_over(&ring_c, 20 + shake, above);
-        let floor = (above + l.h) as f32;
-        for i in 0..2 {
-            let f = &view.fighters[i];
-            if f.say_n != said[i] {
-                said[i] = f.say_n;
-                bubbles[i] = f.say.clone();
-                bubble_until[i] = t + 1200;
-            }
-            let frame = Frame {
-                x: 20.0 + l.arena_x as f32 + (f.x + view.shake) * s,
-                feet: floor - f.y * s,
-                action: f.action,
-                t: f.t,
-                flip: f.facing < 0,
-                eyes: (0.0, 0.0),
-                bubble: (t < bubble_until[i] && !bubbles[i].is_empty()).then_some(bubbles[i].as_str()),
-                turbo: false,
-                body: looks[i].0,
-                kind: looks[i].1,
-                skin: looks[i].2,
-                tag: None,
-                hp: Some(f.hp),
-                catch_pad: false,
-                season: crate::season::Season::None,
-                fall: false,
-                clock: t,
-                face: crate::life::Face::Normal,
-                night: false,
-                tie: false,
-                dream: 0,
-            };
-            let mut fc = Canvas::new(1, 1);
-            let work = Rect::new(0.0, 0.0, w as f32, floor);
-            let p = render::render(&mut fc, &frame, s, &work, &mut glyphs);
-            c.draw_over(&fc, p.left, p.top);
-        }
-        let mut rgb = Vec::with_capacity(w * h * 3);
-        for px in &c.px {
-            rgb.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8]);
-        }
+        let rgb = film_set.shot(&view, &info, t, &mut glyphs);
         for name in wanted {
             seen.push(name);
             moments.push((name.to_string(), rgb.clone()));
@@ -533,7 +660,7 @@ fn duel_preview() {
     let wanted: Vec<String> = glyphs.wanted.iter().map(|(t, px)| serde_json::json!([t, px]).to_string()).collect();
     std::fs::write(format!("{dir}/wanted.json"), format!("[{}]", wanted.join(","))).unwrap();
     let names: Vec<String> = moments.iter().map(|(n, _)| serde_json::Value::String(n.clone()).to_string()).collect();
-    let meta = format!("{{\"w\":{w},\"h\":{h},\"gif_ms\":48,\"gif\":{},\"moments\":[{}]}}", gif.len(), names.join(","));
+    let meta = format!("{{\"w\":{w},\"h\":{h},\"name\":\"duelo-momentos\",\"gif_ms\":48,\"gif\":{},\"moments\":[{}]}}", gif.len(), names.join(","));
     std::fs::write(format!("{dir}/duel.json"), meta).unwrap();
     std::fs::write(format!("{dir}/moments.bin"), moments.iter().flat_map(|(_, b)| b.clone()).collect::<Vec<u8>>()).unwrap();
     std::fs::write(format!("{dir}/gif.bin"), gif.concat()).unwrap();
@@ -636,7 +763,10 @@ fn panel_preview() {
     let rules = State { war_page: 1, ..st.clone() };
     let desk = State { war_map: panel::WAR_DESK, ..st.clone() };
     let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
-    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::System, "Registro", &crashed), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily)]) {
+    let pirate = State { duel_page: 1, fighter: crate::duel::Who::Pirate, duel_scene: 3, ..st.clone() };
+    let viking = State { fighter: crate::duel::Who::Viking, duel_scene: 4, ..st.clone() };
+    let astro = State { fighter: crate::duel::Who::Astronaut, duel_scene: 2, ..pirate.clone() };
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::System, "Registro", &crashed), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily), (Tab::Duel, "Lutadores", &pirate), (Tab::Duel, "Duelo de viking", &viking), (Tab::Duel, "Duelo no telhado", &astro)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
         // na Guerra, a partida do cartaz corre um pouco antes da foto (`CLAWD_PANEL_WAIT` quadros)
         let wait = std::env::var("CLAWD_PANEL_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
@@ -720,6 +850,7 @@ fn sheet_preview() {
         night: false,
         tie: false,
         dream: 0,
+        armed: false,
     };
     let set = std::env::var("CLAWD_SHEET_SET").unwrap_or_default();
     if set == "skins" {
