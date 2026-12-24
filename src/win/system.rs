@@ -169,7 +169,8 @@ impl Config {
                 c
             },
             achieved: v["achieved"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
-            fighter: crate::duel::Who::from_id(v["fighter"].as_str().unwrap_or("")),
+            // (quem nunca escolheu luta com o bichinho que usa; os ids do Clawd e do gatinho são os mesmos)
+            fighter: crate::duel::Who::from_id(v["fighter"].as_str().or(v["pet"].as_str()).unwrap_or("")),
             duel_scene: v["duel_scene"].as_u64().filter(|n| *n <= crate::ring::scenes::SCENES.len() as u64).unwrap_or(0) as u8,
             war_map: crate::panel::war_map_saved(v["war_map"].as_u64().unwrap_or(0), v["war_maps"].as_u64()),
             war_volume: v["war_volume"].as_u64().map(|n| n.min(3) as u8),
