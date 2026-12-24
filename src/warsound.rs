@@ -2,7 +2,8 @@
 //! recebe a partida pela rede ouve o mesmo que quem roda ela, sem nada a mais nos pacotes.
 
 use crate::rng::Rng;
-use crate::war::{Fx, Phase, Shell, War, Weapon, CLOSE, UNDO};
+use crate::war::boss::Act;
+use crate::war::{Boss, Fx, Kind, Phase, Shell, War, Weapon, CLOSE, UNDO};
 use std::f32::consts::TAU;
 
 pub const RATE: u32 = 22_050;
@@ -454,10 +455,52 @@ pub struct Ear {
     /// Até quando o barulho contínuo que está tocando dura.
     loops: u64,
     beep: u64,
+    /// O que o chefe está fazendo, e se já ficou bravo.
+    boss: Option<Act>,
+    angry: bool,
+    /// Quantas coisas ele já jogou neste golpe.
+    tossed: usize,
     ready: bool,
 }
 
 impl Ear {
+    /// O chefe: a voz dele no começo de cada golpe, quando fica bravo e quando joga alguma coisa.
+    fn beast(&mut self, b: &Boss, now: u64, out: &mut Vec<Cue>) {
+        let voice = match b.kind {
+            Kind::Cobra => Cue::Hiss,
+            Kind::Clown => Cue::Laugh,
+            Kind::Giant => Cue::Rumble,
+        };
+        if b.angry() && !self.angry {
+            out.push(voice);
+        }
+        self.angry = b.angry();
+        let act = b.act.map(|a| a.0);
+        if act != self.boss {
+            self.tossed = 0;
+            out.extend(act.map(|act| match act {
+                Act::Dive | Act::Fall => Cue::Rumble,
+                Act::Train => Cue::Whistle,
+                Act::Leap => Cue::Hop,
+                Act::Swipe => Cue::Plane,
+                Act::Throw => Cue::Thud,
+                _ => voice,
+            }));
+        }
+        self.boss = act;
+        let Some((act, age)) = b.act else { return };
+        // cada gota, balão ou pedaço que sai
+        let gone = (0..b.marks.len()).filter(|&i| b.thrown(i).is_some() || age >= b.lands(act, i)).count();
+        if matches!(act, Act::Venom | Act::Balloons | Act::Throw) && gone > self.tossed {
+            self.tossed = gone;
+            out.push(if act == Act::Venom { Cue::Spit } else { Cue::Bounce });
+        }
+        if act == Act::Train && age > 600 && age < b.lands(act, 0) && now >= self.loops {
+            self.loops = now + 150;
+            out.push(Cue::Rails);
+        }
+    }
+
     pub fn listen(&mut self, war: &War, me: usize) -> Vec<Cue> {
         let mut out = Vec::new();
         let now = war.now;
@@ -504,8 +547,11 @@ impl Ear {
         self.hurt = war.fighters.iter().map(|f| f.hurt_until).collect();
         self.ground = war.fighters.iter().map(|f| f.grounded).collect();
 
+        if let Some(b) = &war.boss {
+            self.beast(b, now, &mut out);
+        }
         // atirou: a vez acabou de virar tiro no ar
-        let flying = war.phase == Phase::Flying;
+        let flying = war.phase == Phase::Flying && !war.boss_busy();
         let new = |w: Weapon| war.shells.iter().any(|s| s.weapon == w) && !self.shells.iter().any(|s| s.weapon == w);
         let wild = [Weapon::Ember, Weapon::Snow].into_iter().any(new);
         if wild {
@@ -607,7 +653,7 @@ impl Ear {
         }
         if let (Phase::Over { winner, .. }, false) = (war.phase, self.over) {
             self.over = true;
-            out.push(if winner == Some(me) { Cue::Win } else { Cue::Lose });
+            out.push(if winner == Some(me) || war.won(me) { Cue::Win } else { Cue::Lose });
         }
         // a primeira escutada só conhece o jogo
         if !std::mem::replace(&mut self.ready, true) {
@@ -671,6 +717,25 @@ mod tests {
         assert!(count(|c| matches!(c, Cue::Hurt(_))) > 3 && count(|c| matches!(c, Cue::Fire(_))) > 8);
         assert!(count(|c| matches!(c, Cue::Talk(..))) > 3 && count(|c| *c == Cue::Rumble) >= 1);
         assert!(heard.len() * 3 < frames, "{} sons em {frames} quadros", heard.len());
+    }
+
+    /// Os chefes têm voz: silvo, apito, risada e tombo, sem metralhar.
+    #[test]
+    fn the_bosses_are_heard() {
+        for (kind, voice) in [(Kind::Cobra, Cue::Hiss), (Kind::Clown, Cue::Laugh), (Kind::Giant, Cue::Rumble)] {
+            let mut war = War::with_boss(kind, Level::Easy, 5, crate::war::Rules::default());
+            let (mut ear, mut bot) = (Ear::default(), Bot::new(Level::Normal, 5));
+            let (mut heard, mut frames) = (Vec::new(), 0);
+            while war.finished().is_none() {
+                let input = bot.input(&war);
+                (0..2).for_each(|_| war.step(input));
+                frames += 1;
+                heard.extend(ear.listen(&war, 1));
+            }
+            assert!(heard.contains(&voice), "{kind:?}");
+            assert_eq!(heard.contains(&Cue::Win), war.won(1));
+            assert!(heard.len() * 3 < frames, "{kind:?}: {} sons em {frames} quadros", heard.len());
+        }
     }
 
     /// Quem recebe a partida pela rede ouve os mesmos tiros e explosões.

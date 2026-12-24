@@ -38,6 +38,7 @@ pub fn feat(war: &War, f: &Feat, own: bool) -> String {
         return format!("Pior lance: {name}, {}, {} no próprio time", f.weapon.name(), f.own);
     }
     let kills = match f.kills {
+        1 if war.boss.is_some() => " e o golpe final".to_string(),
         0 => String::new(),
         1 => " e 1 a menos".to_string(),
         n => format!(" e {n} a menos"),
@@ -56,11 +57,30 @@ impl Card {
             None => "Empate!".to_string(),
         };
         let best = stats.best.map(|f| feat(war, &f, false));
+        let lines = best.into_iter().chain(stats.worst.map(|f| feat(war, &f, true)));
+        if let Some(b) = &war.boss {
+            // os dois do mesmo lado: ninguém venceu ninguém
+            let up = two([0, 1].map(|t| war.alive(t) as i32));
+            let (title, color, end) = if winner.is_some() {
+                (format!("{} caiu!", b.kind.name()), YELLOW, format!("Derrubado em {} vezes", war.turn))
+            } else {
+                (format!("{} venceu…", b.kind.name()), RED, format!("Faltou tirar {} de {} de vida", b.hp, b.full))
+            };
+            return Card {
+                title,
+                color,
+                rows: vec![("Dano no chefe", dealt.0, dealt.1), ("Tiros certos", aim(0), aim(1)), ("De pé", up.0, up.1)],
+                lines: lines.chain([end]).collect(),
+                note: String::new(),
+                again: "De novo".into(),
+                replay: false,
+            };
+        }
         Card {
             title,
             color: winner.map_or(WHITE, |t| sides[t].color),
             rows: vec![("Dano", dealt.0, dealt.1), ("Eliminados", kills.0, kills.1), ("Tiros certos", aim(0), aim(1))],
-            lines: best.into_iter().chain(stats.worst.map(|f| feat(war, &f, true))).collect(),
+            lines: lines.collect(),
             note: String::new(),
             again: "Revanche".into(),
             replay: false,
