@@ -1121,6 +1121,64 @@ fn war_arsenal() {
     std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
 }
 
+/// Uma luta de chefão, dois robôs contra ele, na janelinha: cada golpe dele e a fase brava.
+///
+/// Roda como `war_preview`, mas `CLAWD_BOSS` (0 a 2) escolhe o chefe e `CLAWD_BOSS_LEVEL` (0 a 2) a
+/// dificuldade. Guarda só o fim de cada vez e a parte do chefe, para não passar um minuto olhando o robô pensar;
+/// com `CLAWD_BOSS_ALL=1`, tudo.
+#[test]
+#[ignore]
+fn boss_preview() {
+    use crate::field::{Cam, Field, Info, Side};
+    use crate::war::{Bot, Level, Phase, Rules, War, BOSSES};
+    let Ok(dir) = std::env::var("CLAWD_WAR_DIR") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut glyphs = Glyphs::load(&dir);
+    let num = |name: &str, or: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let kind = BOSSES[num("CLAWD_BOSS", 0) as usize % BOSSES.len()];
+    let level = [Level::Easy, Level::Normal, Level::Hard][num("CLAWD_BOSS_LEVEL", 0) as usize % 3];
+    let (seed, turns, all) = (num("CLAWD_WAR_SEED", 4), num("CLAWD_WAR_TURNS", 99) as u32, num("CLAWD_BOSS_ALL", 0) == 1);
+    let mut war = War::with_boss(kind, level, seed, Rules::default());
+    let mut cam = Cam::new(war.map.size(), 1, 2);
+    let mut field = Field::new(&war, &cam);
+    let mut bots = [Bot::new(Level::Normal, seed), Bot::new(Level::Normal, seed + 1)];
+    let side = |name: &str, color, kind, skin| Side { name: name.into(), color, kind, skin };
+    let sides = [side("Vini", sprite::ORANGE, sprite::Kind::Clawd, sprite::Skin::Helmet), side("Ana", sprite::PALETTE[1], sprite::Kind::Cat, sprite::Skin::Pirate)];
+    let mut c = Canvas::new(1, 1);
+    let (mut bin, mut frames, mut log) = (Vec::new(), 0, Vec::new());
+    let (mut calm, mut acting) = (0, false);
+    for i in 0.. {
+        if war.turn > turns || matches!(war.phase, Phase::Over { at, .. } if war.now > at + 2000) {
+            break;
+        }
+        let input = bots[war.acting().team].input(&war);
+        war.step(input);
+        if i % 2 == 0 {
+            cam.follow(&war, 32.0);
+        }
+        let busy = war.boss_busy();
+        if busy && !acting {
+            log.push((frames, war.turn, war.foe().and_then(|b| b.act).map(|a| a.0)));
+        }
+        acting = busy;
+        let still = matches!(war.phase, Phase::Turn { .. }) && war.now > war.turn_at + 900 && war.charge.is_none();
+        calm = if still { calm + 1 } else { 0 };
+        if i % 5 > 0 || (!all && calm > 25) {
+            continue;
+        }
+        field.repaint(&war);
+        war.dirty.clear();
+        let info = Info { sides: &sides, me: 0, online: true, notice: None, focused: true, target: input.target, calm: false, volume: 2, menu: false, mouse: None, ask: None, replay: None, card: None };
+        field.draw(&mut c, &war, &info, &cam, &mut glyphs);
+        bin.extend(c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+        frames += 1;
+    }
+    eprintln!("{}: {frames} quadros, {} vezes, ganhou {}, {log:?}", kind.name(), war.turn, war.won(0));
+    std::fs::write(format!("{dir}/war.bin"), bin).unwrap();
+    std::fs::write(format!("{dir}/war.json"), serde_json::json!({ "w": c.w, "h": c.h, "frames": frames }).to_string()).unwrap();
+    std::fs::write(format!("{dir}/wanted.json"), serde_json::to_string(&glyphs.wanted).unwrap()).unwrap();
+}
+
 /// Uma Guerra de Clawds de verdade (computador contra computador) na janelinha.
 ///
 /// `CLAWD_WAR_DIR=pasta cargo test --release war_preview -- --ignored`, duas vezes, com
