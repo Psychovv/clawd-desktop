@@ -31,13 +31,17 @@ def cut(spec):
 
 if __name__ == "__main__":
     out, name = Path(sys.argv[1]), sys.argv[2]
-    shots = [shot for spec in sys.argv[3:] for shot in cut(spec)]
-    # uma paleta só para todos: os quadros vizinhos ficam iguais e o arquivo, menor
-    strip = Image.new("RGB", (shots[0][0].width, shots[0][0].height * 12))
-    for n in range(12):
-        strip.paste(shots[n * (len(shots) - 1) // 11][0], (0, n * shots[0][0].height))
-    palette = strip.quantize(128, dither=Image.Dither.NONE)
-    pics = [img.quantize(palette=palette, dither=Image.Dither.NONE) for img, _ in shots]
+    pics, times = [], []
+    for spec in sys.argv[3:]:
+        shots = cut(spec)
+        # uma paleta por luta: os quadros vizinhos ficam iguais (arquivo menor) e um mapa não mancha a cor do outro
+        w, h = shots[0][0].size
+        strip = Image.new("RGB", (w, h * 12))
+        for n in range(12):
+            strip.paste(shots[n * (len(shots) - 1) // 11][0], (0, n * h))
+        palette = strip.quantize(96, dither=Image.Dither.NONE)
+        pics += [img.quantize(palette=palette, dither=Image.Dither.NONE) for img, _ in shots]
+        times += [ms for _, ms in shots]
     path = out / f"{name}.gif"
-    pics[0].save(path, save_all=True, append_images=pics[1:], duration=[ms for _, ms in shots], loop=0, optimize=True)
+    pics[0].save(path, save_all=True, append_images=pics[1:], duration=times, loop=0, optimize=True)
     print(path, len(pics), "quadros", path.stat().st_size)

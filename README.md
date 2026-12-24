@@ -72,7 +72,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Clawd** → Comportamento | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
 | **Diversão** → Brincar | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete, a **invasão** (começar uma e as de surpresa) e os recordes |
 | **Diversão** → Coleção | as coisinhas que ele achou pela tela |
-| **Diversão** → Conquistas | as 23 medalhas, ganhas e por ganhar |
+| **Diversão** → Conquistas | as 24 medalhas, ganhas e por ganhar |
 | **Jogar** → Duelo | um cartaz com uma luta rolando, o treino contra o robô, os colegas, o ranking, o torneio e as teclas; em **Lutador e cenário**, com quem você luta e onde |
 | **Jogar** → Guerra | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Online** → Conexão | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
@@ -245,10 +245,10 @@ Umas criaturinhas sobem pelas janelas e o Clawd luta com elas. **Clique nelas pa
 
 ### Conquistas 🏅
 
-Vinte e três medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
+Vinte e quatro medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
 vezes, 10 recados, 10 visitas, 20 biscoitos, primeiro duelo, 50 vitórias, 15 embaixadinhas, 5 cestas
 seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros, guerras vencidas,
-derrubar o Rei Grude, 9 ondas numa invasão…
+os três chefões da Guerra, derrubar o Rei Grude, 9 ondas numa invasão…
 Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Diversão → Conquistas**.
 
 ### Sons 🔊
@@ -527,6 +527,33 @@ próprio pé") e eles comentam.
 mundo, sempre contra o robô normal e com as regras normais. Vale 1 ponto por dano causado; quem ganha leva mais 500, o
 dobro da vida que sobrou no time e um bônus por acabar rápido. Pode tentar quantas vezes quiser: fica o melhor do dia. O
 **Placar de hoje** mostra você e os colegas que apareceram online hoje.
+
+**Chefão em Dupla** 🐲: na aba **Jogar → Guerra**, em **Chefão**, os dois times jogam **do mesmo lado** contra um bicho
+enorme. Escolha o chefe, a dificuldade e com quem: o robô (**Jogar com o robô**) ou um colega (**Chamar**).
+
+![Os três chefões: o bote da cobra, o trem do palhaço e o pulão do Clawd gigante](docs/guerra-chefao.gif)
+
+- Joga um time, joga o outro, e aí é a vez do chefe. O que ele vai fazer fica **marcado no mapa** uma rodada antes: quem
+  está na marca ainda joga e pode sair dela. A frase embaixo da barra de vida diz o golpe e quando vem.
+- Com **35% da vida** (o risquinho na barra) ele fica bravo: marca mais lugares de uma vez e bate mais forte.
+- O golpe dele passa pela terra: não adianta se enterrar. E onde ele para, a terra em volta sai: ele não fica preso, e nenhum
+  tiro para numa casca.
+- **Fogo amigo vale.** Um time pode cair todo que o outro continua; só perde quando não sobra ninguém.
+
+| Chefe | Onde | Golpes | Ponto fraco |
+| --- | --- | --- | --- |
+| **Cobra gigante** | Selva | **bote** (pega quem está na marca, engole e cospe longe), **mergulho** (sai do chão embaixo de alguém e fica ali), **chuva de veneno** | a cabeça, de boca aberta |
+| **Palhaço do trem** | Parque | **trem desgovernado** (atropela quem está no trecho de trilho aceso e muda de lugar), **balões-bomba**, **gargalhada** (empurra quem está perto) | o nariz |
+| **Clawd gigante** | Escritório | **pulão** (cai na faixa marcada e o chão treme em volta), **patada** (varre uma faixa reta), **arremesso** de móveis | fica tonto depois do pulão |
+
+- A vida dele depende da dificuldade e de quantos Clawds jogam. No ponto fraco dói **50% a mais**.
+- Por maior que ele seja, cada explosão conta uma vez só, e as seguintes da mesma vez valem menos. O **Empurrão** não tira ele
+  do lugar, mas **entorta a marca**; o fedor envenena; mina e barril estouram quando ele chega perto.
+- Valem as suas regras (time, vida, tempo, maré, armas e a regra maluca, menos a do Rei).
+- Se o colega sair ou cair, **o robô assume o time dele** e a luta continua. Não conta vitória nem derrota no ranking.
+- O painel guarda quantas vezes cada um caiu e a luta mais rápida.
+
+![Aba Guerra: o Chefão em Dupla](docs/painel-guerra-chefao.png)
 
 **Caixas de paraquedas** 📦 caem quase toda vez: a branca dá 30 de vida, a de madeira dá uma arma. **Gatinho-bomba,
 Ataque aéreo, Reverter, Estátua, Bomba de fedor, Pombo-correio e Panela de pressão só vêm nelas**, então vale correr atrás
@@ -854,7 +881,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/win/mixer.rs` | Toca vários sons ao mesmo tempo |
 | `src/panel.rs` | O painel de configurações: abas, chaves, skins e onde cada clique cai |
 | `src/war.rs` | Guerra de Clawds: o estado da partida, como ela começa e o passo que chama o resto |
-| `src/war/` | Cada assunto da guerra no seu arquivo: a tabela das armas (`arms`), a terra e o corpo dos Clawds (`body`), os tiros (`shell`), as explosões e o dano (`blast`), caixas, minas e barris (`things`), mirar e atirar (`trigger`), a passagem da vez (`turns`), o computador (`bot`), os testes (`tests`), a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`) e o gravador do replay e do resumo (`reel`) |
+| `src/war/` | Cada assunto da guerra no seu arquivo: a tabela das armas (`arms`), a terra e o corpo dos Clawds (`body`), os tiros (`shell`), as explosões e o dano (`blast`), caixas, minas e barris (`things`), mirar e atirar (`trigger`), a passagem da vez (`turns`), o computador (`bot`), os testes (`tests`), a partida (`rules`), as notícias e falas (`news`), corda, furadeira, parede e ventilador (`tools`), as manobras do computador (`stunt`), o caminho que ele faz (`route`), o que cada mapa apronta (`wild`), o mapa do dia (`daily`), o Chefão em Dupla (`boss`, com os golpes em `boss/acts`) e o gravador do replay e do resumo (`reel`) |
 | `src/win/app/guerra.rs` | A guerra dentro do app: janelinha, convites, mouse, teclas e fim |
 | `src/warmap.rs` | Os oito mapas da guerra: gera o terreno e diz o que muda em cada um |
 | `src/warmap/volcano.rs`, `snow.rs`, `moon.rs`, `cheese.rs` | Os mapas grandes, um por arquivo |
@@ -869,6 +896,7 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
 | `src/sprite/gear.rs` | O que cada lutador do duelo usa (arpéu, sabre, machado, jato, garras) e as poses dos golpes deles |
+| `tools/boss_gif.py` | Junta os melhores pedaços das lutas de chefão num GIF |
 | `tools/abrir_clawd.ps1` | Abre o `clawd.exe` compilado e diz se ele ficou de pé (roda no CI) |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
