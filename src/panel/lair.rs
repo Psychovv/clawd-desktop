@@ -31,7 +31,7 @@ pub(super) fn draw<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.write("Chamar um colega para a dupla", CX + 2.0, y, 13.0, MUTED, true, None);
     friends(cx, st, y + 22.0, lw, Act::BossAsk);
     felled(cx, st, CX + lw + 14.0, y, cx.cw - lw - 14.0);
-    let line = "Os dois times jogam do mesmo lado. O chefe marca o que vai fazer, e só faz quando os dois jogaram.";
+    let line = "O chefe marca o golpe antes, e só ataca quando os dois times já jogaram.";
     cx.write(line, CX + 2.0, 540.0 + more, 12.0, MUTED, false, Some(cx.cw));
 }
 
@@ -45,9 +45,9 @@ fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     let levels: Vec<(&str, Act, bool)> = LEVELS.iter().enumerate().map(|(i, l)| (*l, Act::BossLevel(i as u8), st.boss_level as usize == i)).collect();
     cx.write_mid("Dificuldade", CX + 14.0, y + h / 2.0, 13.5, TEXT, true);
     let x = CX + 14.0 + cx.measure("Dificuldade", 13.5, true).0 + 12.0;
-    cx.chips(x, y + 14.0, &levels, 22.0);
+    cx.chips(x, y + 14.0, &levels, 18.0);
     let robot = &sides(st)[1];
-    let w = 206.0;
+    let w = 188.0;
     cx.arcade((CX + cx.cw - w - 12.0, y + 9.0, w, 42.0), "Jogar com o robô", ACCENT, Act::BossPlay, st.can_duel, Some((robot, Skin::Bandana)));
 }
 
