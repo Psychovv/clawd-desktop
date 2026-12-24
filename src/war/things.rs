@@ -204,7 +204,8 @@ impl War {
             }
             if p.fuse == Some(0) {
                 self.props.remove(i);
-                self.explode(p.x, p.y - 2.0, 17.0, 42.0);
+                let (r, dmg) = p.thing.blast();
+                self.explode(p.x, p.y - 2.0, r, dmg);
                 continue;
             }
             self.props[i] = p;
