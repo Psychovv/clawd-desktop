@@ -160,9 +160,12 @@ fn every_weapon_does_something_sensible_to_the_boss() {
                 (0..240).for_each(|_| war.step(none()));
                 lost += hp - war.foe().unwrap().hp;
             }
+            // (a tripla tem os pedaços além da bomba; a espingarda, dois tiros; o fedor e o empurrão, só a pancada)
             let most = match w {
-                Triple | Strike | Statue => 180,
-                _ => (w.blast().1 * SORE) as i32 + 60,
+                Triple => 130,
+                Mine => 70,
+                Shotgun => 2 * (25.0 * SORE) as i32 + 2,
+                _ => (w.blast().1 * 1.5 * SORE) as i32 + 25,
             };
             assert!(lost > 0 && lost <= most, "{kind:?} {w:?}: tirou {lost}");
             let b = war.foe().unwrap();
@@ -190,6 +193,9 @@ fn one_blast_hurts_a_big_body_once() {
         war.explode(x, y, 60.0, 50.0);
         let two = full - one - war.boss.as_ref().unwrap().hp;
         assert!(two < one / 2 + 1, "{kind:?}: {two}");
+        (0..8).for_each(|_| war.explode(x, y, 60.0, 50.0));
+        let all = full - war.boss.as_ref().unwrap().hp;
+        assert!(all <= one * 3 / 2 + 4, "{kind:?}: {all} de {one}");
         assert!(!war.can_warp(x, y), "ninguém aparece dentro dele");
     }
 }

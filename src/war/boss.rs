@@ -17,15 +17,18 @@ use crate::rng::Rng;
 use crate::warmap::{self, Map, Spot};
 
 /// Vida do chefe para cada Clawd em campo, no Fácil, no Normal e no Difícil.
-const HP: [[i32; 3]; 3] = [[115, 152, 172], [61, 80, 90], [96, 122, 130]];
+const HP: [[i32; 3]; 3] = [[126, 150, 182], [61, 80, 90], [96, 118, 128]];
 /// E quanto ele bate em cada uma.
 const FIST: [f32; 3] = [0.85, 1.0, 1.25];
 /// Com esta parte da vida (em centésimos) ele fica bravo.
 const RAGE: i32 = 35;
+/// E bravo, bate isto a mais.
+const FURY: f32 = 1.15;
 /// O ponto fraco dói isto a mais.
 const SORE: f32 = 1.5;
-/// Quanto valem os estouros seguintes da mesma vez: bicho grande leva todos os pedaços de uma bomba.
-const AGAIN: [f32; 5] = [1.0, 0.4, 0.3, 0.2, 0.1];
+/// Quanto valem os estouros seguintes da mesma vez: bicho grande leva todos os pedaços de uma bomba, e a
+/// estátua estoura várias vezes atravessando ele. Tudo junto, uma vez e meia o primeiro.
+const AGAIN: [f32; 5] = [1.0, 0.3, 0.15, 0.05, 0.0];
 /// Da ponta do tiro até a pele, para a conta da explosão.
 const SKIN: f32 = 4.0;
 /// Quanto um empurrão entorta o que ele marcou.

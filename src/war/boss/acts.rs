@@ -440,7 +440,7 @@ impl War {
 
     /// Quanto ele bate, na dificuldade desta partida.
     fn fist(&self, dmg: f32) -> f32 {
-        (dmg * self.boss.as_ref().map_or(1.0, |b| super::FIST[b.level as usize])).round()
+        (dmg * self.boss.as_ref().map_or(1.0, |b| super::FIST[b.level as usize] * if b.angry() { super::FURY } else { 1.0 })).round()
     }
 
     /// Ninguém fica na boca dela.
