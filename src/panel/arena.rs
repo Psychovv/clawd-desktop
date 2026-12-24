@@ -200,14 +200,15 @@ impl<T: TextRaster> Ctx<'_, T> {
 pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     // o que a janela tem a mais de altura fica com o cartaz
     let more = cx.h - H;
-    let tall = if st.war_page == 0 { TALL + more } else { SHORT };
+    let tall = if st.war_page != 1 { TALL + more } else { SHORT };
     let (x0, y0) = (cx.d(SIDEBAR).round() as i32 + 1, cx.d(0.0).round() as i32 + 1);
     let (x1, y1) = (cx.d(cx.w).round() as i32 - 1, cx.d(tall).round() as i32);
     let zoom = ((2.0 * cx.s).round() as i32).max(1);
     let pick = chosen(st);
+    let foe = (st.war_page == 2).then(|| lair::chosen(st));
     let live = SHOW.with_borrow_mut(|slot| {
-        if !slot.as_ref().is_some_and(|s| s.fits(pick, st.war_rules)) {
-            *slot = Some(Show::new(pick, st.war_rules, fresh()));
+        if !slot.as_ref().is_some_and(|s| s.fits(pick, st.war_rules, foe)) {
+            *slot = Some(Show::new(pick, st.war_rules, foe, fresh()));
         }
         let show = slot.as_mut().expect("acabou de ser criada");
         if !st.reduced && !st.warring {
@@ -222,13 +223,14 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.logo("GUERRA", CX, 24.0, 4.0, [0xfffff0a0, 0xffffc83d, 0xfff08a3c], shine);
     cx.logo("DE CLAWDS", CX, 62.0, 2.0, [0xffffffff, 0xffffe3d3, 0xffffb898], shine - 12);
 
-    let pages = [("Jogar", Act::WarPage(0), st.war_page == 0), ("Regras e nomes", Act::WarPage(1), st.war_page != 0)];
+    let pages = [("Jogar", Act::WarPage(0), st.war_page == 0), ("Chefão", Act::WarPage(2), st.war_page == 2), ("Regras e nomes", Act::WarPage(1), st.war_page == 1)];
     let w = pages.iter().map(|(l, ..)| cx.measure(l, 13.0, true).0 + 26.0).sum::<f32>() + 6.0;
     cx.segments(cx.w - 18.0 - w, 54.0, &pages);
-    if st.war_page != 0 {
+    if st.war_page == 1 {
         return;
     }
     let (name, about) = match st.war_map {
+        _ if st.war_page == 2 => lair::pitch(st),
         0 => ("Sorteado".to_string(), format!("Cada partida num mapa diferente. Agora: {}.", live.name())),
         WAR_DAILY => (format!("Mapa do dia: {}", live.name()), "O mesmo mapa para todo mundo, contra o robô.".to_string()),
         _ => (live.name().to_string(), pitch(live).to_string()),
@@ -244,8 +246,10 @@ pub(super) fn poster<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 }
 
 pub(super) fn draw<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
-    if st.war_page != 0 {
-        return rules(cx, st);
+    match st.war_page {
+        1 => return rules(cx, st),
+        2 => return lair::draw(cx, st),
+        _ => {}
     }
     let more = cx.h - H;
     play(cx, st, 178.0 + more);
@@ -260,9 +264,7 @@ fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     cx.framed(CX, y, cx.cw, h, 14.0, CARD, if st.warring { GOLD } else { BORDER });
     let robot = &sides(st)[1];
     if st.warring {
-        cx.label(y, h, "Guerra acontecendo", "Esc na janelinha também sai; H recolhe.", cx.cw - 160.0);
-        let w = cx.button_w("Sair da guerra");
-        cx.button(CX + cx.cw - 18.0 - w, y + 13.0, "Sair da guerra", Look::Danger, Act::QuitWar, true);
+        leave(cx, y, h);
     } else if st.war_map == WAR_DAILY {
         let best = st.war_scores.iter().find(|r| r.me).map_or(0, |r| r.score);
         let about = if best > 0 { format!("Seu melhor hoje: {best} pontos. Dá para mais?") } else { "Vence quem fizer mais pontos até a meia-noite.".to_string() };
@@ -287,6 +289,13 @@ fn play<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
             cx.arcade((CX + room + i as f32 * (w + 8.0), y + 9.0, w, 42.0), label, color, Act::War(i as u8), st.can_duel, Some((robot, skin)));
         }
     }
+}
+
+/// Já tem uma guerra na tela: só dá para sair dela.
+pub(super) fn leave<T: TextRaster>(cx: &mut Ctx<T>, y: f32, h: f32) {
+    cx.label(y, h, "Guerra acontecendo", "Esc na janelinha também sai; H recolhe.", cx.cw - 160.0);
+    let w = cx.button_w("Sair da guerra");
+    cx.button(CX + cx.cw - 18.0 - w, y + 13.0, "Sair da guerra", Look::Danger, Act::QuitWar, true);
 }
 
 /// Miniatura de um mapa, feita uma vez por tamanho.
@@ -361,20 +370,7 @@ fn people<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
     cx.write("Chamar um colega", CX + 2.0, y, 13.0, MUTED, true, None);
     cx.write(if daily { "Placar de hoje" } else { "Ranking" }, rx + 2.0, y, 13.0, MUTED, true, None);
     let (top, rh, max) = (y + 22.0, 36.0, 4usize);
-    let peers: Vec<&Peer> = st.people.iter().filter(|p| p.id.is_some()).take(max).collect();
-    if peers.is_empty() {
-        let line = if st.online { "Ninguém online agora." } else { "Ligue o modo online (aba Online) para jogar contra os colegas." };
-        cx.write(line, CX + 2.0, top + 4.0, 12.0, FAINT, false, Some(lw));
-    } else {
-        cx.framed(CX, top, lw, rh * peers.len() as f32, 12.0, CARD, BORDER);
-        for (i, p) in peers.iter().enumerate() {
-            let ry = top + i as f32 * rh;
-            let name: String = p.name.chars().take(14).collect();
-            cx.write_mid(&name, CX + 14.0, ry + rh / 2.0, 13.0, TEXT, true);
-            let w = cx.button_w("Chamar");
-            cx.button(CX + lw - 8.0 - w, ry + 2.0, "Chamar", Look::Primary, Act::WarAsk(p.id.unwrap_or(0)), st.can_duel);
-        }
-    }
+    friends(cx, st, top, lw, Act::WarAsk);
     // (nome, você, pontos, já pontuou)
     let rows: Vec<(&str, bool, String, bool)> = if daily {
         st.war_scores.iter().map(|d| (d.name.as_str(), d.me, format!("{} pts", d.score), true)).collect()
@@ -403,6 +399,25 @@ fn people<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32) {
         cx.write_mid(&name, rx + 42.0, cy, 13.0, if *me { ACCENT } else { TEXT }, *me);
         let w = cx.measure(score, 12.0, true).0;
         cx.write_mid(score, rx + rw - 14.0 - w, cy, 12.0, MUTED, true);
+    }
+}
+
+/// Os colegas online, cada um com o botão de chamar.
+pub(super) fn friends<T: TextRaster>(cx: &mut Ctx<T>, st: &State, top: f32, lw: f32, ask: fn(u64) -> Act) {
+    let (rh, max) = (36.0, 4usize);
+    let peers: Vec<&Peer> = st.people.iter().filter(|p| p.id.is_some()).take(max).collect();
+    if peers.is_empty() {
+        let line = if st.online { "Ninguém online agora." } else { "Ligue o modo online (aba Online) para jogar contra os colegas." };
+        cx.write(line, CX + 2.0, top + 4.0, 12.0, FAINT, false, Some(lw));
+    } else {
+        cx.framed(CX, top, lw, rh * peers.len() as f32, 12.0, CARD, BORDER);
+        for (i, p) in peers.iter().enumerate() {
+            let ry = top + i as f32 * rh;
+            let name: String = p.name.chars().take(14).collect();
+            cx.write_mid(&name, CX + 14.0, ry + rh / 2.0, 13.0, TEXT, true);
+            let w = cx.button_w("Chamar");
+            cx.button(CX + lw - 8.0 - w, ry + 2.0, "Chamar", Look::Primary, ask(p.id.unwrap_or(0)), st.can_duel);
+        }
     }
 }
 

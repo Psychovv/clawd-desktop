@@ -113,7 +113,7 @@ fn giant(c: &mut Canvas, war: &War, b: &Boss, s: i32) {
     let throwing = matches!(b.act, Some((Act::Throw, _)));
     let sc = HUGE * s as f32;
     let (x, y) = (b.x, b.y + sink);
-    if throwing || matches!(b.act, None) && b.plan == Act::Throw {
+    if throwing || b.act.is_none() && b.plan == Act::Throw {
         // o braço de trás, para o alto, já com a próxima coisa na mão
         let held = b.act.is_none() || (0..b.marks.len()).any(|i| b.act.is_some_and(|(a, age)| age + 900 < b.lands(a, i)));
         arm(c, (x + b.dir * 52.0, y - 34.0), (x + b.dir * 62.0, y - 68.0), body, s);
@@ -455,4 +455,45 @@ pub(super) fn focus(b: &Boss) -> Option<(f32, f32)> {
         _ => None,
     }
     .or(Some(b.heart()))
+}
+
+/// Letra nenhuma: no retrato não tem ninguém para dizer o nome.
+struct Mute;
+impl TextRaster for Mute {
+    fn mask(&mut self, _: &str, _: i32, _: i32) -> crate::canvas::Mask {
+        crate::canvas::Mask { w: 0, h: 0, alpha: Vec::new() }
+    }
+}
+
+/// O chefe sozinho no mapa dele, para o painel escolher.
+pub(super) fn portrait(kind: Kind, w: usize, h: usize) -> Canvas {
+    let mut war = War::with_boss(kind, crate::war::Level::Normal, 1, crate::war::Rules::default());
+    war.fighters.iter_mut().for_each(|f| f.alive = false);
+    (war.props, war.crates, war.effects) = Default::default();
+    let Some((x, y)) = war.boss.as_mut().map(|b| {
+        b.marks.clear();
+        b.heart()
+    }) else {
+        return Canvas::new(w, h);
+    };
+    // o tanto dele que cabe na altura
+    let tall = [104, 112, 128][kind.code()];
+    let s = ((h as i32 + tall / 2) / tall).max(1);
+    let mut cam = Cam::fit(war.map.size(), s, 4000, 4000);
+    (cam.vw, cam.vh) = ((w as i32 + s - 1) / s, (h as i32 + s - 1) / s);
+    let up = [-14.0, 0.0, 4.0][kind.code()];
+    cam.place(x - cam.vw as f32 / 2.0, y - up - cam.vh as f32 / 2.0);
+    let mut field = super::Field::new(&war, &cam);
+    let mut whole = Canvas::new(1, 1);
+    let side = super::Side::new(String::new(), HIDE[0], sprite::Kind::Clawd, sprite::Skin::None);
+    let sides = [side.clone(), side];
+    let info = super::Info { sides: &sides, me: 0, online: false, notice: None, focused: true, target: None, calm: true, volume: 0, menu: false, mouse: None, ask: None, replay: None, card: None };
+    field.repaint(&war);
+    field.stage(&mut whole, &war, &info, &cam, &mut Mute);
+    let mut out = Canvas::new(w, h);
+    let from = (super::TOP_BAR * s) as usize;
+    for (y, row) in out.px.chunks_exact_mut(w).enumerate() {
+        row.copy_from_slice(&whole.px[(from + y) * whole.w..][..w]);
+    }
+    out
 }

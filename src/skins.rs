@@ -26,6 +26,9 @@ pub struct Record {
     pub war_wins: u32,
     pub war_losses: u32,
     pub war_practice: u32,
+    /// Chefões da Guerra derrubados, na ordem de `war::BOSSES`, e em quantas vezes foi o mais rápido (0: nenhum).
+    pub bosses: [u32; 3],
+    pub boss_best: [u32; 3],
 }
 
 /// Como acabou um duelo, do seu lado.
@@ -118,6 +121,17 @@ impl Record {
         crate::sprite::SKINS.into_iter().filter(|&s| self.unlocked(s) && !before.unlocked(s)).collect()
     }
 
+    /// Conta um chefão derrubado em `turns` vezes. `true`: foi o mais rápido com ele.
+    pub fn boss(&mut self, which: usize, turns: u32) -> bool {
+        let (Some(n), Some(best)) = (self.bosses.get_mut(which), self.boss_best.get_mut(which)) else { return false };
+        *n += 1;
+        let faster = *best == 0 || turns < *best;
+        if faster {
+            *best = turns;
+        }
+        faster
+    }
+
     /// Quanto já tem de quanto precisa para liberar (e do quê), se ainda está trancada.
     pub fn progress(&self, skin: Skin) -> Option<(u32, u32, &'static str)> {
         if self.unlocked(skin) {
@@ -202,6 +216,13 @@ mod tests {
         let got: Vec<Skin> = (0..10).flat_map(|_| r.war(false, Result::Win)).collect();
         assert_eq!(got, vec![Skin::Viking, Skin::Astronaut, Skin::General]);
         assert_eq!((r.war_wins, r.war_losses, r.war_practice, r.wins), (10, 1, 10, 0));
+    }
+
+    #[test]
+    fn bosses_keep_the_fastest() {
+        let mut r = Record::default();
+        assert!(r.boss(1, 30) && !r.boss(1, 30) && !r.boss(1, 41) && r.boss(1, 22) && !r.boss(9, 1));
+        assert_eq!((r.bosses, r.boss_best), ([0, 4, 0], [0, 22, 0]));
     }
 
     #[test]

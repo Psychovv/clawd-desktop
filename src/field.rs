@@ -974,6 +974,11 @@ fn shrink(c: &mut Canvas, land: &Land, map: Map) {
     }
 }
 
+/// Retrato de um chefe para o painel.
+pub fn boss_portrait(kind: crate::war::Kind, w: usize, h: usize) -> Canvas {
+    boss::portrait(kind, w, h)
+}
+
 /// Miniatura do mapa para o painel.
 pub fn thumb(map: Map, w: usize, h: usize) -> Canvas {
     let mut c = Canvas::new(w, h);
@@ -2339,7 +2344,7 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
         outlined(c, text, "corra da pedra!", small, cx, y + big * 3 / 2, WHITE);
     } else if let Some((act, _)) = war.foe().and_then(|b| b.act).filter(|a| a.1 < 1500) {
         let line = if act == Act::Fall { "Caiu!".to_string() } else { format!("{}!", act.name()) };
-        outlined(c, text, &line, big, cx, y, if war.now / 180 % 2 == 0 { RED } else { ORANGE });
+        outlined(c, text, &line, big, cx, y, if (war.now / 180).is_multiple_of(2) { RED } else { ORANGE });
     } else if matches!(war.phase, Phase::Turn { .. }) && war.now < war.turn_at + BANNER_MS {
         let f = war.acting();
         let line = if f.team == info.me { format!("Sua vez, {}!", f.name) } else { format!("Vez de {}!", f.name) };

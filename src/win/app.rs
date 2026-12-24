@@ -1304,6 +1304,7 @@ impl App {
             focus: c[count::FOCUS],
             war_practice: r.war_practice,
             war_wins: r.war_wins,
+            bosses: r.bosses.iter().filter(|n| **n > 0).count() as u32,
             invasion_best: self.cfg.invasion_best,
         }
     }
@@ -3576,6 +3577,8 @@ impl App {
             duel_page: self.duel_page,
             war_rules: self.cfg.war_rules,
             war_names: self.cfg.war_names.clone(),
+            boss: self.cfg.boss,
+            boss_level: self.cfg.boss_level,
             reduced: self.cfg.reduced,
             war_today: war::daily::pick(local_now().day).0.code(),
             war_scores: self.daily_rows(),
@@ -4519,6 +4522,24 @@ fn panel_act(act: Act) {
         }
         Act::WarAsk(id) => {
             with_app(|a| a.invite_war(id));
+        }
+        Act::Boss(n) => {
+            with_app(|a| {
+                a.cfg.boss = n;
+                a.cfg.save();
+            });
+        }
+        Act::BossLevel(n) => {
+            with_app(|a| {
+                a.cfg.boss_level = n;
+                a.cfg.save();
+            });
+        }
+        Act::BossPlay => {
+            with_app(|a| a.start_boss());
+        }
+        Act::BossAsk(id) => {
+            with_app(|a| a.invite_boss(id));
         }
         Act::Cookie => run_command(cmd::COOKIE),
         Act::Invasion => run_command(cmd::INVASION),

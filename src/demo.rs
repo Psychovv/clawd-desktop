@@ -717,7 +717,7 @@ fn panel_preview() {
         color: 0,
         kind: sprite::Kind::Clawd,
         skin: sprite::Skin::Mohawk,
-        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15, titles: 0, war_wins: 4, war_losses: 2, war_practice: 6 },
+        record: Record { wins: 12, losses: 5, practice_wins: 6, streak: 2, best_streak: 4, juggle_best: 15, titles: 0, war_wins: 4, war_losses: 2, war_practice: 6, bosses: [3, 1, 0], boss_best: [21, 28, 0] },
         online: true,
         online_line: "Online: Ana, Bruno, Carla".into(),
         name: "Vini".into(),
@@ -784,10 +784,11 @@ fn panel_preview() {
     let rules = State { war_page: 1, ..st.clone() };
     let desk = State { war_map: panel::WAR_DESK, ..st.clone() };
     let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
+    let [boss, boss2, boss3] = [0, 1, 2].map(|n| State { war_page: 2, boss: n, boss_level: 1, ..st.clone() });
     let pirate = State { duel_page: 1, fighter: crate::duel::Who::Pirate, duel_scene: 3, ..st.clone() };
     let viking = State { fighter: crate::duel::Who::Viking, duel_scene: 4, ..st.clone() };
     let astro = State { fighter: crate::duel::Who::Astronaut, duel_scene: 2, ..pirate.clone() };
-    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::System, "Registro", &crashed), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily), (Tab::Duel, "Lutadores", &pirate), (Tab::Duel, "Duelo de viking", &viking), (Tab::Duel, "Duelo no telhado", &astro)]) {
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::System, "Registro", &crashed), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily), (Tab::War, "Chefão", &boss), (Tab::War, "Chefão no trem", &boss2), (Tab::War, "Chefão no escritório", &boss3), (Tab::Duel, "Lutadores", &pirate), (Tab::Duel, "Duelo de viking", &viking), (Tab::Duel, "Duelo no telhado", &astro)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
         // na Guerra, a partida do cartaz corre um pouco antes da foto (`CLAWD_PANEL_WAIT` quadros)
         let wait = std::env::var("CLAWD_PANEL_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);

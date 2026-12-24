@@ -5,7 +5,7 @@ use super::{scene, Cam, Field, Info, Side, TOP_BAR};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::rng::Rng;
-use crate::war::{Bot, Level, Phase, Rules, War, STEP_MS};
+use crate::war::{Bot, Kind as Boss, Level, Phase, Rules, War, STEP_MS};
 use crate::warmap::{self, Map};
 
 /// Parou mais que isso (outra janela na frente, outra aba): não tenta recuperar.
@@ -19,6 +19,8 @@ pub struct Show {
     /// O que foi pedido: o mapa (nenhum = um diferente por partida) e as regras.
     pick: Option<Map>,
     rules: Rules,
+    /// Contra um chefe, com os dois times do mesmo lado.
+    foe: Option<Boss>,
     rng: Rng,
     game: War,
     bots: [Bot; 2],
@@ -31,27 +33,31 @@ pub struct Show {
 }
 
 impl Show {
-    pub fn new(pick: Option<Map>, rules: Rules, seed: u64) -> Show {
+    pub fn new(pick: Option<Map>, rules: Rules, foe: Option<Boss>, seed: u64) -> Show {
         let mut rng = Rng::new(seed);
-        let (game, bots) = Show::deal(pick, rules, &mut rng, None);
+        let (game, bots) = Show::deal(pick, rules, foe, &mut rng, None);
         let mut cam = Cam::new(game.map.size(), 0, 2);
         cam.under = UNDER;
         let field = Field::new(&game, &cam);
-        let mut show = Show { pick, rules, rng, game, bots, field, cam, whole: Canvas::new(1, 1), view: Canvas::new(1, 1), at: None };
+        let mut show = Show { pick, rules, foe, rng, game, bots, field, cam, whole: Canvas::new(1, 1), view: Canvas::new(1, 1), at: None };
         show.open();
         show
     }
 
     /// Ainda é esta a partida que se quer ver?
-    pub fn fits(&self, pick: Option<Map>, rules: Rules) -> bool {
-        self.pick == pick && self.rules == rules
+    pub fn fits(&self, pick: Option<Map>, rules: Rules, foe: Option<Boss>) -> bool {
+        self.foe == foe && self.rules == rules && (foe.is_some() || self.pick == pick)
     }
 
     pub fn map(&self) -> Map {
         self.game.map
     }
 
-    fn deal(pick: Option<Map>, rules: Rules, rng: &mut Rng, last: Option<Map>) -> (War, [Bot; 2]) {
+    fn deal(pick: Option<Map>, rules: Rules, foe: Option<Boss>, rng: &mut Rng, last: Option<Map>) -> (War, [Bot; 2]) {
+        if let Some(kind) = foe {
+            let seed = (rng.next() * 1e6) as u64;
+            return (War::with_boss(kind, Level::Normal, seed, rules), [Bot::new(Level::Normal, seed), Bot::new(Level::Normal, seed + 1)]);
+        }
         let any = |rng: &mut Rng| warmap::MAPS[((rng.next() * warmap::MAPS.len() as f32) as usize).min(warmap::MAPS.len() - 1)];
         let mut map = pick.unwrap_or_else(|| any(rng));
         while pick.is_none() && Some(map) == last {
@@ -76,7 +82,9 @@ impl Show {
 
     /// A câmera vai até a ação, um pouco para cima do meio: embaixo ficam os botões.
     fn aim(&mut self, k: f32) {
-        let (x, y) = Cam::action(&self.game);
+        // (no começo de cada vez, o chefe, que é quem se veio ver)
+        let calm = self.game.now < self.game.turn_at + 2200 && matches!(self.game.phase, Phase::Turn { .. });
+        let (x, y) = self.game.foe().filter(|_| calm).map_or_else(|| Cam::action(&self.game), |b| b.heart());
         let (tx, ty) = (x - self.cam.vw as f32 / 2.0, y - self.cam.vh as f32 * 0.4);
         self.cam.place(self.cam.x + (tx - self.cam.x) * k, self.cam.y + (ty - self.cam.y) * k);
     }
@@ -94,7 +102,7 @@ impl Show {
             self.aim(if self.game.phase == Phase::Flying { 0.26 } else { 0.14 });
         }
         if self.game.finished().is_some() {
-            (self.game, self.bots) = Show::deal(self.pick, self.rules, &mut self.rng, Some(self.game.map));
+            (self.game, self.bots) = Show::deal(self.pick, self.rules, self.foe, &mut self.rng, Some(self.game.map));
             self.cam.land = self.game.map.size();
             self.field = Field::new(&self.game, &self.cam);
             self.open();
@@ -156,7 +164,7 @@ mod tests {
 
     #[test]
     fn the_show_fights_and_deals_another_map() {
-        let mut show = Show::new(None, Rules::default(), 3);
+        let mut show = Show::new(None, Rules::default(), None, 3);
         let first = show.map();
         let (mut t, mut hurt) = (0, false);
         // (uma partida inteira de robôs, com o relógio do painel)
@@ -169,10 +177,24 @@ mod tests {
         assert_ne!(show.map(), first, "acabou e não trocou de mapa");
     }
 
+    /// Na página do Chefão, a vitrine é a luta com ele, e trocar de chefe troca a luta.
+    #[test]
+    fn the_boss_has_a_show_too() {
+        for kind in crate::war::BOSSES {
+            let mut show = Show::new(None, Rules::default(), Some(kind), 5);
+            assert!(show.map() == kind.map() && show.fits(Some(Map::Moon), Rules::default(), Some(kind)) && !show.fits(None, Rules::default(), None));
+            for t in 0..400 {
+                show.run(t * 33);
+            }
+            let c = show.draw((566, 205), 2, &sides(), &[], false, 0xff262624, &mut Blocks);
+            assert!(c.px.iter().all(|p| p >> 24 == 255));
+        }
+    }
+
     #[test]
     fn it_draws_any_size_and_does_not_catch_up() {
-        let mut show = Show::new(Some(Map::Desktop), Rules::default(), 5);
-        assert!(show.fits(Some(Map::Desktop), Rules::default()) && !show.fits(None, Rules::default()));
+        let mut show = Show::new(Some(Map::Desktop), Rules::default(), None, 5);
+        assert!(show.fits(Some(Map::Desktop), Rules::default(), None) && !show.fits(None, Rules::default(), None));
         for ((w, h), s) in [((566, 205), 2), ((707, 120), 2), ((849, 309), 3), ((1133, 411), 4)] {
             let c = show.draw((w, h), s, &sides(), &[], false, 0xff262624, &mut Blocks);
             assert_eq!((c.w as i32, c.h as i32), (w, h));

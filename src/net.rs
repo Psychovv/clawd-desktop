@@ -82,8 +82,8 @@ pub struct Look {
 /// golpes deles, que a 2 não saberia desenhar.
 pub const DUEL_VERSION: u8 = 3;
 
-/// Versão da Guerra de Clawds pela rede: os dois precisam da mesma.
-pub const WAR_VERSION: u8 = 14;
+/// Versão da Guerra de Clawds pela rede: os dois precisam da mesma. A 15 tem o Chefão em Dupla.
+pub const WAR_VERSION: u8 = 15;
 
 /// Convite para a guerra: o mapa e o sorteio dele (os dois PCs geram o mesmo terreno), as regras e
 /// os nomes do time de quem chamou.
@@ -95,6 +95,15 @@ pub struct WarOffer {
     pub names: Vec<String>,
     /// No mapa "Sua tela": o lugar e o tamanho das janelas de quem chamou, e mais nada.
     pub panes: Vec<Pane>,
+    /// Chefão em Dupla: contra quem e em que dificuldade. Os dois times jogam do mesmo lado.
+    pub boss: Option<(war::Kind, war::Level)>,
+}
+
+/// O chefe do convite. De fora: o convite é de uma guerra comum; de dentro: não existe esse chefe.
+fn boss_from(v: &Value) -> Option<Option<(war::Kind, war::Level)>> {
+    let Some(b) = v.get("b") else { return Some(None) };
+    let level = [war::Level::Easy, war::Level::Normal, war::Level::Hard].get(usize::try_from(b.get(1)?.as_u64()?).ok()?).copied()?;
+    Some(Some((war::Kind::from_code(b.get(0)?.as_u64()?)?, level)))
 }
 
 fn panes_from(v: &Value) -> Vec<Pane> {
@@ -441,6 +450,9 @@ pub fn encode(m: &Msg) -> String {
         }
         Msg::WarAsk { id, seq, name, look, v: ver, offer: o } => {
             let mut v = json!({ "t": "war", "id": id_str(id), "seq": seq, "name": name, "v": ver, "m": o.map.code(), "s": id_str(&o.seed), "r": o.rules.picks(), "nm": o.names, "wn": o.panes });
+            if let Some((kind, level)) = o.boss {
+                v["b"] = json!([kind.code(), level as u8]);
+            }
             look_into(&mut v, look);
             v
         }
@@ -521,14 +533,23 @@ pub fn decode(bytes: &[u8]) -> Option<Msg> {
         },
         "duel-reply" => Msg::DuelReply { id, seq: seq()?, accept: v.get("ok")?.as_bool()?, look: look_from(&v), v: version(&v) },
         "duel-quit" => Msg::DuelQuit { id, seq: seq()? },
-        "war" => Msg::WarAsk {
-            id,
-            seq: seq()?,
-            name: text("name", MAX_NAME)?,
-            look: look_from(&v),
-            v: version(&v),
-            offer: WarOffer { map: Map::from_code(v.get("m")?.as_u64()?)?, seed: v.get("s")?.as_str()?.parse().ok()?, rules: rules_from(&v), names: names_from(&v), panes: panes_from(&v) },
-        },
+        "war" => {
+            // (chefe que não existe aqui: ou é lixo, ou é de uma versão mais nova, que recebe o aviso de atualizar)
+            let boss = match boss_from(&v) {
+                None if version(&v) == WAR_VERSION => return None,
+                b => b.flatten(),
+            };
+            // cada chefe tem o mapa dele, diga o convite o que disser
+            let map = boss.map_or(Map::from_code(v.get("m")?.as_u64()?)?, |(kind, _)| kind.map());
+            Msg::WarAsk {
+                id,
+                seq: seq()?,
+                name: text("name", MAX_NAME)?,
+                look: look_from(&v),
+                v: version(&v),
+                offer: WarOffer { map, seed: v.get("s")?.as_str()?.parse().ok()?, rules: rules_from(&v), names: names_from(&v), panes: panes_from(&v), boss },
+            }
+        }
         "war-reply" => {
             let accept = v.get("ok")?.as_bool()?;
             Msg::WarReply { id, seq: seq()?, accept, look: look_from(&v), v: version(&v), names: names_from(&v) }
@@ -1296,7 +1317,8 @@ mod tests {
             Msg::DuelReply { id: 4, seq: 9, accept: true, look: Some(Look { color: 0xff4cc38a, size: 2, kind: crate::sprite::Kind::Cat, skin: crate::sprite::Skin::Fire, wins: 4, fighter: Who::Clawd }), v: DUEL_VERSION },
             Msg::DuelReply { id: 4, seq: 10, accept: false, look: None, v: 1 },
             Msg::DuelQuit { id: 4, seq: 11 },
-            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX, rules: war::Rules::from_picks([0, 2, 3, 0, 2]), names: vec!["Ana".into(), "".into()], panes: vec![[100, 60, 300, 120]] } },
+            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: 1, offer: WarOffer { map: Map::Office, seed: u64::MAX, rules: war::Rules::from_picks([0, 2, 3, 0, 2]), names: vec!["Ana".into(), "".into()], panes: vec![[100, 60, 300, 120]], boss: None } },
+            Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: WAR_VERSION, offer: WarOffer { map: Map::Jungle, seed: 9, rules: war::Rules::default(), names: Vec::new(), panes: Vec::new(), boss: Some((war::Kind::Cobra, war::Level::Hard)) } },
             Msg::WarReply { id: 4, seq: 2, accept: true, look: None, v: 1, names: vec!["Zé".into()] },
             Msg::WarQuit { id: 4, seq: 3 },
             Msg::WarOrder { id: 4, n: 5, order: Order::default() },
@@ -1455,6 +1477,24 @@ mod tests {
         assert!(seen.fighters[0].hp < 1.0);
     }
 
+    /// O chefe do convite: o mapa é sempre o dele, e um que não existe não passa (de uma versão mais nova, passa sem
+    /// ele, para o aviso de atualizar sair).
+    #[test]
+    fn a_boss_invite_is_checked() {
+        let offer = WarOffer { map: Map::Moon, seed: 9, rules: war::Rules::default(), names: Vec::new(), panes: Vec::new(), boss: Some((war::Kind::Clown, war::Level::Easy)) };
+        let good: Value = serde_json::from_slice(encode(&Msg::WarAsk { id: 4, seq: 1, name: "Vini".into(), look: None, v: WAR_VERSION, offer }).as_bytes()).unwrap();
+        let read = |b: Value, ver: u8| {
+            let mut v = good.clone();
+            (v["b"], v["v"]) = (b, json!(ver));
+            decode(v.to_string().as_bytes()).map(|m| if let Msg::WarAsk { offer, .. } = m { (offer.map, offer.boss) } else { panic!() })
+        };
+        assert_eq!(read(json!([1, 0]), WAR_VERSION), Some((Map::Park, Some((war::Kind::Clown, war::Level::Easy)))));
+        for junk in [json!([3, 0]), json!([0, 3]), json!([0]), json!([]), json!(null), json!("x"), json!([-1, 0]), json!([u64::MAX, u64::MAX])] {
+            assert_eq!(read(junk.clone(), WAR_VERSION), None, "{junk}");
+            assert_eq!(read(junk, WAR_VERSION + 1), Some((Map::Moon, None)));
+        }
+    }
+
     /// Convite, aceite e uns turnos pela rede de verdade: as teclas de quem aceitou mexem no time
     /// dele e as duas telas mostram o mesmo jogo.
     #[test]
@@ -1463,7 +1503,7 @@ mod tests {
         let (mut host, mut guest) = pair(47961);
         let mut now = 0;
         settle(&mut host, &mut guest, &mut now);
-        let offer = WarOffer { map: Map::Snow, seed: 77, rules: war::Rules::from_picks([3, 1, 1, 1, 2]), names: vec!["Ana".into()], panes: Vec::new() };
+        let offer = WarOffer { map: Map::Snow, seed: 77, rules: war::Rules::from_picks([3, 1, 1, 1, 2]), names: vec!["Ana".into()], panes: Vec::new(), boss: None };
         assert!(host.send_war_ask(2, offer.clone(), now));
         let (_, eb) = settle(&mut host, &mut guest, &mut now);
         let got = eb.iter().find_map(|e| if let Event::WarAsk { offer, v: WAR_VERSION, .. } = e { Some(offer.clone()) } else { None });

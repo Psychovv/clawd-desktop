@@ -205,6 +205,29 @@ impl App {
         self.play_robot(War::on_desk(map, &panes, seed, self.cfg.war_rules), level, seed);
     }
 
+    /// O chefe escolhido no painel e a dificuldade.
+    fn boss_pick(&self) -> (war::Kind, war::Level) {
+        let level = [war::Level::Easy, war::Level::Normal, war::Level::Hard][usize::from(self.cfg.boss_level.min(2))];
+        (war::BOSSES[usize::from(self.cfg.boss).min(war::BOSSES.len() - 1)], level)
+    }
+
+    /// Chefão em Dupla com o robô no outro time (sempre o Normal: a dificuldade é a do chefe).
+    pub(super) fn start_boss(&mut self) {
+        let (kind, level) = self.boss_pick();
+        self.face_boss(kind, level);
+    }
+
+    fn face_boss(&mut self, kind: war::Kind, level: war::Level) {
+        let seed = self.now() ^ self.lan_id.rotate_left(23) ^ unix_now();
+        self.play_robot(War::with_boss(kind, level, seed, self.cfg.war_rules), war::Level::Normal, seed);
+    }
+
+    /// Chama um colega para enfrentar o chefe escolhido.
+    pub(super) fn invite_boss(&mut self, to: u64) {
+        let pick = self.boss_pick();
+        self.ask_war(to, Some(pick));
+    }
+
     /// O mapa do dia: tudo sai da data, para o placar ser justo.
     pub(super) fn start_daily(&mut self) {
         let day = local_now().day;
@@ -454,19 +477,24 @@ impl App {
 
     /// Menu e painel: chama um colega para a guerra, no mapa escolhido.
     pub(super) fn invite_war(&mut self, to: u64) {
+        self.ask_war(to, None);
+    }
+
+    fn ask_war(&mut self, to: u64, boss: Option<(war::Kind, war::Level)>) {
         let now = self.now();
         if let Some(why) = self.war_busy(to) {
             self.home.sim.say(why, now);
             return;
         }
         let seed = now ^ self.lan_id.rotate_left(23) ^ unix_now();
-        let map = self.war_map(seed);
-        let offer = net::WarOffer { map, seed, rules: self.cfg.war_rules, names: self.cfg.war_names.to_vec(), panes: self.war_panes(map) };
+        let map = boss.map_or_else(|| self.war_map(seed), |(kind, _)| kind.map());
+        let offer = net::WarOffer { map, seed, rules: self.cfg.war_rules, names: self.cfg.war_names.to_vec(), panes: self.war_panes(map), boss };
         let name = self.peer_name(to);
         let Some(lan) = self.lan.as_mut() else { return };
         if lan.send_war_ask(to, offer.clone(), now) {
             self.war_out = Some((to, now + DUEL_ASK_MS, offer));
-            self.home.sim.say(&format!("chamei {name} pra guerra! 💣 esperando…"), now);
+            let what = boss.map_or("pra guerra! 💣".to_string(), |(kind, _)| format!("pra enfrentar o chefão: {}! 💣", kind.name()));
+            self.home.sim.say(&format!("chamei {name} {what} esperando…"), now);
         }
     }
 
@@ -499,8 +527,9 @@ impl App {
             self.home.sim.say(&format!("{name} me chamou pra guerra, {why}"), now);
             return;
         }
+        let what = if offer.boss.is_some() { "me chamou pra enfrentar um chefão! 💣" } else { "chamou pra guerra! 💣" };
         self.war_in = Some((from, look, now + DUEL_ASK_MS, offer));
-        self.home.sim.say(&format!("{name} chamou pra guerra! 💣"), now);
+        self.home.sim.say(&format!("{name} {what}"), now);
         unsafe { PostMessageW(self.tray, WM_WAR_ASK, 0, 0) };
     }
 
@@ -560,8 +589,12 @@ impl App {
         let foe = field::Side { name: self.peer_name(peer), color, kind: look.kind, skin: look.skin };
         let sides = if host { [mine, foe] } else { [foe, mine] };
         let link = WarLink { peer, host, sent: 0, got: 0, heard_at: now, sent_at: 0, order: Default::default(), gone: false, turn: 0 };
-        let bot = war::Bot::new(war::Level::Easy, offer.seed);
-        let mut game = War::on_desk(offer.map, &offer.panes, offer.seed, offer.rules);
+        // (só joga se o colega sair no meio de um chefão)
+        let bot = war::Bot::new(war::Level::Normal, offer.seed);
+        let mut game = match offer.boss {
+            Some((kind, level)) => War::with_boss(kind, level, offer.seed, offer.rules),
+            None => War::on_desk(offer.map, &offer.panes, offer.seed, offer.rules),
+        };
         for (team, names) in names.iter().enumerate() {
             game.rename(team, names);
         }
@@ -585,16 +618,29 @@ impl App {
             self.end_war(Some("a guerra foi cancelada…"), now);
             return;
         }
-        w.game.forfeit(1 - me);
+        if w.game.boss.is_none() {
+            w.game.forfeit(1 - me);
+            return;
+        }
+        // contra um chefe, ninguém perde por isso: o robô assume o time dele, aqui e lá
+        if matches!(w.game.phase, war::Phase::Over { .. }) {
+            return;
+        }
+        if !l.host {
+            w.game.adopt();
+        }
+        w.at = now;
+        let name = std::mem::replace(&mut w.sides[1 - me].name, "Robô".into());
+        self.home.sim.say(&format!("{name} saiu… o robô assumiu o time! 🤖"), now);
     }
 
     /// Sair no meio: avisa o colega (ele ganha).
     pub(super) fn quit_war(&mut self, line: Option<&str>, now: u64) {
         // já tinha acabado: o resultado vale, mesmo sem esperar o resumo
         self.settle_war(now);
-        // desistiu com o jogo rolando contra um colega: conta como derrota
+        // desistiu com o jogo rolando contra um colega: conta como derrota (com chefe, o robô fica no lugar)
         let gave_up = self.war.as_ref().is_some_and(|w| {
-            let playing = !matches!(w.game.phase, war::Phase::Over { .. });
+            let playing = !matches!(w.game.phase, war::Phase::Over { .. }) && w.game.boss.is_none();
             playing && w.link.as_ref().is_some_and(|l| !l.gone && l.got > 0 && now.saturating_sub(l.heard_at) < WAR_SILENCE_MS)
         });
         if gave_up {
@@ -638,7 +684,8 @@ impl App {
         let mut waits = !w.focused || w.ask.is_some_and(|a| a.0 == WarAsk::Quit);
         let mut lost = false;
         if let Some(l) = w.link.as_mut() {
-            waits = false;
+            // (o colega saiu do chefão: agora é só você e o robô, e o jogo volta a esperar)
+            waits &= l.gone && w.game.boss.is_some();
             let silent = now.saturating_sub(l.heard_at);
             let over = matches!(w.game.phase, war::Phase::Over { .. });
             runs = l.host || l.gone || (over && silent > 300);
@@ -656,6 +703,14 @@ impl App {
                 lan.send_war_order(l.peer, l.sent, crate::warnet::Order { input: keys, holes: w.game.holes.len(), game: w.game.id });
             }
         }
+        if let Some(peer) = w.link.as_ref().filter(|_| lost && w.game.boss.is_some()).map(|l| l.peer) {
+            // sumiu: avisa (se ainda ouvir, joga com o robô de lá) e segue com o daqui
+            if let Some(lan) = self.lan.as_mut() {
+                lan.send_war_quit(peer, now);
+            }
+            self.war_gone(peer, now);
+            return;
+        }
         if lost {
             self.quit_war(Some("perdi a conexão no meio da guerra…"), now);
             return;
@@ -667,7 +722,7 @@ impl App {
             // quem comanda: você, o colega ou o computador
             let input = if w.game.acting().team == me {
                 war::Input { weapon: w.keys.weapon, ..keys }
-            } else if let Some(l) = &w.link {
+            } else if let Some(l) = w.link.as_ref().filter(|l| !l.gone || w.game.boss.is_none()) {
                 // sem notícia há um instante: solta as teclas dele
                 if now.saturating_sub(l.heard_at) < 500 { l.order.input } else { war::Input::default() }
             } else {
@@ -711,12 +766,17 @@ impl App {
         // o cartão do fim: a revanche muda conforme o que o outro diz
         if let (Some(e), Some(l)) = (w.ended.as_mut(), &w.link) {
             let foe = &w.sides[1 - me].name;
+            let boss = w.game.boss.is_some();
             let asked = self.war_out.as_ref().is_some_and(|(to, ..)| *to == l.peer);
             let wants = self.war_in.as_ref().is_some_and(|(id, ..)| *id == l.peer);
             let (again, note) = match (l.gone, wants, asked) {
+                (true, ..) if boss => ("", "Seu colega saiu.".to_string()),
                 (true, ..) => ("", format!("{foe} saiu.")),
+                (_, true, _) if boss => ("Aceitar!", format!("{foe} quer ir de novo!")),
                 (_, true, _) => ("Aceitar!", format!("{foe} quer revanche!")),
+                (_, _, true) if boss => ("Esperando…", format!("Chamei {foe} de novo…")),
                 (_, _, true) => ("Esperando…", format!("Chamei {foe} para a revanche…")),
+                _ if boss => ("De novo", String::new()),
                 _ => ("Revanche", String::new()),
             };
             e.card.again = again.into();
@@ -754,6 +814,7 @@ impl App {
                 menu: w.menu,
                 mouse: w.mouse,
                 ask: w.ask.map(|(what, _)| match what {
+                    WarAsk::Quit if w.game.boss.is_some() && w.link.as_ref().is_some_and(|l| !l.gone) => ("Sair? O robô fica no seu lugar", "Esc de novo sai · outra tecla continua"),
                     WarAsk::Quit if w.link.as_ref().is_some_and(|l| !l.gone && l.got > 0) => ("Sair? Conta como derrota", "Esc de novo sai · outra tecla continua"),
                     WarAsk::Quit => ("Sair da guerra?", "Esc de novo sai · outra tecla continua"),
                     WarAsk::Skip => ("Passar a vez?", "P de novo passa · outra tecla continua"),
@@ -812,6 +873,10 @@ impl App {
         }
         w.ended = Some(Ended { card, at: now });
         let foe = w.sides[1 - me].name.clone();
+        if let Some((kind, turns)) = w.game.boss.as_ref().map(|b| (b.kind, w.game.turn)) {
+            self.count_boss(kind, winner.is_some(), turns, now);
+            return;
+        }
         let result = match winner {
             Some(t) if t == me => skins::Result::Win,
             Some(_) => skins::Result::Loss,
@@ -832,6 +897,23 @@ impl App {
         self.count_war(!online, result, now);
     }
 
+    /// Contra um chefe não tem vitória sobre ninguém: conta quantos caíram, e o mais rápido.
+    fn count_boss(&mut self, kind: war::Kind, won: bool, turns: u32, now: u64) {
+        if !won {
+            self.home.sim.say(&format!("{} levou a melhor… mais uma?", kind.name()), now);
+            return;
+        }
+        let first = self.cfg.record.bosses[kind.code()] == 0;
+        let faster = self.cfg.record.boss(kind.code(), turns);
+        self.cfg.save();
+        let line = match (first, faster) {
+            (true, _) => format!("derrubamos! {} em {turns} vezes 🏆", kind.name()),
+            (_, true) => format!("{} em {turns} vezes: nosso recorde! 🏆", kind.name()),
+            _ => format!("{} caiu de novo! 🏆", kind.name()),
+        };
+        self.home.sim.say(&line, now);
+    }
+
     /// Um botão do cartão do fim (ou a tecla dele).
     fn end_button(&mut self, button: field::ending::Button, now: u64) {
         use field::ending::Button;
@@ -842,14 +924,19 @@ impl App {
             Button::Again => {
                 w.drawn_at = 0;
                 let (level, daily, link) = (w.level, w.daily.is_some(), w.link.is_some());
+                let boss = w.game.boss.as_ref().map(|b| (b.kind, b.level));
                 match w.rival() {
                     Some(peer) if self.war_in.as_ref().is_some_and(|(id, ..)| *id == peer) => self.answer_war(peer, true),
-                    Some(peer) if self.war_out.is_none() => self.invite_war(peer),
+                    Some(peer) if self.war_out.is_none() => self.ask_war(peer, boss),
                     // já chamou, ou o outro saiu
                     _ if link => {}
                     _ => {
                         self.end_war(None, now);
-                        if daily { self.start_daily() } else { self.start_war(level) }
+                        match boss {
+                            Some((kind, level)) => self.face_boss(kind, level),
+                            None if daily => self.start_daily(),
+                            None => self.start_war(level),
+                        }
                     }
                 }
             }
@@ -1257,11 +1344,19 @@ pub(super) fn ask_names() {
 
 /// Chegou convite para a guerra: pergunta se aceita.
 pub(super) fn war_invite_dialog() {
-    let Some((from, name, map, rules)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map, o.rules.line()))).flatten() else {
+    let Some((from, name, map, rules, boss)) = with_app(|a| a.war_in.as_ref().map(|(id, _, _, o)| (*id, a.peer_name(*id), o.map, o.rules.line(), o.boss))).flatten() else {
         return;
     };
+    let what = match boss {
+        // os dois do mesmo lado
+        Some((kind, level)) => {
+            let level = ["Fácil", "Normal", "Difícil"][level as usize];
+            format!("{name} chamou você para enfrentar um chefão: {}, no {level}! 💣\n\nVocês dois jogam do mesmo lado; quando os dois jogaram, é a vez do chefe.", kind.name())
+        }
+        None => format!("{name} chamou você para a Guerra de Clawds! 💣"),
+    };
     let text = format!(
-        "{name} chamou você para a Guerra de Clawds! 💣\n\n\
+        "{what}\n\n\
          É por turnos, numa janelinha (H recolhe). Mapa: {}. Regras: {rules}.\n\n{}\n\nAceitar?",
         if map == warmap::Map::Desktop { format!("a tela de {name}") } else { map.name().to_string() },
         field::KEYS_HINT

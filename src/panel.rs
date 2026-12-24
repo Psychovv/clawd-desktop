@@ -6,6 +6,7 @@
 
 mod arena;
 mod dojo;
+mod lair;
 
 use crate::behavior::Action;
 use crate::canvas::{Canvas, Mask};
@@ -191,12 +192,17 @@ pub enum Act {
     QuitWar,
     /// Jogar no mapa do dia.
     WarDaily,
-    /// Jogar (0) ou regras e nomes (1).
+    /// Jogar (0), regras e nomes (1) ou o Chefão em Dupla (2).
     WarPage(u8),
     /// Regra (posição em `war::RULES`) e a opção; voltar às normais; os nomes do time.
     WarRule(u8, u8),
     WarRulesReset,
     WarNames,
+    /// Chefão: qual (posição em `war::BOSSES`), a dificuldade, jogar com o robô de parceiro ou com um colega.
+    Boss(u8),
+    BossLevel(u8),
+    BossPlay,
+    BossAsk(u64),
     /// Assistir ao duelo de um colega (0 = parar de assistir).
     Watch(u64),
     /// Começar ou parar o modo foco (pomodoro).
@@ -318,6 +324,9 @@ pub struct State {
     pub war_rules: Rules,
     pub war_names: [String; war::MAX_TEAM],
     pub war_today: u8,
+    /// O chefe escolhido e a dificuldade.
+    pub boss: u8,
+    pub boss_level: u8,
     /// Placar do mapa de hoje, do maior para o menor.
     pub war_scores: Vec<DailyRow>,
     /// Menos efeitos: a vitrine da Guerra fica parada.
@@ -1626,6 +1635,14 @@ mod tests {
             assert!(got.contains(&a), "{a:?}");
         }
         assert!(!got.contains(&Act::WarRulesReset), "já são as normais");
+        let boss = State { war_page: 2, boss_level: 1, ..st.clone() };
+        let got = acts(&boss);
+        for a in [Act::WarPage(0), Act::WarPage(1), Act::Boss(1), Act::Boss(2), Act::BossLevel(0), Act::BossLevel(2), Act::BossPlay, Act::BossAsk(0), Act::BossAsk(3)] {
+            assert!(got.contains(&a), "{a:?}");
+        }
+        assert!(!got.contains(&Act::Boss(0)) && !got.contains(&Act::War(0)) && !got.contains(&Act::WarAsk(0)));
+        let on = State { warring: true, ..boss };
+        assert!(acts(&on).contains(&Act::QuitWar) && !acts(&on).contains(&Act::BossPlay));
         let on = State { warring: true, ..st };
         assert!(acts(&on).contains(&Act::QuitWar) && !acts(&on).contains(&Act::War(0)));
     }
