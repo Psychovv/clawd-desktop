@@ -2,7 +2,9 @@
 //! mentira e grava os quadros. `tools/demo_gif.py` monta os GIFs (fundo, janelas e balões).
 //!
 //! `CLAWD_DEMO_DIR=pasta cargo test --release demo_scenes -- --ignored`
-//! (`CLAWD_DEMO_ONLY=fisica` ou `batalha` grava só essa cena)
+//! (`CLAWD_DEMO_ONLY=fisica`, `batalha`, `gatinho` ou `invasao` grava só essa cena)
+
+mod invasao;
 
 use std::fmt::Write as _;
 
@@ -87,7 +89,15 @@ impl Film {
     }
 
     fn shoot(&mut self, d: &Desk, sims: [&Sim; 2]) {
+        self.shoot_with(d, &sims, &[], &[]);
+    }
+
+    /// Com desenhos soltos (canto e pixels) por baixo e por cima dos Clawds.
+    fn shoot_with(&mut self, d: &Desk, sims: &[&Sim], under: &[(i32, i32, Canvas)], over: &[(i32, i32, Canvas)]) {
         let mut sprites = Vec::new();
+        for (x, y, c) in under {
+            sprites.push(self.keep(*x, *y, c));
+        }
         let mut texts = Vec::new();
         for s in sims {
             let mut f = s.frame(d);
@@ -97,10 +107,7 @@ impl Film {
             let mut c = Canvas::new(1, 1);
             let work = d.work_area(s.center(), s.feet - 1.0);
             let p = render::render(&mut c, &f, SCALE, &work, &mut NoText);
-            sprites.push(format!("[{},{},{},{},{}]", p.left, p.top, c.w, c.h, self.bin.len()));
-            for px in &c.px {
-                self.bin.extend_from_slice(&px.to_le_bytes());
-            }
+            sprites.push(self.keep(p.left, p.top, &c));
             // topo da cabeça (com a barra de vida, um pouco acima)
             let top = f.kind.head_top();
             let head = s.feet - (sprite::H - if f.hp.is_some() { top - 5.0 } else { top - 2.0 }) * SCALE;
@@ -111,7 +118,18 @@ impl Film {
             };
             texts.push(format!("[{:.0},{:.0},\"{}\",{}]", s.center(), head, kind, serde_json::Value::String(text.to_string())));
         }
+        for (x, y, c) in over {
+            sprites.push(self.keep(*x, *y, c));
+        }
         let _ = writeln!(self.lines, "{{\"s\":[{}],\"t\":[{}]}}", sprites.join(","), texts.join(","));
+    }
+
+    fn keep(&mut self, x: i32, y: i32, c: &Canvas) -> String {
+        let line = format!("[{x},{y},{},{},{}]", c.w, c.h, self.bin.len());
+        for px in &c.px {
+            self.bin.extend_from_slice(&px.to_le_bytes());
+        }
+        line
     }
 
     fn save(&self, dir: &str, name: &str, d: &Desk) {
@@ -318,6 +336,7 @@ fn demo_scenes() {
             "fisica" => physics_scene(&dir),
             "batalha" => battle_scene(&dir),
             "gatinho" => cat_scene(&dir),
+            "invasao" => invasao::scene(&dir),
             _ => {}
         }
         return;
@@ -327,6 +346,7 @@ fn demo_scenes() {
     play_scene(&dir, "pega-pega", &[Game::Tag], true, 300.0, 420.0, |p| p.tags >= 2 && p.hops >= 1);
     play_scene(&dir, "brincadeiras", &[Game::Rps, Game::Leapfrog], false, 200.0, 420.0, |p| p.game != Game::Rps || p.score.iter().any(|&s| s == 2));
     cat_scene(&dir);
+    invasao::scene(&dir);
 }
 
 /// O gatinho (laranja) brincando com o Clawd (azul): pega-pega pelas telas e pedra-papel-tesoura.
@@ -594,6 +614,7 @@ fn panel_preview() {
         cookies: 7,
         hoop: true,
         hoop_best: 4,
+        invasion_best: 6,
         baskets: 23,
         team: vec![
             panel::TeamRow { name: "Ana".into(), wins: 21, juggle: 18, hoop: 6, titles: 1, war: 3, war_losses: 5, me: false, watch: Some(1) },

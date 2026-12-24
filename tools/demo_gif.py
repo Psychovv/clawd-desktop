@@ -75,11 +75,50 @@ def background(meta):
     return img
 
 
+EMOJI = {}
+
+
+def is_emoji(ch):
+    return ord(ch) >= 0x1F000 or 0x2600 <= ord(ch) < 0x2800
+
+
+def emoji(ch):
+    """Carinha colorida do tamanho da letra (vazia se a máquina não tem a fonte)."""
+    if ch not in EMOJI:
+        img = Image.new("RGBA", (136, 128), (0, 0, 0, 0))
+        try:
+            big = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", 109)
+            ImageDraw.Draw(img).text((0, 0), ch, font=big, embedded_color=True)
+        except OSError:
+            pass
+        EMOJI[ch] = img.resize((15, 14), Image.Resampling.LANCZOS)
+    return EMOJI[ch]
+
+
+def width_of(text):
+    return sum(16 if is_emoji(c) else FONT.getlength(c) for c in text if c != "\ufe0f")
+
+
+def write(img, x, y, text):
+    """Uma linha do balão, com as carinhas no meio."""
+    d = ImageDraw.Draw(img)
+    run = ""
+    for c in text.replace("\ufe0f", "") + "\0":
+        if c != "\0" and not is_emoji(c):
+            run += c
+            continue
+        d.text((x, y), run, font=FONT, fill=INK)
+        x, run = x + FONT.getlength(run), ""
+        if c != "\0":
+            img.paste(emoji(c), (int(x), int(y) + 1), emoji(c))
+            x += 16
+
+
 def wrap(text, width):
     words, lines, cur = text.split(), [], ""
     for w in words:
         t = (cur + " " + w).strip()
-        if FONT.getlength(t) > width and cur:
+        if width_of(t) > width and cur:
             lines.append(cur)
             cur = w
         else:
@@ -88,10 +127,11 @@ def wrap(text, width):
     return lines
 
 
-def bubble(d, cx, head, text, limit, taken):
+def bubble(img, cx, head, text, limit, taken):
+    d = ImageDraw.Draw(img)
     lines = wrap(text, 150)
     lh = 16
-    tw = max(FONT.getlength(l) for l in lines)
+    tw = max(width_of(l) for l in lines)
     w, h = tw + 14, lh * len(lines) + 8
     x0 = min(max(cx - w / 2, limit[0] + 2), limit[1] - w - 2)
     y1 = head - 8
@@ -109,7 +149,7 @@ def bubble(d, cx, head, text, limit, taken):
     d.rounded_rectangle([x0, y0, x0 + w, y1], 6, fill=BUBBLE, outline=BORDER, width=2)
     d.rectangle([cx - 4, y1 - 2, cx + 4, y1], fill=BUBBLE)
     for i, l in enumerate(lines):
-        d.text((x0 + 7, y0 + 4 + i * lh), l, font=FONT, fill=INK)
+        write(img, x0 + 7, y0 + 4 + i * lh, l)
 
 
 def tag(d, cx, head, text):
@@ -162,7 +202,7 @@ def build(scene, out, speed=1.0, step=1):
         for cx, head, kind, text in sorted(f["t"], key=lambda t: (t[2] != "b", -t[1])):
             mon = next((m for m in meta["monitors"] if m[0] <= cx < m[2]), meta["monitors"][0])
             if kind == "b":
-                bubble(d, cx + PAD, head + PAD, text, (mon[0] + PAD, mon[2] + PAD), taken)
+                bubble(img, cx + PAD, head + PAD, text, (mon[0] + PAD, mon[2] + PAD), taken)
             elif not covered(f, cx, head):
                 tag(d, cx + PAD, head + PAD, text)
         imgs.append(img.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE))
@@ -174,7 +214,7 @@ def build(scene, out, speed=1.0, step=1):
 if __name__ == "__main__":
     src, dst = Path(sys.argv[1]), Path(sys.argv[2])
     dst.mkdir(parents=True, exist_ok=True)
-    plan = {"batalha": (1.5, 1), "pega-pega": (1.5, 1), "brincadeiras": (1.0, 1), "fisica": (1.0, 1), "gatinho": (1.5, 1)}
+    plan = {"batalha": (1.5, 1), "pega-pega": (1.5, 1), "brincadeiras": (1.0, 1), "fisica": (1.0, 1), "gatinho": (1.5, 1), "invasao": (1.4, 1)}
     for name, (speed, step) in plan.items():
         if (src / name / "meta.json").exists():
             build(src / name, dst / f"{name}.gif", speed, step)
