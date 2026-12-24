@@ -70,6 +70,9 @@ pub struct Config {
     pub troll: bool,
     /// Sons das brincadeiras (desligado por padrão).
     pub sounds: bool,
+    /// Invasões de surpresa (desligadas por padrão) e o recorde de ondas.
+    pub invasions: bool,
+    pub invasion_best: u32,
     /// Contadores para as conquistas (ver `count`).
     pub counts: [u32; 7],
     /// Conquistas já ganhas (ids de `achievements::ALL`).
@@ -153,6 +156,8 @@ impl Config {
             castle_day: v["castle_day"].as_u64().unwrap_or(0) as u32,
             troll: v["troll"].as_bool().unwrap_or(false),
             sounds: v["sounds"].as_bool().unwrap_or(false),
+            invasions: v["invasions"].as_bool().unwrap_or(false),
+            invasion_best: v["invasion_best"].as_u64().unwrap_or(0).min(1_000_000) as u32,
             counts: {
                 let mut c = [0u32; 7];
                 for (i, n) in c.iter_mut().enumerate() {
@@ -208,6 +213,8 @@ impl Config {
         v["war_maps"] = json!(crate::warmap::MAPS.len());
         v["panel"] = json!(self.panel_size.map(|(w, h)| [w, h]));
         v["crash_seen"] = json!(self.crash_seen);
+        v["invasions"] = json!(self.invasions);
+        v["invasion_best"] = json!(self.invasion_best);
         let _ = crate::store::replace(&Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 }
