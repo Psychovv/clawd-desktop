@@ -12,6 +12,7 @@ mod battle;
 mod agenda;
 mod behavior;
 mod canvas;
+mod crash;
 #[cfg(test)]
 mod demo;
 mod duel;
@@ -80,7 +81,10 @@ fn main() {
         return;
     }
     #[cfg(windows)]
-    win::run();
+    {
+        win::watch_crashes();
+        win::run();
+    }
     #[cfg(not(windows))]
     eprintln!("O Clawd roda no Windows. Aqui só existe o modo gancho: clawd hook <agente> [json]");
 }
