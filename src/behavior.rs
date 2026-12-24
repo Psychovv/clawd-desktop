@@ -98,6 +98,27 @@ pub enum Action {
     Super,
     /// Derrubado no chão, levantando.
     Floored,
+    // Golpes próprios dos lutadores do duelo
+    /// Bote do gatinho: agacha, voa esticado e cai com as garras.
+    Lunge,
+    /// Três arranhões seguidos.
+    Claws,
+    /// Arpéu do pirata (a corda e a ponta são desenhadas no ringue).
+    Hook,
+    /// Empurra o barril (rolando, ele é do ringue).
+    Barrel,
+    /// Investida do viking, de cabeça baixa.
+    Charge,
+    /// Soca o chão (a onda é do ringue).
+    Quake,
+    /// Machadada.
+    Axe,
+    /// Jato do astronauta, no ar.
+    Jet,
+    /// Tiro na diagonal, para baixo, no ar.
+    Star,
+    /// Desce com tudo, pegando fogo.
+    Meteor,
     // Humor e coisas de bicho
     /// Comendo um biscoito (segurando com as duas mãos, farelo caindo).
     Eat,
@@ -344,6 +365,11 @@ pub fn duration(action: Action, rand: &mut impl FnMut() -> f32) -> Option<u64> {
         Fireball => (FIREBALL_MS, FIREBALL_MS),
         Super => (SUPER_MS, SUPER_MS),
         Floored => (FLOORED_MS, FLOORED_MS),
+        Lunge | Axe | Meteor => (900, 900),
+        Hook | Quake | Charge => (860, 860),
+        Claws | Barrel => (620, 620),
+        Jet => (300, 300),
+        Star => (360, 360),
         Eat => (EAT_MS, EAT_MS),
         Sulk => (7000, 11000),
         Hungry => (3200, 4200),
