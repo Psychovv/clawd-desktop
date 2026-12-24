@@ -1,12 +1,17 @@
 //! O ringue do duelo: cordas dos lados e o placar em cima (vida, barra de super, tempo, rounds,
 //! nomes), mais a contagem, as faixas grandes ("ROUND 2", "K.O.!") e o resultado. Também desenha o
-//! que voa pela arena: a bola de laser, o raio do super e as faíscas das pancadas. Os Clawds são
-//! desenhados nas janelas deles, por cima.
+//! que voa pela arena: a bola de laser, o barril, a corda do arpéu, a onda do terremoto, o raio do
+//! super e as faíscas das pancadas. Os Clawds são desenhados nas janelas deles, por cima.
+//!
+//! Atrás de tudo pode ter um cenário (`scenes`).
+
+pub mod scenes;
 
 use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
-use crate::duel::{Finish, Outcome, Stage, View, ARENA_W, BANNER_MS, MAX_METER};
+use crate::duel::{moves, Finish, Outcome, ShotKind, Stage, View, ARENA_W, BANNER_MS, MAX_METER};
 use crate::render::TextRaster;
+use crate::sprite;
 
 /// Espaço dos postes de cada lado da arena (pixels do sprite).
 const SIDE: f32 = 5.0;
@@ -23,11 +28,11 @@ const HINT: u32 = 0xffc9c3e6;
 const CALL: u32 = 0xfffacc15;
 const COMBO: u32 = 0xfffb923c;
 const WIN_DOT: u32 = 0xfffacc15;
-const RED: u32 = 0xffef4444;
 const YELLOW: u32 = 0xfffde68a;
+/// Altura do placar.
+const BOARD: f32 = 15.0;
 
 pub const KEYS_HINT: &str = "A/D andar (para trás defende) · S agachar · W pular · J soco · K chute · U agarrar · I especial · Esc sair";
-pub const MOVES_HINT: &str = "↓ → J bola de laser (L) · → ↓ → J gancho (O) · ↓ ← K rasteira (P) · ↓ → ↓ → J super (2 barras)";
 
 pub struct Info<'a> {
     pub names: [&'a str; 2],
@@ -40,6 +45,8 @@ pub struct Info<'a> {
     pub focused: bool,
     /// Aviso no lugar do resultado (ex.: "conectando…").
     pub notice: Option<&'a str>,
+    /// Relógio (ms) que move o cenário; parado em 0 com os efeitos reduzidos.
+    pub clock: u64,
 }
 
 /// Onde fica cada coisa no quadro do ringue, em pixels.
@@ -61,6 +68,17 @@ pub fn beam_phase(view: &View, i: usize) -> Option<u64> {
     let f = &view.fighters[i];
     let q = f.t as f32 / behavior::SUPER_MS as f32;
     (f.action == Action::Super && (0.3..0.9).contains(&q)).then_some(f.t / 70)
+}
+
+/// A ponta do arpéu ou a onda do terremoto desse lutador, se está no ar: até onde foi e quanto já
+/// gastou (0 a 1).
+fn long_arm(view: &View, i: usize) -> Option<(f32, f32)> {
+    let f = &view.fighters[i];
+    match f.action {
+        Action::Hook => moves::hook_len(f.t).map(|len| (len, 0.0)),
+        Action::Quake => moves::quake_len(f.t),
+        _ => None,
+    }
 }
 
 /// A faixa grande no meio (contagem, "ROUND 2", "K.O.!", resultado).
@@ -104,9 +122,9 @@ fn banner(view: &View, info: &Info) -> Option<String> {
 /// Texto que resume o quadro: se não mudou, não precisa redesenhar.
 pub fn key(view: &View, info: &Info) -> String {
     let f = &view.fighters;
-    let shots: Vec<String> = view.shots.iter().map(|s| format!("{:.0}", s.x * 2.0)).collect();
+    let shots: Vec<String> = view.shots.iter().map(|s| format!("{:.0},{:.0}", s.x * 2.0, s.y * 2.0)).collect();
     format!(
-        "{:?}{}{:?}{:.2}{:.2}{:.2}{:.2}{}{:?}{}|{}{}{}{}|{:?}|{}|{:?}|{:?}{:?}|{:?}",
+        "{:?}{}{:?}{:.2}{:.2}{:.2}{:.2}{}{:?}{}|{}{}{}{}|{:?}|{}|{:?}|{:?}{:?}|{:?}|{:?}{:?}{:?}",
         view.stage,
         view.secs,
         view.outcome,
@@ -128,6 +146,10 @@ pub fn key(view: &View, info: &Info) -> String {
         beam_phase(view, 0),
         beam_phase(view, 1),
         view.flash,
+        // (a corda fica presa nele: se ele anda, ela anda)
+        [0, 1].map(|i| long_arm(view, i).map(|(len, _)| ((view.fighters[i].x + len) * 4.0) as i32)),
+        view.scene,
+        view.scene.phase(info.clock),
     )
 }
 
@@ -165,6 +187,115 @@ pub fn burst(canvas: &mut Canvas, cx: i32, cy: i32, r: i32, color: u32, core: u3
     canvas.fill(cx - t, cy - t, cx + t + 1, cy + t + 1, core);
 }
 
+/// O que voa pela arena, para o ringue e para o cartaz do painel: as bolas, os raios, a corda do
+/// arpéu e a onda do terremoto. `at` leva da arena para a tela e `s` é o tamanho de um pixel.
+pub fn flying(canvas: &mut Canvas, view: &View, colors: [u32; 2], s: f32, at: impl Fn(f32, f32) -> (i32, i32)) {
+    let one = ((0.5 * s).round() as i32).max(1);
+    let mut rect = |x0: f32, y0: f32, x1: f32, y1: f32, color: u32| {
+        let ((px0, py0), (px1, py1)) = (at(x0, y0), at(x1, y1));
+        canvas.fill(px0, py0, px1.max(px0 + 1), py1.max(py0 + 1), color);
+    };
+    for i in 0..2 {
+        let f = &view.fighters[i];
+        let (mid, dir) = (f.x + sprite::W / 2.0, f.facing as f32);
+        // raio do super: da frente de quem solta até a ponta da arena
+        if let Some(phase) = beam_phase(view, i) {
+            let (edge, core) = f.who.beam();
+            let (x0, x1) = if f.facing > 0 { (f.x + 19.0, ARENA_W) } else { (0.0, f.x + 1.0) };
+            let wob = (phase % 2) as f32;
+            rect(x0, f.y + 11.0 + wob, x1, f.y + 2.0 - wob, edge);
+            rect(x0, f.y + 8.0, x1, f.y + 5.0, core);
+        }
+        match (f.action, long_arm(view, i)) {
+            (Action::Hook, Some((len, _))) => {
+                // corrente: um elo claro, um escuro, e a ponta com as garras
+                let mut d = 12.0;
+                let mut k = 0;
+                while d < len - 1.0 {
+                    let x = mid + dir * d;
+                    let (h, color) = if k % 2 == 0 { (1.6, 0xffd5dbe3) } else { (0.8, 0xff94a3b8) };
+                    rect(x - 0.8, f.y + 6.0 + h / 2.0, x + 0.8, f.y + 6.0 - h / 2.0, color);
+                    d += 1.6;
+                    k += 1;
+                }
+                let x = mid + dir * len;
+                let mut part = |a: f32, b: f32, y0: f32, y1: f32, color: u32| {
+                    let (a, b) = (x + dir * a, x + dir * b);
+                    rect(a.min(b), f.y + y0, a.max(b), f.y + y1, color);
+                };
+                part(-1.5, 1.5, 7.0, 5.0, 0xffe2e8f0);
+                part(0.0, 1.5, 10.0, 2.0, 0xffe2e8f0);
+                part(-2.0, 0.5, 10.0, 8.8, 0xffcbd5e1);
+                part(-2.0, 0.5, 3.2, 2.0, 0xffcbd5e1);
+                part(-2.6, -1.4, 9.4, 7.8, 0xffcbd5e1);
+                part(-2.6, -1.4, 4.2, 2.6, 0xffcbd5e1);
+            }
+            (Action::Quake, Some((len, spent))) => {
+                // o chão levanta na ponta da onda e vai baixando atrás dela, para os dois lados
+                let fade = |color: u32, a: f32| ((255.0 * a.clamp(0.0, 1.0)) as u32) << 24 | (color & 0xffffff);
+                for side in [-1.0, 1.0] {
+                    for k in 0..6 {
+                        let d = len - 4.0 * k as f32;
+                        let x = mid + side * d;
+                        if d < 9.0 || !(1.0..ARENA_W - 1.0).contains(&x) {
+                            continue;
+                        }
+                        let a = (1.0 - k as f32 / 6.0) * (1.3 - spent);
+                        let tall = (7.0 - 1.3 * k as f32) * (1.0 - 0.4 * spent);
+                        rect(x - 1.8, tall * 0.6, x + 1.8, 0.0, fade(0xff8a6a4a, a));
+                        rect(x - 1.0, tall, x + 1.0, 0.0, fade(0xffc4a57e, a));
+                        rect(x + side * 1.6 - 0.6, tall + 2.0, x + side * 1.6 + 0.6, tall + 0.8, fade(0xffe7d3b4, a));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // bolas: a de laser, o barril e o tiro do astronauta, com um rastro atrás
+    for shot in &view.shots {
+        let (cx, cy) = at(shot.x, shot.y);
+        let r = ((2.5 * s).round() as i32).max(3);
+        let color = colors[shot.owner] & 0xffffff;
+        match shot.kind {
+            ShotKind::Laser => {
+                for k in 1..=3 {
+                    let tx = cx - shot.dir as i32 * k * r;
+                    let a = 0xff - k as u32 * 0x40;
+                    let tr = r - k * r / 4;
+                    canvas.fill(tx - tr, cy - tr / 2, tx + tr, cy + tr / 2 + 1, (a << 24) | color);
+                }
+                canvas.fill(cx - r, cy - r + one, cx + r, cy + r - one, 0xffef4444);
+                canvas.fill(cx - r + one, cy - r, cx + r - one, cy + r, 0xffef4444);
+                canvas.fill(cx - r / 2, cy - r / 2, cx + r / 2, cy + r / 2, YELLOW);
+            }
+            ShotKind::Barrel => {
+                let u = |v: f32| (v * s).round() as i32;
+                // poeira atrás
+                for k in 1..=2 {
+                    let tx = cx - shot.dir as i32 * u(4.0 + 3.0 * k as f32);
+                    canvas.fill(tx - u(1.2), cy + u(2.4), tx + u(1.2), cy + u(4.0), 0xb0cbbfae - k as u32 * 0x4000_0000);
+                }
+                canvas.fill(cx - u(3.0), cy - u(4.0), cx + u(3.0), cy + u(4.0), 0xff8a5a34);
+                canvas.fill(cx - u(4.0), cy - u(3.0), cx + u(4.0), cy + u(3.0), 0xff8a5a34);
+                canvas.fill(cx - u(2.0), cy - u(3.0), cx + u(2.0), cy + u(3.0), 0xffa8703f);
+                // o aro gira conforme anda
+                let (w, h) = if (shot.x / 6.0) as i32 % 2 == 0 { (4.0, 0.6) } else { (0.6, 4.0) };
+                canvas.fill(cx - u(w), cy - u(h), cx + u(w), cy + u(h), 0xff57534e);
+                canvas.fill(cx - u(4.0), cy + u(3.4), cx + u(4.0), cy + u(4.0), (0xff << 24) | color);
+            }
+            ShotKind::Star => {
+                for k in 1..=3 {
+                    let (tx, ty) = (cx - shot.dir as i32 * k * r, cy - k * r * 5 / 6);
+                    let tr = (r - k * r / 4).max(1);
+                    canvas.fill(tx - tr, ty - tr / 2, tx + tr, ty + tr / 2 + 1, (0xd0 - k as u32 * 0x38) << 24 | 0x8b5cf6);
+                }
+                burst(canvas, cx, cy, r, 0xffa5f3fc, WHITE);
+            }
+        }
+    }
+}
+
 pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mut impl TextRaster) -> Layout {
     let l = layout(scale);
     let s = scale;
@@ -181,9 +312,12 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
     // ponto da arena (x do duelo, altura acima do chão) → pixel do quadro
     let at = |x: f32, y: f32| (l.arena_x + u(x), floor - u(y));
 
+    let scene = scenes::Place { x: a0, y: u(BOARD), w: arena_w, h: floor - u(BOARD), s };
+    scenes::draw(canvas, view.scene, scene, view.scene.phase(info.clock).unwrap_or(0));
+
     // super: a arena escurece
     if view.flash.is_some() {
-        canvas.fill(a0, u(15.0), a1, floor, 0x99000000);
+        canvas.fill(a0, u(BOARD), a1, floor, 0x99000000);
     }
 
     // postes e cordas (atrás dos lutadores)
@@ -198,36 +332,7 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
         canvas.fill(a0 - u(1.5), y, a1 + u(1.5), y + one, color);
     }
 
-    // raio do super: da frente de quem solta até a ponta da arena
-    for i in 0..2 {
-        if let Some(phase) = beam_phase(view, i) {
-            let f = &view.fighters[i];
-            let front = if f.facing > 0 { f.x + 19.0 } else { f.x + 1.0 };
-            let (x0, x1) = if f.facing > 0 { (front, ARENA_W) } else { (0.0, front) };
-            let wob = (phase % 2) as f32;
-            let (bx0, by0) = at(x0, f.y + 11.0 + wob);
-            let (bx1, by1) = at(x1, f.y + 2.0 - wob);
-            canvas.fill(bx0, by0, bx1, by1, RED);
-            let (_, cy0) = at(0.0, f.y + 8.0);
-            let (_, cy1) = at(0.0, f.y + 5.0);
-            canvas.fill(bx0, cy0, bx1, cy1, YELLOW);
-        }
-    }
-
-    // bolas de laser: a bola e um rastro atrás
-    for shot in &view.shots {
-        let (cx, cy) = at(shot.x, 8.0);
-        let r = u(2.5).max(3);
-        for k in 1..=3 {
-            let tx = cx - shot.dir as i32 * k * r;
-            let a = 0xff - k as u32 * 0x40;
-            let tr = r - k * r / 4;
-            canvas.fill(tx - tr, cy - tr / 2, tx + tr, cy + tr / 2 + 1, (a << 24) | (info.colors[shot.owner] & 0xffffff));
-        }
-        canvas.fill(cx - r, cy - r + one, cx + r, cy + r - one, RED);
-        canvas.fill(cx - r + one, cy - r, cx + r - one, cy + r, RED);
-        canvas.fill(cx - r / 2, cy - r / 2, cx + r / 2, cy + r / 2, YELLOW);
-    }
+    flying(canvas, view, info.colors, s, at);
 
     // faísca do último golpe
     if let Some(sp) = view.spark {
@@ -236,6 +341,7 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
         let (size, color, core) = match sp.kind {
             1 => (2.5, 0xff93c5fd, WHITE),
             2 => (5.0, YELLOW, WHITE),
+            3 => (3.5, 0xffd5dbe3, WHITE),
             _ => (3.5, YELLOW, WHITE),
         };
         if sp.age < 220 {
@@ -244,7 +350,7 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
     }
 
     // placar
-    let panel_h = u(15.0);
+    let panel_h = u(BOARD);
     canvas.rounded(a0, 0, a1, panel_h, u(2.0).max(3), PANEL, PANEL_EDGE);
     let mid = (a0 + a1) / 2;
     let gap = u(14.0);
@@ -316,7 +422,7 @@ pub fn draw(canvas: &mut Canvas, scale: f32, view: &View, info: &Info, text: &mu
 
     // teclas (duas linhas) ou o pedido de clique
     let hint_px = u(2.5).max(10);
-    let lines: Vec<(&str, u32)> = if info.focused { vec![(KEYS_HINT, HINT), (MOVES_HINT, HINT)] } else { vec![("clique aqui para controlar o seu Clawd com o teclado", CALL)] };
+    let lines: Vec<(&str, u32)> = if info.focused { vec![(KEYS_HINT, HINT), (view.fighters[info.me.min(1)].who.hint(), HINT)] } else { vec![("clique aqui para controlar o seu Clawd com o teclado", CALL)] };
     let masks: Vec<_> = lines.iter().map(|(t, _)| text.mask(t, hint_px, arena_w)).collect();
     let hw = masks.iter().map(|m| m.w as i32).max().unwrap_or(0) + u(4.0);
     let line_h = masks.first().map_or(0, |m| m.h as i32);
@@ -361,7 +467,7 @@ mod tests {
     }
 
     fn info(focused: bool) -> Info<'static> {
-        Info { names: ["Vini", "Ana"], colors: [0xffd97757, 0xff5b8def], titles: ["", "Faixa preta"], me: 0, focused, notice: None }
+        Info { names: ["Vini", "Ana"], colors: [0xffd97757, 0xff5b8def], titles: ["", "Faixa preta"], me: 0, focused, notice: None, clock: 0 }
     }
 
     #[test]
@@ -403,6 +509,46 @@ mod tests {
     }
 
     #[test]
+    fn scenes_go_behind_everything_and_only_they_move_the_key() {
+        let mut v = Duel::new(0).view();
+        let (still, later) = (info(true), Info { clock: 5_000, ..info(true) });
+        assert_eq!(key(&v, &still), key(&v, &later), "o ringue de sempre não redesenha à toa");
+        let mut plain = Canvas::new(1, 1);
+        let l = draw(&mut plain, 3.0, &v, &still, &mut Blocks);
+        for scene in scenes::SCENES.into_iter().skip(1) {
+            v.scene = scene;
+            assert_ne!(key(&v, &still), key(&v, &later));
+            let mut c = Canvas::new(1, 1);
+            draw(&mut c, 3.0, &v, &still, &mut Blocks);
+            assert!(c.opaque_at(l.w / 2, l.h - 2));
+            // o placar fica igual
+            let board = (BOARD * 3.0) as usize * c.w;
+            assert_eq!(c.px[..board], plain.px[..board], "{scene:?}");
+        }
+    }
+
+    #[test]
+    fn the_chain_and_the_quake_reach_out_of_the_fighter() {
+        let mut v = Duel::new(0).view();
+        v.stage = Stage::Fight;
+        v.stage_t = 5000;
+        v.fighters[0].x = 40.0;
+        for (action, t, x, y) in [(Action::Hook, 420, 95.0, 6.0), (Action::Quake, 560, 91.0, 1.0)] {
+            v.fighters[0].action = action;
+            v.fighters[0].t = 0;
+            let mut c = Canvas::new(1, 1);
+            let l = draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+            let (px, py) = (l.arena_x + (x * 3.0) as i32, l.h - (y * 3.0) as i32);
+            assert!(!c.opaque_at(px, py), "{action:?} ainda não saiu");
+            let before = key(&v, &info(true));
+            v.fighters[0].t = t;
+            draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
+            assert!(c.opaque_at(px, py), "{action:?}");
+            assert_ne!(before, key(&v, &info(true)));
+        }
+    }
+
+    #[test]
     fn banners_for_rounds_knockouts_and_the_super() {
         let i = info(true);
         let mut v = crate::duel::Duel::with_rules(crate::duel::Rules::new(3), 0).view();
@@ -437,7 +583,7 @@ mod tests {
         let l = draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
         let before = c.px.clone();
         // a bola no meio da arena, na altura dela
-        v.shots = vec![crate::duel::ShotView { x: 100.0, dir: 1, owner: 0 }];
+        v.shots = vec![crate::duel::ShotView { kind: ShotKind::Laser, x: 100.0, y: 8.0, dir: 1, owner: 0 }];
         draw(&mut c, 3.0, &v, &info(true), &mut Blocks);
         assert!(c.opaque_at(l.arena_x + 300, l.h - 24));
         assert!(!before.iter().zip(c.px.iter()).all(|(a, b)| a == b));
