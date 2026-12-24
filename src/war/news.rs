@@ -24,9 +24,13 @@ pub enum Talk {
     Ouch,
     /// Não acertou ninguém.
     Miss,
+    /// Tirou um bom pedaço do chefe.
+    Dent,
+    /// Deu o golpe final nele.
+    Slay,
 }
 
-const TALKS: [Talk; 9] = [Talk::OwnFoot, Talk::OwnGoal, Talk::Fell, Talk::Friend, Talk::Kill, Talk::Many, Talk::Swim, Talk::Ouch, Talk::Miss];
+const TALKS: [Talk; 11] = [Talk::OwnFoot, Talk::OwnGoal, Talk::Fell, Talk::Friend, Talk::Kill, Talk::Many, Talk::Swim, Talk::Ouch, Talk::Miss, Talk::Dent, Talk::Slay];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct News {
@@ -60,6 +64,8 @@ impl Talk {
             Talk::Swim => &["{a} mandou {b} nadar", "{b} ganhou um banho de {a}"],
             Talk::Ouch => &["{a} acertou {b} em cheio", "Essa doeu: {a} em {b}"],
             Talk::Miss => &["{a} acertou o vento", "{a} caprichou… e errou", "Quase, {a}. Quase"],
+            Talk::Dent => &["{a} acertou o chefe em cheio", "Essa o chefe sentiu. Boa, {a}!", "{a} arrancou um pedaço dele"],
+            Talk::Slay => &["{a} deu o golpe final!", "Foi {a} quem derrubou o bicho"],
         }
     }
 
@@ -74,6 +80,8 @@ impl Talk {
             Talk::Swim => (true, &["boa natação!", "a água tá boa?"]),
             Talk::Ouch => (false, &["isso doeu…", "vai ter volta!"]),
             Talk::Miss => (true, &["foi o vento", "tava só testando", "a mira tá torta!"]),
+            Talk::Dent => (true, &["toma essa!", "nem é tão grande", "dessa ele lembra"]),
+            Talk::Slay => (true, &["caiu!", "quem é o próximo?"]),
         }
     }
 }
@@ -116,6 +124,8 @@ pub(super) struct Tally {
     /// Usou alguma arma que machuca.
     pub(super) fired: bool,
     pub(super) told: bool,
+    /// A vida do chefe.
+    boss: i32,
 }
 
 impl Tally {
@@ -127,7 +137,7 @@ impl Tally {
     }
 
     pub(super) fn start(war: &War) -> Tally {
-        Tally { before: war.fighters.iter().map(|f| (f.hp, f.alive)).collect(), ..Tally::default() }
+        Tally { before: war.fighters.iter().map(|f| (f.hp, f.alive)).collect(), boss: war.boss.as_ref().map_or(0, |b| b.hp), ..Tally::default() }
     }
 }
 
@@ -142,8 +152,13 @@ impl War {
         let ids = |foes: bool| (0..fighters.len()).filter(move |&i| i != me && war.rival(team, fighters[i].team) == foes);
         let hardest = |foes: bool| ids(foes).filter(|&i| lost(i) > 0).max_by_key(|&i| lost(i));
         let dead: Vec<usize> = ids(true).filter(|&i| died(i)).collect();
+        // (o que o chefe perdeu; sem ele, zero)
+        let left = self.boss.as_ref().map_or(0, |b| b.hp);
+        let dent = self.tally.boss - left;
         let (talk, foe) = if died(me) {
             (if wet(me) { Talk::Fell } else { Talk::OwnGoal }, me)
+        } else if dent > 0 && left == 0 {
+            (Talk::Slay, me)
         } else if dead.len() > 1 {
             (Talk::Many, dead[0])
         } else if let Some(&i) = dead.first() {
@@ -155,7 +170,8 @@ impl War {
         } else {
             match hardest(true) {
                 Some(i) if lost(i) >= BIG => (Talk::Ouch, i),
-                None if self.tally.fired => (Talk::Miss, me),
+                None if dent >= BIG => (Talk::Dent, me),
+                None if self.tally.fired && dent <= 0 => (Talk::Miss, me),
                 _ => return None,
             }
         };

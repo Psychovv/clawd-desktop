@@ -1,7 +1,7 @@
 //! O gravador: guarda como cada vez começou e o que foi apertado (ou o que chegou pela rede), para
 //! repetir o melhor lance no fim, e soma os números do resumo.
 
-use super::{Fx, Input, Phase, War, Weapon, STEP_MS};
+use super::{Fighter, Fx, Input, Phase, War, Weapon, STEP_MS};
 
 /// Quanto aparece antes do tiro e depois do último estrago (ms do jogo).
 const BEFORE_MS: u64 = 1300;
@@ -67,6 +67,8 @@ pub struct Reel {
     /// O mapa começou a aprontar: o que vem agora não é obra de quem jogou.
     wild: bool,
     settled: bool,
+    /// Como estavam todos quando o chefe começou a parte dele: dali em diante, a culpa é dele.
+    cut: Option<(Vec<Fighter>, i32)>,
     seen: u64,
     best: Option<Take>,
     pub stats: Stats,
@@ -106,6 +108,9 @@ impl Reel {
                 t.last = at;
             }
             self.wild |= self.settled && war.phase == Phase::Flying;
+            if war.boss_busy() && self.cut.is_none() {
+                self.cut = Some((war.fighters.clone(), war.boss.as_ref().map_or(0, |b| b.hp)));
+            }
             self.settled |= matches!(war.phase, Phase::Settle { .. });
             let loud = |fx: Fx| matches!(fx, Fx::Boom { .. } | Fx::Damage(_) | Fx::Splash);
             if self.weapon.is_some() && !self.wild && war.effects.iter().any(|e| e.at > self.seen && loud(e.fx)) {
@@ -118,7 +123,7 @@ impl Reel {
         }
         if !over && war.turn != self.turn {
             self.turn = war.turn;
-            (self.weapon, self.wild, self.settled) = (None, false, false);
+            (self.weapon, self.wild, self.settled, self.cut) = (None, false, false, None);
             self.now = Some(Take { start: war.clone(), frames: Vec::new(), shot: 0, last: 0 });
         }
     }
@@ -129,18 +134,23 @@ impl Reel {
         let who = if self.weapon.is_some() { self.who } else { take.start.active };
         let team = take.start.acting().team;
         let mut feat = Feat { who, weapon: self.weapon.unwrap_or(Weapon::Bazooka), dealt: 0, own: 0, kills: 0 };
-        for (a, b) in take.start.fighters.iter().zip(&war.fighters).filter(|(a, _)| a.alive) {
+        let now = self.cut.take().unwrap_or_else(|| (war.fighters.clone(), war.boss.as_ref().map_or(0, |b| b.hp)));
+        for (a, b) in take.start.fighters.iter().zip(&now.0).filter(|(a, _)| a.alive) {
             // a maré levou quem estava parado: não é obra de ninguém
             if !b.alive && a.y >= war.world.sea - 4.0 && (a.x - b.x).abs() < 1.0 {
                 continue;
             }
             let lost = (a.hp - b.hp).max(0);
-            if a.team == team {
+            if a.team == team || war.boss.is_some() {
                 feat.own += lost;
             } else {
                 feat.dealt += lost;
                 feat.kills += i32::from(!b.alive);
             }
+        }
+        if let Some(b) = &take.start.boss {
+            feat.dealt = (b.hp - now.1).max(0);
+            feat.kills = i32::from(b.hp > 0 && now.1 == 0);
         }
         let s = &mut self.stats;
         s.dealt[team] += feat.dealt;
@@ -274,6 +284,44 @@ mod tests {
                 if !after.is_empty() && best.kills == 0 {
                     assert_eq!(before - end, best.dealt);
                 }
+            }
+        }
+    }
+
+    /// Contra o chefe, o dano é o que ele perdeu, igual dos dois lados; o que ele faz não vira culpa de ninguém, e o
+    /// melhor lance passa de novo igual.
+    #[test]
+    fn the_boss_counts_as_the_target() {
+        use crate::war::{Kind, Rules};
+        for kind in [Kind::Cobra, Kind::Giant] {
+            let make = || War::with_boss(kind, Level::Easy, 5, Rules::default());
+            let (mut host, mut guest) = (make(), make());
+            let (mut a, mut b) = (Reel::default(), Reel::default());
+            let mut bot = Bot::new(Level::Normal, 5);
+            while !matches!(host.phase, Phase::Over { .. }) {
+                for _ in 0..2 {
+                    let input = bot.input(&host);
+                    a.keys(&host, input);
+                    host.step(input);
+                }
+                let text = crate::warnet::state_json(&host, guest.holes.len()).to_string();
+                crate::warnet::apply(&mut guest, &serde_json::from_str(&text).unwrap()).unwrap();
+                b.state(&guest, text);
+            }
+            a.look(&host);
+            b.look(&guest);
+            assert_eq!(a.stats, b.stats);
+            let foe = host.boss.as_ref().unwrap();
+            let dealt: i32 = a.stats.dealt.iter().sum();
+            assert!(dealt <= foe.full - foe.hp && dealt * 10 >= (foe.full - foe.hp) * 8, "{kind:?}: {:?} de {}", a.stats, foe.full - foe.hp);
+            assert_eq!(a.stats.kills.iter().sum::<i32>(), i32::from(host.won(0)));
+            let best = a.stats.best.unwrap();
+            for reel in [&a, &b] {
+                let mut play = reel.play().unwrap();
+                let hp = play.war.boss.as_ref().unwrap().hp;
+                play.whole();
+                let lost = hp - play.war.boss.as_ref().unwrap().hp;
+                assert!(lost > 0 && lost <= best.dealt + 20, "{kind:?}: {lost} de {best:?}");
             }
         }
     }
