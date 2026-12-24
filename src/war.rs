@@ -17,6 +17,8 @@ mod bot;
 mod breath;
 pub mod daily;
 mod gadgets;
+#[cfg(test)]
+mod golden;
 mod guns;
 mod idol;
 mod moves;
