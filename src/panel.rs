@@ -200,6 +200,9 @@ pub enum Act {
     NetFix,
     NetCopy,
     NetBack,
+    /// Copiar ou apagar o registro de erro.
+    CrashCopy,
+    CrashClear,
 }
 
 /// Posição do mapa do dia na aba Guerra (depois do sorteado e dos mapas).
@@ -348,6 +351,8 @@ pub struct State {
     pub focus: Option<(bool, u64)>,
     /// Resumo do dia dos agentes ("" sem nada ainda).
     pub agent_line: String,
+    /// Quando e onde ele fechou sozinho (`None` sem registro de erro).
+    pub crash_line: Option<String>,
 }
 
 impl State {
@@ -1283,7 +1288,8 @@ fn checks<T: TextRaster>(cx: &mut Ctx<T>, y: f32, list: &[Check]) {
 
 fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let rh = 68.0;
-    let ys = cx.card(TOP, &[rh; 4]);
+    let rows = 4 + usize::from(st.crash_line.is_some());
+    let ys = cx.card(TOP, &vec![rh; rows]);
 
     let (wc, wd) = (cx.button_w("Conectar"), cx.button_w("Desconectar"));
     cx.label(ys[0], rh, "Agentes de IA", "Claude Code, Cursor e Codex (Windows e WSL).", cx.cw - wc - wd - 64.0);
@@ -1311,7 +1317,15 @@ fn system<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     cx.label(ys[3], rh, "Fechar o Clawd", "Sai do app (ele volta quando você abrir de novo).", cx.cw - w - 60.0);
     cx.button(CX + cx.cw - 18.0 - w, ys[3] + (rh - 32.0) / 2.0, "Fechar", Look::Danger, Act::Quit, true);
 
-    let mut y = TOP + 4.0 * rh + 24.0;
+    if let Some(line) = &st.crash_line {
+        let (wc, wl) = (cx.button_w("Copiar"), cx.button_w("Limpar"));
+        cx.label(ys[4], rh, "O Clawd fechou sozinho", line, cx.cw - wc - wl - 64.0);
+        let (bx, by) = (CX + cx.cw - 18.0 - wl, ys[4] + (rh - 32.0) / 2.0);
+        cx.button(bx, by, "Limpar", Look::Secondary, Act::CrashClear, true);
+        cx.button(bx - 8.0 - wc, by, "Copiar", Look::Secondary, Act::CrashCopy, true);
+    }
+
+    let mut y = TOP + rows as f32 * rh + 24.0;
     if !st.agent_line.is_empty() {
         cx.write(&st.agent_line, CX + 2.0, y, 13.0, TEXT, false, Some(cx.cw));
         y += 30.0;
@@ -1425,6 +1439,7 @@ mod tests {
             ],
             achieved: vec!["carinho".into(), "duelo".into()],
             agent_line: "Resumo do dia: o agente trabalhou 2h10".into(),
+            crash_line: Some("24/12 às 14:32 · src/sim.rs:120".into()),
             record: Record { wins: 12, losses: 4, practice_wins: 6, streak: 2, best_streak: 5, juggle_best: 0, titles: 0, ..Record::default() },
             seasons: true,
             season_now: "Natal",
@@ -1624,6 +1639,16 @@ mod tests {
         let failed = State { net_error: Some(check(Level::Error, "E01")), ..off.clone() };
         let ui = Ui { tab: Tab::Online, hover: None, t: 0 };
         assert_ne!(render(&off, &ui, 1.0).0.fingerprint(), render(&failed, &ui, 1.0).0.fingerprint());
+    }
+
+    #[test]
+    fn the_crash_row_only_shows_with_a_record() {
+        let draws = |st: &State| render(st, &Ui { tab: Tab::System, hover: None, t: 0 }, 1.0);
+        let has = |st: &State, a: Act| draws(st).1.iter().any(|h| h.act == a);
+        let (st, clean) = (busy_state(), State { crash_line: None, ..busy_state() });
+        assert!(has(&st, Act::CrashCopy) && has(&st, Act::CrashClear));
+        assert!(!has(&clean, Act::CrashCopy) && !has(&clean, Act::CrashClear));
+        assert_ne!(draws(&st).0.fingerprint(), draws(&clean).0.fingerprint());
     }
 
     #[test]

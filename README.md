@@ -78,7 +78,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Online** → Conexão | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Online** → Equipe | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
 | **Lembretes** | ponto e card, água e alongar, reuniões do Teams (com as próximas reuniões) e o modo foco (pomodoro) |
-| **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente |
+| **Sistema** | conectar e desconectar os agentes, iniciar com o Windows, atualização, fechar o Clawd e o resumo do dia do agente. Se ele fechou sozinho, também o registro de erro |
 
 ![O painel do Clawd, aba Aparência: prévia do Clawd, bichinho, cor, tamanho e as skins](docs/painel-aparencia.png)
 
@@ -740,6 +740,18 @@ Uma vez por dia ele também confere sozinho e só avisa ("tem versão nova!"). N
 Antes de trocar, confere o SHA-256 do arquivo com o que o GitHub informa; se não bater, não instala.
 Funciona a partir da versão 1.4.
 
+## Fechou sozinho?
+
+Se o Clawd cair por um erro dele, fica um registro pequeno em `%LOCALAPPDATA%\Clawd\erro.txt`. Quando você
+abrir de novo, ele conta (uma vez só, e no modo silencioso não fala nada) e a aba **Sistema** mostra quando e onde
+foi, com **Copiar**, para mandar para quem mexe no código, e **Limpar**. Sem erro nenhum, nada disso aparece.
+
+O registro tem a data, a versão, a parte do código em que parou e o tipo do erro. **Não leva nada seu**: a
+mensagem do erro só entra quando é um texto fixo do programa ou só tem números; nome de janela, recado, nome de
+arquivo ou qualquer valor que estivesse na mão dele fica de fora. O arquivo não passa de 8 KB, e nada é enviado
+para lugar nenhum. Se o Windows ou outro programa encerrar o Clawd à força, ou se a pilha acabar, pode não ficar
+registro.
+
 ## Compilar
 
 Precisa de Rust (stable).
@@ -797,8 +809,9 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |
 | `src/inbox.rs` | Caixa de entrada dos eventos e o modo gancho |
 | `src/store.rs` | Lê e grava arquivos sem perder o que já existe (o `config.json`) |
+| `src/crash.rs` | O registro de erro: o que entra nele (e o que não pode entrar), o limite de tamanho e o texto do **Copiar** |
 | `src/setup.rs` | Edita os arquivos de configuração dos agentes |
-| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, o teclado e o som (`feel.rs`), WSL |
+| `src/win/` | Janela, bandeja, menu rápido, a janela do painel, as janelinhas dos brinquedos, monitores, janelas abertas, o teclado e o som (`feel.rs`), WSL e quem percebe uma queda (`crash_win.rs`) |
 
 ## Licença
 

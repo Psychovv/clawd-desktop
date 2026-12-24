@@ -92,6 +92,8 @@ pub struct Config {
     pub daily_day: u32,
     /// Resumo do dia dos agentes (`summary::Day::save`).
     pub agent_day: String,
+    /// A última queda que ele já contou (`crash::Log::id`).
+    pub crash_seen: String,
 }
 
 /// `Config::war_size` quando o tamanho é o de `Config::war_view`.
@@ -177,6 +179,7 @@ impl Config {
             daily: v["war"]["daily"].as_u64().filter(|_| v["war"]["v"] == crate::net::WAR_VERSION).unwrap_or(0).min(1_000_000) as u32,
             daily_day: v["war"]["daily_day"].as_u64().unwrap_or(0).min(99_999_999) as u32,
             agent_day: v["agent_day"].as_str().unwrap_or("").to_string(),
+            crash_seen: v["crash_seen"].as_str().unwrap_or("").to_string(),
             collection: {
                 let mut c = [0u32; 10];
                 for (i, n) in c.iter_mut().enumerate() {
@@ -204,6 +207,7 @@ impl Config {
         let mut v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best, "castle": self.castle, "castle_level": self.castle_level, "castle_day": self.castle_day, "troll": self.troll, "sounds": self.sounds, "counts": self.counts, "achieved": self.achieved, "agent_day": self.agent_day, "war_map": self.war_map, "war_size": self.war_size, "war_volume": self.war_volume, "war": war });
         v["war_maps"] = json!(crate::warmap::MAPS.len());
         v["panel"] = json!(self.panel_size.map(|(w, h)| [w, h]));
+        v["crash_seen"] = json!(self.crash_seen);
         let _ = crate::store::replace(&Self::path(), serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 }

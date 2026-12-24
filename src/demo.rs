@@ -631,10 +631,12 @@ fn panel_preview() {
         });
         State { net_test: Some(panel::NetTest { busy: false, can_fix: can_fix(&checks), checks }), ..st.clone() }
     };
+    // e a Sistema, com um registro de erro guardado
+    let crashed = State { crash_line: Some("24/12 às 14:32 · src/win/app/guerra.rs:1204".into()), ..st.clone() };
     let rules = State { war_page: 1, ..st.clone() };
     let desk = State { war_map: panel::WAR_DESK, ..st.clone() };
     let daily = State { war_map: panel::WAR_DAILY, ..st.clone() };
-    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily)]) {
+    for (tab, name, st) in TABS.iter().map(|t| (*t, t.name(), &st)).chain([(Tab::Online, "Teste", &testing), (Tab::System, "Registro", &crashed), (Tab::War, "Regras", &rules), (Tab::War, "Sua tela", &desk), (Tab::War, "Mapa do dia", &daily)]) {
         let ui = Ui { tab, hover: hover.iter().find(|(t, _)| *t == tab).and_then(|x| x.1), t: 2100 };
         // na Guerra, a partida do cartaz corre um pouco antes da foto (`CLAWD_PANEL_WAIT` quadros)
         let wait = std::env::var("CLAWD_PANEL_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(150);

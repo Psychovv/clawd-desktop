@@ -49,6 +49,7 @@ use crate::behavior::{self, Action};
 use crate::canvas::Canvas;
 use crate::net::{self, Event, Flight, Kind, Lan, Side};
 use crate::netcheck::{self, Check};
+use crate::crash;
 use crate::render::{self, Placed};
 use crate::rng::Rng;
 use crate::update::{self, Release};
@@ -573,6 +574,8 @@ struct App {
     juggles: u32,
     /// Quando conferiu as conquistas pela última vez.
     medals_at: u64,
+    /// O registro de erro que estava guardado quando ele abriu.
+    crash: Option<crash::Log>,
 }
 
 /// Assistindo ao duelo de um colega: o ringue e os dois lutadores, tudo vindo da rede.
@@ -861,6 +864,7 @@ pub fn run() {
             sfx: None,
             juggles: 0,
             medals_at: 0,
+            crash: crash::Log::read(&crash::path()),
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -873,6 +877,8 @@ pub fn run() {
             if updated {
                 let now = a.now();
                 a.home.sim.say(&format!("atualizei! versão {}", update::VERSION), now);
+            } else {
+                a.tell_crash();
             }
             a.set_timer(33);
             a.tick();
@@ -1370,6 +1376,15 @@ impl App {
             self.cfg.save();
             self.home.sim.say(&line, now);
         }
+    }
+
+    /// Caiu da última vez: conta numa fala, uma vez só (no silencioso, fica só na aba Sistema).
+    fn tell_crash(&mut self) {
+        let Some(id) = self.crash.as_ref().map(|c| c.id().to_string()).filter(|id| *id != self.cfg.crash_seen) else { return };
+        self.cfg.crash_seen = id;
+        self.cfg.save();
+        let now = self.now();
+        self.home.sim.chat("opa, fechei sozinho da última vez… (painel → Sistema)", now);
     }
 
     fn agent_line(&self) -> String {
@@ -3542,6 +3557,7 @@ impl App {
             achieved: self.cfg.achieved.clone(),
             focus: self.focus.map(|(work, until)| (work, until.saturating_sub(self.now()).div_ceil(1000))),
             agent_line: self.agent_line(),
+            crash_line: self.crash.as_ref().map(crash::Log::line),
             best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }
@@ -4437,14 +4453,17 @@ fn panel_act(act: Act) {
         Act::NetBack => {
             with_app(|a| a.net_test = None);
         }
-        Act::NetCopy => {
-            if let Some(text) = with_app(|a| a.net_report.clone()) {
-                let ok = lan_win::copy_text(&text);
-                with_app(|a| {
+        Act::NetCopy => copy_report(with_app(|a| a.net_report.clone())),
+        Act::CrashCopy => copy_report(with_app(|a| a.crash.as_ref().map(crash::Log::report)).flatten()),
+        Act::CrashClear => {
+            let gone = std::fs::remove_file(crash::path());
+            with_app(|a| match gone {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     let now = a.now();
-                    a.home.sim.say(if ok { "copiei o relatório!" } else { "não consegui copiar…" }, now);
-                });
-            }
+                    a.home.sim.say("não consegui apagar o registro…", now);
+                }
+                _ => a.crash = None,
+            });
         }
         Act::NetFix => {
             let text = "Liberar o Clawd no firewall do Windows?\n\n\
@@ -4487,6 +4506,16 @@ fn panel_act(act: Act) {
         }
     }
     with_app(|a| a.redraw_panel(true));
+}
+
+/// Botão "Copiar" de um relatório.
+fn copy_report(text: Option<String>) {
+    let Some(text) = text else { return };
+    let ok = lan_win::copy_text(&text);
+    with_app(|a| {
+        let now = a.now();
+        a.home.sim.say(if ok { "copiei o relatório!" } else { "não consegui copiar…" }, now);
+    });
 }
 
 /// Leva a janela para `rc`. Só fora do `with_app`: mexer nela chama a gente de novo.
