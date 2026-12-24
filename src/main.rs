@@ -19,6 +19,7 @@ mod duel;
 mod field;
 mod geom;
 mod inbox;
+mod invasion;
 mod life;
 mod memory;
 mod net;

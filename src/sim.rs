@@ -710,6 +710,8 @@ pub struct Sim {
     seek_host: bool,
     /// Janelas de agente que ele já viu, para notar quando abre uma nova.
     known_hosts: Vec<u64>,
+    /// Um lembrete está no balão (até quando).
+    calling_until: u64,
     now: u64,
 }
 
@@ -812,6 +814,7 @@ impl Sim {
             host_try_at: 0,
             seek_host: false,
             known_hosts: Vec::new(),
+            calling_until: 0,
             now,
         };
         sim.x = (work.left + (work.width() - sim.size().0) * (0.2 + 0.6 * sim.rng.next())).round();
@@ -1347,9 +1350,16 @@ impl Sim {
     /// Lembrete fazendo a animação que combina (tomando água, se espreguiçando).
     pub fn remind_doing(&mut self, text: &str, action: Action, now: u64) {
         self.note(text, now);
+        self.calling_until = now + NOTE_MS;
         if !self.busy() {
             self.start(action, now);
         }
+    }
+
+    /// Chamando você agora: um lembrete no balão, ou um agente esperando (mesmo com ele sem reagir
+    /// aos agentes).
+    pub fn calling(&self, now: u64) -> bool {
+        (now < self.calling_until && self.bubble.is_some()) || matches!(self.board.mood(), Mood::NeedsYou { .. })
     }
 
     /// Fala por conta própria (o silencioso cala isto).
@@ -1733,6 +1743,24 @@ impl Sim {
         };
         self.leap_arc(d, (x, target.map_or(work.bottom, |(_, r)| r.top)), target, now);
         true
+    }
+
+    /// Salta passando por `(x, pés)` lá no alto e cai do outro lado, no mesmo chão (invasão).
+    pub fn leap_over(&mut self, d: &impl Desktop, x: f32, feet: f32, now: u64) {
+        let (min_x, max_x, _) = self.bounds(d);
+        let to = clamp(self.x + 2.0 * (x - self.center()), min_x, max_x);
+        let lift = (self.feet - feet).max(12.0 * self.scale);
+        let target = if let Place::Perch { id, rect } = self.place { Some((id, rect)) } else { None };
+        self.then = None;
+        self.facing = if x >= self.center() { 1 } else { -1 };
+        self.leap = Some(Leap { from: (self.x, self.feet), to: (to, self.feet), start: now, dur: clamp(420.0 + lift, 480.0, 900.0), lift, target });
+        self.place = Place::Ground;
+        self.start(Action::Leap, now);
+    }
+
+    /// Há quanto tempo (ms) ele está na ação de agora.
+    pub fn action_age(&self, now: u64) -> u64 {
+        now.saturating_sub(self.started)
     }
 
     /// Parado (não está andando, pulando nem voando): pronto para o próximo passo da batalha.

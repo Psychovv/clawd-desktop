@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod guerra;
+mod invasao;
 
 use guerra::{war_invite_dialog, WarDrag, WarRun};
 
@@ -104,6 +105,8 @@ mod cmd {
     pub const WAR_QUIT: usize = 93;
     /// O mapa do dia.
     pub const WAR_DAILY: usize = 94;
+    /// Encerrar a invasão que está rolando.
+    pub const INVASION: usize = 95;
     pub const SKIN: usize = 200; // 200 + posição da skin (0 = nenhuma)
     pub const COLOR: usize = 50; // 50 + posição da cor
     pub const KIND: usize = 70; // 70 + posição do bichinho
@@ -576,6 +579,8 @@ struct App {
     medals_at: u64,
     /// O registro de erro que estava guardado quando ele abriu.
     crash: Option<crash::Log>,
+    /// A invasão, quando tem uma, e a hora da próxima de surpresa.
+    invasion: invasao::Invasions,
 }
 
 /// Assistindo ao duelo de um colega: o ringue e os dois lutadores, tudo vindo da rede.
@@ -865,6 +870,7 @@ pub fn run() {
             juggles: 0,
             medals_at: 0,
             crash: crash::Log::read(&crash::path()),
+            invasion: invasao::Invasions::default(),
         };
         APP.with(|c| *c.borrow_mut() = Some(app));
         panel_win::dark_menus(tray);
@@ -1293,6 +1299,7 @@ impl App {
             focus: c[count::FOCUS],
             war_practice: r.war_practice,
             war_wins: r.war_wins,
+            invasion_best: self.cfg.invasion_best,
         }
     }
 
@@ -1471,6 +1478,7 @@ impl App {
             .chain(duel.into_iter().flatten())
             .chain(watch.into_iter().flatten())
             .chain(self.war.as_ref().map(|w| w.win.hwnd))
+            .chain(self.invasion.hwnds())
             .collect();
     }
 
@@ -1562,6 +1570,7 @@ impl App {
             }
         }
         if !visible {
+            self.drop_invasion(now);
             // escondido (pausa, tela cheia): visitantes não ficam presos aqui, voltam para casa
             if !self.guests.is_empty() {
                 for guest in std::mem::take(&mut self.guests) {
@@ -1634,6 +1643,7 @@ impl App {
         self.run_tower(now);
         self.run_duel(now);
         self.run_watch(now);
+        self.run_invasion(now);
 
         // física entre eles: trombadas, quique na cabeça, não ficar um dentro do outro
         // e prestam atenção um no outro: carona, colo, desvio, pula-sela, olhar, tirar satisfação
@@ -1694,7 +1704,7 @@ impl App {
         let mut ms = std::iter::once(&self.home).chain(self.guests.iter()).map(Body::timer_ms).min().unwrap_or(40);
         if self.war.is_some() {
             ms = field::FAST_MS as u32;
-        } else if self.watch.is_some() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
+        } else if self.watch.is_some() || self.invasion.busy() || self.toys.iter().any(|t| t.toy.dragging() || !t.toy.resting) {
             ms = 16;
         }
         self.set_timer(ms);
@@ -1703,6 +1713,9 @@ impl App {
     fn mouse_down(&mut self, hwnd: HWND, x: i32, y: i32) {
         let now = self.now();
         let c = self.desk.cursor();
+        if self.invasion_click(hwnd, now) {
+            return;
+        }
         if let Some(t) = self.toys.iter_mut().find(|t| t.hwnd == hwnd) {
             t.toy.grab(c);
             unsafe {
@@ -2417,6 +2430,7 @@ impl App {
         }
         self.fight_wait = None;
         self.end_play(now);
+        self.drop_invasion(now);
         unsafe {
             if GetCapture() == self.home.hwnd {
                 ReleaseCapture();
@@ -2729,7 +2743,7 @@ impl App {
 
     /// "Visitar colegas sozinho": de vez em quando, se estiver tranquilo, vai ver alguém.
     fn auto_visit(&mut self, now: u64) {
-        if !self.cfg.auto_visit || !self.home.sim.online || self.trip.is_some() {
+        if !self.cfg.auto_visit || !self.home.sim.online || self.trip.is_some() || self.invasion.busy() {
             return;
         }
         if self.next_auto == 0 {
@@ -3445,6 +3459,7 @@ impl App {
             cmd::WAR_HARD => self.start_war(war::Level::Hard),
             cmd::WAR_DAILY => self.start_daily(),
             cmd::WAR_QUIT => self.quit_war(Some("saí da guerra"), now),
+            cmd::INVASION => self.toggle_invasion(),
             cmd::PRACTICE => self.practice(1),
             cmd::PRACTICE3 => self.practice(3),
             cmd::PRACTICE5 => self.practice(5),
@@ -3557,6 +3572,10 @@ impl App {
             focus: self.focus.map(|(work, until)| (work, until.saturating_sub(self.now()).div_ceil(1000))),
             agent_line: self.agent_line(),
             crash_line: self.crash.as_ref().map(crash::Log::line),
+            invasions: self.cfg.invasions,
+            invading: self.invasion.on(),
+            invasion_no: self.invasion_no(),
+            invasion_best: self.cfg.invasion_best,
             best_friend: self.memory.best_friend().map(|f| f.name.clone()).unwrap_or_default(),
         }
     }
@@ -4105,6 +4124,7 @@ fn show_menu() {
         fighting: bool,
         dueling: bool,
         warring: bool,
+        invading: bool,
         duel_blocked: bool,
         people: Vec<Person>,
     }
@@ -4119,6 +4139,7 @@ fn show_menu() {
         fighting: a.fight.is_some(),
         dueling: a.duel.is_some(),
         warring: a.war.is_some(),
+        invading: a.invasion.on(),
         duel_blocked: a.duel_busy().is_some() || a.duel_out.is_some() || a.war_out.is_some(),
         people: a.people(),
     }) else {
@@ -4137,6 +4158,9 @@ fn show_menu() {
         SetMenuDefaultItem(menu, cmd::PANEL as u32, 0);
         item(menu, MF_STRING | check(st.paused), cmd::PAUSE, "Pausar");
         item(menu, MF_STRING, cmd::COOKIE, "Dar biscoito 🍪");
+        if st.invading {
+            item(menu, MF_STRING, cmd::INVASION, "Parar a invasão 👾");
+        }
         if st.dueling {
             item(menu, MF_STRING, cmd::DUEL_QUIT, "Sair do duelo (Esc)");
         } else {
@@ -4392,6 +4416,9 @@ fn panel_act(act: Act) {
                     }
                 });
             }
+            Switch::Invasions => {
+                with_app(|a| a.toggle_surprise());
+            }
             Switch::Troll => {
                 with_app(|a| {
                     a.cfg.troll = !a.cfg.troll;
@@ -4443,6 +4470,7 @@ fn panel_act(act: Act) {
             with_app(|a| a.invite_war(id));
         }
         Act::Cookie => run_command(cmd::COOKIE),
+        Act::Invasion => run_command(cmd::INVASION),
         Act::Hoop => run_command(cmd::HOOP),
         Act::Name => ask_name(),
         Act::AddIp => ask_ip(),

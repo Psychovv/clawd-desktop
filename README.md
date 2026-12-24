@@ -62,7 +62,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
   alta, cabe mais coisa. **Clique duplo** em cima enche o monitor, e arrastar a janela cheia volta ao
   tamanho de antes. Ela nunca passa da tela, e o tamanho fica guardado.
 - **Botão direito** no ícone ou no Clawd: o **menu rápido**, só com o que se usa toda hora: abrir o
-  painel, pausar, treinar luta, **Guerra de Clawds**, **Colegas** (com o modo online ligado), chamar o Clawd de volta (quando
+  painel, pausar, **parar a invasão** (quando tem uma), treinar luta, **Guerra de Clawds**, **Colegas** (com o modo online ligado), chamar o Clawd de volta (quando
   ele está fora), atualizar (quando tem versão nova) e sair. No Windows 10 (versão 1903 em diante) e no
   11 o menu também fica escuro.
 
@@ -70,9 +70,9 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | --- | --- |
 | **Clawd** → Aparência | bichinho (Clawd ou gatinho), cor, tamanho (até o **Troll**, gigante) e as skins, com o Clawd se mexendo na prévia |
 | **Clawd** → Comportamento | pausar, ficar parado, pular entre monitores, silencioso, chicote, reagir aos agentes, sons |
-| **Diversão** → Brincar | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete e os recordes |
+| **Diversão** → Brincar | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete, a **invasão** (começar uma e as de surpresa) e os recordes |
 | **Diversão** → Coleção | as coisinhas que ele achou pela tela |
-| **Diversão** → Conquistas | as 21 medalhas, ganhas e por ganhar |
+| **Diversão** → Conquistas | as 23 medalhas, ganhas e por ganhar |
 | **Jogar** → Duelo | um cartaz com uma luta rolando, o treino contra o robô, o placar, os colegas, o ranking, o torneio e as teclas |
 | **Jogar** → Guerra | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Online** → Conexão | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
@@ -218,17 +218,43 @@ tampa um pedaço), nunca em reunião nem com app em tela cheia, nem com botão d
 **Clicar nele desfaz tudo**: as janelas minimizadas voltam e as empurradas voltam para o lugar
 (desligar o modo troll também desfaz).
 
+### Invasão 👾
+
+Umas criaturinhas sobem pelas janelas e o Clawd luta com elas. **Clique nelas para ajudar.** Para chamar uma, painel, aba
+**Diversão**, botão **Começar**. A chave **Invasões de surpresa** (**desligada por padrão**) sorteia uma a cada 1 ou 2 horas.
+
+![Uma invasão: uma gosma escala a janela, um mascarado foge com uma coisinha da coleção e o Rei Grude cai pulando](docs/invasao.gif)
+
+| Quem | O que faz |
+| --- | --- |
+| **Grude** | gosma de um olho só: escala a lateral das janelas e pula lá de cima |
+| **Zunzum** | morceguinho: ronda no alto e dá um rasante. Se erra, fica tonto pertinho do chão |
+| **Corisco** | atravessa a barra de tarefas correndo e atropela. Na freada fica sem fôlego: é a hora de bater |
+| **Gatuno** | mascarado: pega um biscoito da tela ou uma coisinha da coleção e foge. **Sempre devolve**, mesmo escapando |
+| **Rei Grude** 👑 | o chefe, a cada 3 ondas, com barra de vida. Marca no chão onde vai cair com o pisão e incha antes de cuspir gosma. Com metade da vida fica bravo e chama ajuda |
+
+- O Clawd se vira sozinho: corre, pula nas janelas, soca, dá voadora, solta laser e desvia. Você também pode **arremessar ele** em
+  cima delas. Ele não morre: se apanhar muito, cai tonto e elas vão embora rindo.
+- Dura de 1 a 2 minutos, em ondas curtas. O **recorde de ondas** fica no painel.
+- **Para acabar antes**: o botão vira **Parar**, e o menu rápido ganha **Parar a invasão**.
+- **Não atrapalha**: não mexe em janela nenhuma, não rouba o foco nem as teclas, e o clique só vale em cima do corpo delas.
+  Enquanto você digita, ninguém novo aparece.
+- **Não começa** (e, se já começou, **some na hora**) em reunião, com app em tela cheia, no modo foco, no silencioso, pausado, com
+  **Ficar parado**, em duelo, guerra ou torneio, com convite esperando, com lembrete chamando, com um agente esperando você ou
+  com o Clawd fora de casa. O painel diz o motivo.
+
 ### Conquistas 🏅
 
-Vinte e uma medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
+Vinte e três medalhas pelas coisas que vocês fazem juntos: primeiro carinho, 100 carinhos, arremessar 10
 vezes, 10 recados, 10 visitas, 20 biscoitos, primeiro duelo, 50 vitórias, 15 embaixadinhas, 5 cestas
-seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros, guerras vencidas…
+seguidas, coleção completa, castelinho pronto, campeão de torneio, melhores amigos, 10 pomodoros, guerras vencidas,
+derrubar o Rei Grude, 9 ondas numa invasão…
 Quando ganha uma, ele avisa ("🏅 conquista: 🚀 Lá vai ele!"). Veja todas no painel, aba **Diversão → Conquistas**.
 
 ### Sons 🔊
 
 **Desligados por padrão** (painel, aba **Clawd → Comportamento**). Ligados, tocam barulhinhos curtos: cada
-toque da embaixadinha (mais agudo a cada toque), cesta, golpe no duelo e recorde batido. Os sons são
+toque da embaixadinha (mais agudo a cada toque), cesta, golpe no duelo e na invasão e recorde batido. Os sons são
 gerados pelo próprio Clawd, sem arquivos.
 
 ### Modo foco 🍅
@@ -780,10 +806,13 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/sim.rs` | O Clawd no desktop: chão, janelas, arrastar, reações aos agentes e a física entre os Clawds |
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre Clawds: pega-pega, pedra-papel-tesoura, pula-sela, bolinha, embaixadinha em dupla, esconde-esconde, cabo de guerra, corrida, siga o mestre, conversinha, presente e a torre de três |
-| `src/demo.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
+| `src/demo.rs`, `src/demo/invasao.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
 | `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
 | `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
 | `src/toys.rs` | Brinquedos soltos pela tela: o biscoito, a cesta, as coisinhas da coleção, a bola, o castelinho e o passarinho (física, desenho e o que ele faz com eles) |
+| `src/invasion.rs` | A invasão: as ondas, o que foi roubado e devolvido, e o fim |
+| `src/invasion/` | As criaturas (`critter`), o chefe (`king`), como o Clawd luta com elas (`hero`), o desenho (`draw`), quando pode ter uma (`when`) e os testes (`tests`) |
+| `src/win/app/invasao.rs` | A invasão dentro do app: as janelinhas, os cliques, o biscoito que some e volta e o recorde |
 | `src/senses.rs` | O que ele percebe: teclas por segundo, volume e batida da música, vídeo, reunião e o comentário do arquivo |
 | `src/memory.rs` | De quem ele lembra: carinhos, arremessos, visitas, saudade e o melhor amigo |
 | `src/season.rs` | Datas comemorativas: Páscoa e Carnaval de cada ano, o enfeite e a frase do dia |

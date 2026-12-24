@@ -25,6 +25,8 @@ pub struct Stats {
     /// Guerras ganhas do computador e de colegas.
     pub war_practice: u32,
     pub war_wins: u32,
+    /// Mais ondas vencidas numa invasão.
+    pub invasion_best: u32,
 }
 
 pub struct Achievement {
@@ -41,7 +43,7 @@ impl Achievement {
     }
 }
 
-pub const ALL: [Achievement; 21] = [
+pub const ALL: [Achievement; 23] = [
     Achievement { id: "carinho", emoji: "💛", name: "Primeiro carinho", about: "Fazer carinho nele", done: |s| s.pets >= 1 },
     Achievement { id: "carinho100", emoji: "🥰", name: "100 carinhos", about: "Muito amor", done: |s| s.pets >= 100 },
     Achievement { id: "arremesso", emoji: "🚀", name: "Lá vai ele!", about: "Arremessar 10 vezes", done: |s| s.throws >= 10 },
@@ -63,6 +65,8 @@ pub const ALL: [Achievement; 21] = [
     Achievement { id: "soldado", emoji: "🪖", name: "Recruta", about: "Ganhar uma guerra", done: |s| s.war_practice + s.war_wins >= 1 },
     Achievement { id: "estrategista", emoji: "🗺️", name: "Estrategista", about: "10 guerras contra o robô", done: |s| s.war_practice >= 10 },
     Achievement { id: "general", emoji: "🎖️", name: "General", about: "5 guerras contra colegas", done: |s| s.war_wins >= 5 },
+    Achievement { id: "invasao", emoji: "👾", name: "Caça-grudes", about: "Derrubar o Rei Grude", done: |s| s.invasion_best >= crate::invasion::BOSS_EVERY },
+    Achievement { id: "muralha", emoji: "🛡️", name: "Muralha", about: "9 ondas numa invasão", done: |s| s.invasion_best >= 9 },
 ];
 
 /// Conquistas novas (que ainda não estão em `have`).

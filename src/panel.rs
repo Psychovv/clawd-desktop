@@ -142,6 +142,7 @@ pub enum Switch {
     Castle,
     Troll,
     Sounds,
+    Invasions,
 }
 
 /// O que um clique faz.
@@ -203,6 +204,8 @@ pub enum Act {
     /// Copiar ou apagar o registro de erro.
     CrashCopy,
     CrashClear,
+    /// Começar uma invasão agora, ou parar a que está rolando.
+    Invasion,
 }
 
 /// Posição do mapa do dia na aba Guerra (depois do sorteado e dos mapas).
@@ -353,6 +356,11 @@ pub struct State {
     pub agent_line: String,
     /// Quando e onde ele fechou sozinho (`None` sem registro de erro).
     pub crash_line: Option<String>,
+    /// Invasões de surpresa, se tem uma rolando, por que não dá agora e o recorde de ondas.
+    pub invasions: bool,
+    pub invading: bool,
+    pub invasion_no: Option<&'static str>,
+    pub invasion_best: u32,
 }
 
 impl State {
@@ -375,6 +383,7 @@ impl State {
             Switch::Castle => self.castle,
             Switch::Troll => self.troll,
             Switch::Sounds => self.sounds,
+            Switch::Invasions => self.invasions,
         }
     }
 
@@ -1019,14 +1028,17 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         ("Castelinho", castle, Switch::Castle),
         ("Modo troll 😈", "Minimiza janela, senta no X, empurra… clique nele desfaz.".to_string(), Switch::Troll),
     ];
-    let n = rows.len();
+    // esta aba tem mais linhas que as outras: um pouquinho mais baixas
+    const ROW: f32 = 58.0;
+    let n = rows.len() + 1;
     let ys = cx.card(TOP, &vec![ROW; n]);
-    for ((title, about, sw), y) in rows.into_iter().zip(ys) {
+    for ((title, about, sw), &y) in rows.into_iter().zip(&ys) {
         cx.switch_row(y, ROW, title, &about, sw, st.on(sw));
     }
+    invasion_row(cx, st, ys[n - 1], ROW);
 
     // como ele está e os brinquedos
-    let y = TOP + n as f32 * ROW + 20.0;
+    let y = TOP + n as f32 * ROW + 16.0;
     let ys = cx.card(y, &[76.0, ROW]);
     let about = if st.personality.is_empty() { String::new() } else { format!("Jeito: {}", st.personality) };
     if !st.best_friend.is_empty() {
@@ -1059,27 +1071,52 @@ fn fun<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let hoop = if st.hoop { "Tirar a cesta" } else { "Cesta de basquete" };
     let w = cx.button_w(hoop);
     let hx = CX + cx.cw - 18.0 - w;
-    cx.button(hx, ys[1] + 14.0, hoop, Look::Secondary, Act::Hoop, true);
+    cx.button(hx, ys[1] + 13.0, hoop, Look::Secondary, Act::Hoop, true);
     let w = cx.button_w("Dar biscoito");
-    cx.button(hx - 8.0 - w, ys[1] + 14.0, "Dar biscoito", Look::Primary, Act::Cookie, true);
+    cx.button(hx - 8.0 - w, ys[1] + 13.0, "Dar biscoito", Look::Primary, Act::Cookie, true);
 
     // recordes
-    let y = y + 76.0 + ROW + 20.0;
+    let y = y + 76.0 + ROW + 16.0;
     let ys = cx.card(y, &[ROW]);
-    let third = cx.cw / 3.0;
-    cx.rect(CX + third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
-    cx.rect(CX + 2.0 * third, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
+    let part = cx.cw / 4.0;
+    for i in 1..4 {
+        cx.rect(CX + i as f32 * part, ys[0] + 12.0, 1.0, ROW - 24.0, 0.0, BORDER);
+    }
     let records = [
         ("Embaixadinhas", st.juggle_best, "seguida", "seguidas"),
         ("Em dupla", st.duo_best, "toque", "toques"),
         ("Cestas seguidas", st.hoop_best, "cesta", "cestas"),
+        ("Numa invasão", st.invasion_best, "onda", "ondas"),
     ];
     for (i, (title, best, one, many)) in records.into_iter().enumerate() {
-        let x = CX + 18.0 + i as f32 * third;
-        let value = if best == 0 { "Ainda nenhuma".to_string() } else { plural(best, one, many) };
-        cx.write(title, x, ys[0] + 12.0, 12.0, MUTED, false, None);
-        cx.write(&value, x, ys[0] + 30.0, 15.0, if best == 0 { MUTED } else { ACCENT }, true, None);
+        let x = CX + 18.0 + i as f32 * part;
+        let value = if best == 0 { "Nenhuma".to_string() } else { plural(best, one, many) };
+        cx.write(title, x, ys[0] + 11.0, 12.0, MUTED, false, None);
+        cx.write(&value, x, ys[0] + 29.0, 15.0, if best == 0 { MUTED } else { ACCENT }, true, None);
     }
+}
+
+/// A invasão: a chave das de surpresa e, do lado, o botão que chama (ou encerra) uma agora.
+fn invasion_row<T: TextRaster>(cx: &mut Ctx<T>, st: &State, y: f32, h: f32) {
+    let (label, look) = if st.invading { ("Parar", Look::Danger) } else { ("Começar", Look::Primary) };
+    let w = cx.button_w(label);
+    let bx = CX + cx.cw - 72.0 - w;
+    let act = Act::Toggle(Switch::Invasions);
+    let hover = cx.hovered(act);
+    if hover {
+        cx.rect(CX + 4.0, y + 4.0, cx.cw - 8.0, h - 8.0, 9.0, HOVER);
+    }
+    let about = match st.invasion_no {
+        _ if st.invading => "Está rolando uma! Clique nas criaturas para ajudar o Clawd.".to_string(),
+        Some(why) => format!("Agora não dá: {why}."),
+        None => "Criaturinhas nas janelas a cada 1 ou 2 horas.".to_string(),
+    };
+    cx.label(y, h, "Invasões de surpresa 👾", &about, bx - CX - 30.0);
+    cx.switch(CX + cx.cw - 18.0, y + h / 2.0, st.invasions, hover);
+    cx.button(bx, y + (h - 32.0) / 2.0, label, look, Act::Invasion, st.invading || st.invasion_no.is_none());
+    // a linha toda liga a chave, menos em volta do botão
+    cx.hit(CX, y, bx - 8.0 - CX, h, act);
+    cx.hit(bx + w + 6.0, y, CX + cx.cw - bx - w - 6.0, h, act);
 }
 
 fn collection<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
@@ -1388,7 +1425,10 @@ fn team<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
 
 fn medals<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
     let all = &crate::achievements::ALL;
-    let (cols, gap, ch) = (3usize, 7.0, 54.0);
+    let (cols, gap) = (3usize, 7.0);
+    // cabe tudo sem rolar: com muitas, cada uma fica um pouco mais baixa
+    let ch = (427.0 / all.len().div_ceil(cols) as f32 - gap).min(54.0);
+    let up = (54.0 - ch) / 2.0;
     let cw = (cx.cw - gap * (cols - 1) as f32) / cols as f32;
     for (i, a) in all.iter().enumerate() {
         let got = st.achieved.iter().any(|id| id == a.id);
@@ -1396,9 +1436,9 @@ fn medals<T: TextRaster>(cx: &mut Ctx<T>, st: &State) {
         let y = TOP + (i / cols) as f32 * (ch + gap);
         cx.framed(x, y, cw, ch, 12.0, CARD, if got { ACCENT } else { BORDER });
         let emoji = if got { a.emoji } else { "🔒" };
-        cx.write(emoji, x + 12.0, y + 13.0, 20.0, if got { TEXT } else { FAINT }, false, None);
-        cx.write(a.name, x + 46.0, y + 9.0, 12.5, if got { TEXT } else { MUTED }, true, Some(cw - 54.0));
-        cx.write(a.about, x + 46.0, y + 30.0, 11.0, if got { MUTED } else { FAINT }, false, Some(cw - 54.0));
+        cx.write(emoji, x + 12.0, y + 13.0 - up, 20.0, if got { TEXT } else { FAINT }, false, None);
+        cx.write(a.name, x + 46.0, y + 9.0 - up, 12.5, if got { TEXT } else { MUTED }, true, Some(cw - 54.0));
+        cx.write(a.about, x + 46.0, y + 30.0 - up, 11.0, if got { MUTED } else { FAINT }, false, Some(cw - 54.0));
     }
     let n = all.iter().filter(|a| st.achieved.iter().any(|id| id == a.id)).count();
     let y = TOP + (all.len().div_ceil(cols)) as f32 * (ch + gap) + 6.0;
@@ -1599,6 +1639,7 @@ mod tests {
         for a in [Act::Toggle(Switch::Seasons), Act::Toggle(Switch::Castle), Act::Toggle(Switch::Troll), Act::Cookie, Act::Hoop] {
             assert!(fun.contains(&a), "{a:?}");
         }
+        assert!(fun.contains(&Act::Toggle(Switch::Invasions)) && fun.contains(&Act::Invasion));
         let reminders = acts(Tab::Reminders);
         for sw in [Switch::Ponto, Switch::Saude, Switch::Meetings] {
             assert!(reminders.contains(&Act::Toggle(sw)));
@@ -1672,6 +1713,20 @@ mod tests {
         assert!(!grab(View::normal(1.5), &hits, px(W - 33.0), px(33.0)), "o X fecha, não arrasta");
         assert!(!grab(View::normal(1.5), &hits, px(W / 2.0), px(GRAB_H + 20.0)));
         assert!(!grab(View::normal(1.5), &hits, 2, 2), "a sombra não arrasta");
+    }
+
+    #[test]
+    fn the_invasion_button_says_why_not_and_always_stops() {
+        let draws = |st: &State| render(st, &Ui { tab: Tab::Fun, hover: None, t: 0 }, 1.0);
+        let has = |st: &State, a: Act| draws(st).1.iter().any(|h| h.act == a);
+        let ok = busy_state();
+        // em reunião não começa, e o motivo aparece; a chave continua valendo
+        let no = State { invasion_no: Some("você está em reunião"), ..ok.clone() };
+        assert!(has(&ok, Act::Invasion) && !has(&no, Act::Invasion));
+        assert!(has(&no, Act::Toggle(Switch::Invasions)));
+        assert_ne!(draws(&ok).0.fingerprint(), draws(&no).0.fingerprint());
+        // rolando, dá para parar sempre
+        assert!(has(&State { invading: true, ..no }, Act::Invasion));
     }
 
     #[test]
