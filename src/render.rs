@@ -136,6 +136,7 @@ pub fn render(canvas: &mut Canvas, frame: &Frame, scale: f32, work: &Rect, text:
         p.night = frame.night;
         p.tie = frame.tie;
         p.dream = frame.dream;
+        p.armed = frame.armed;
         if frame.turbo {
             sprite::draw_turbo(&mut p, frame.t);
         }
@@ -215,7 +216,7 @@ mod tests {
     }
 
     fn frame(x: f32, bubble: Option<&str>) -> Frame<'_> {
-        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false, season: crate::season::Season::None, fall: false, clock: 0, face: crate::life::Face::Normal, night: false, tie: false, dream: 0 }
+        Frame { x, feet: 1040.0, action: Action::Idle, t: 0, flip: false, eyes: (0.0, 0.0), bubble, turbo: false, body: crate::sprite::ORANGE, kind: crate::sprite::Kind::Clawd, skin: crate::sprite::Skin::None, tag: None, hp: None, catch_pad: false, season: crate::season::Season::None, fall: false, clock: 0, face: crate::life::Face::Normal, night: false, tie: false, dream: 0, armed: false }
     }
 
     const WORK: Rect = Rect::new(0.0, 0.0, 1920.0, 1040.0);

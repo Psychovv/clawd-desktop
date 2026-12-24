@@ -162,6 +162,11 @@ pub enum Act {
     /// Treino contra o computador com tantos rounds.
     Practice(u8),
     QuitDuel,
+    /// Duelo: lutar (0) ou lutador e cenário (1); o lutador (posição em `duel::FIGHTERS`) e o cenário
+    /// (0 = sorteado, depois a posição em `scenes::SCENES` + 1).
+    DuelPage(u8),
+    Fighter(u8),
+    DuelScene(u8),
     Name,
     AddIp,
     Visit(u64),
@@ -300,6 +305,10 @@ pub struct State {
     /// Pode chamar colega para duelo agora (nada de luta ou convite no meio).
     pub can_duel: bool,
     pub dueling: bool,
+    /// Com quem você luta, o cenário (0 = sorteado) e a parte aberta da aba.
+    pub fighter: crate::duel::Who,
+    pub duel_scene: u8,
+    pub duel_page: u8,
     /// Guerra acontecendo, o mapa escolhido (0 = sorteado) e o tamanho da janela.
     pub warring: bool,
     pub war_map: u8,
@@ -1584,6 +1593,11 @@ mod tests {
         let watching = State { watching: true, ..st.clone() };
         let team = acts(&watching, Tab::Team);
         assert!(team.contains(&Act::Watch(0)) && !team.contains(&Act::Watch(7)));
+        let page = State { duel_page: 1, ..st.clone() };
+        let pick = acts(&page, Tab::Duel);
+        assert!((1..5).all(|n| pick.contains(&Act::Fighter(n))) && !pick.contains(&Act::Fighter(0)), "o escolhido não clica de novo");
+        assert!((1..5).all(|n| pick.contains(&Act::DuelScene(n))) && pick.contains(&Act::DuelPage(0)));
+        assert!(acts(&st, Tab::Duel).contains(&Act::DuelPage(1)));
         let duel = acts(&st, Tab::Duel);
         assert!(duel.contains(&Act::Tourney(4)) && duel.contains(&Act::Tourney(8)));
         let on = State { tourney_on: true, tourney: "Semifinal: você x Ana".into(), ..st.clone() };

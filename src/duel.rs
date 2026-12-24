@@ -9,14 +9,28 @@
 //! pulando), golpes leves emendam nos fortes e nos especiais (combo), e cada acerto congela a luta
 //! um instantinho para sentir a pancada.
 //!
+//! Cada lutador (`fighters`) tem o seu corpo e golpes só dele (`moves`); os outros golpes são iguais
+//! para todos. O computador do treino fica em `minds`.
+//!
 //! Medidas em pixels do sprite (o Clawd tem `sprite::W` de largura) e milissegundos.
 
+pub mod fighters;
+mod minds;
+pub mod moves;
+#[cfg(test)]
+mod trials;
+
 use crate::behavior::{self, Action};
-use crate::rng::Rng;
+use crate::ring::scenes::Scene;
 use crate::sprite;
+pub use fighters::{Who, FIGHTERS};
+pub use minds::Bot;
+use moves::Own;
 
 /// Largura da arena.
 pub const ARENA_W: f32 = 200.0;
+/// Vida do Clawd (os outros têm a deles em `fighters`).
+#[cfg(test)]
 pub const MAX_HP: f32 = 100.0;
 /// Barra de super: dois níveis (o tornado gasta um, o super gasta os dois).
 pub const MAX_METER: f32 = 2.0;
@@ -35,10 +49,6 @@ const END_MS: u64 = 3500;
 /// Quanto a faixa do fim do round ("K.O.!", "TEMPO!") fica antes do resultado.
 pub const BANNER_MS: u64 = 1400;
 
-const WALK: f32 = 0.075;
-/// Andar para trás é mais devagar (e segurar para trás é defender).
-const WALK_BACK: f32 = 0.055;
-const JUMP_V: f32 = 0.32;
 const GRAVITY: f32 = 0.0016;
 /// Metade da largura do corpo (o sprite tem margem dos lados).
 const HALF_BODY: f32 = 7.0;
@@ -51,10 +61,6 @@ const LAND_MS: u64 = 120;
 const CANCEL_MS: u64 = 220;
 /// Defendeu: fica preso na defesa um pouquinho.
 const BLOCKSTUN_MS: u64 = 200;
-/// Velocidade da bola de laser.
-const SHOT_SPEED: f32 = 0.14;
-/// Quem pula mais alto que isso passa por cima da bola.
-const SHOT_DODGE_Y: f32 = 9.0;
 /// O super congela a luta um pouco antes de sair (a tela escurece).
 const FLASH_MS: u64 = 450;
 /// Congelada de cada pancada: leve, forte, defendida.
@@ -63,6 +69,8 @@ const HITSTOP_HEAVY_MS: u64 = 130;
 const HITSTOP_BLOCK_MS: u64 = 45;
 /// Quanto tempo o contador de combo fica na tela.
 const COMBO_SHOW_MS: u64 = 1200;
+/// Em que golpe do combo o outro cai de qualquer jeito.
+const COMBO_FALL: u8 = 5;
 /// Tremida da tela nos golpes fortes.
 const SHAKE_MS: u64 = 260;
 
@@ -167,6 +175,8 @@ pub enum Move {
     Super,
     /// Agarra; pegou, arremessa por cima da cabeça.
     Throw,
+    /// Golpe que só um lutador tem.
+    Own(Own),
 }
 
 /// Agarrão: quanto dura a pegada e o arremesso depois dela.
@@ -186,6 +196,7 @@ impl Move {
             Move::Spin => Action::Spin,
             Move::Super => Action::Super,
             Move::Throw => Action::Grab,
+            Move::Own(o) => o.spec().action,
         }
     }
 
@@ -202,6 +213,7 @@ impl Move {
             Move::Spin => behavior::SPIN_MS,
             Move::Super => behavior::SUPER_MS,
             Move::Throw => GRAB_MS + THROW_MS,
+            Move::Own(o) => o.spec().total,
         }
     }
 
@@ -217,6 +229,7 @@ impl Move {
             Move::Spin => 750,
             Move::Super => behavior::SUPER_MS,
             Move::Throw => GRAB_MS + THROW_MS,
+            Move::Own(o) => o.spec().total,
         }
     }
 
@@ -234,6 +247,7 @@ impl Move {
             Move::Spin => 263,
             Move::Super => 400,
             Move::Throw => GRAB_MS,
+            Move::Own(o) => o.spec().impact,
         }
     }
 
@@ -249,6 +263,7 @@ impl Move {
             Move::Spin => 18.0,
             Move::Super => 32.0,
             Move::Throw => 12.0,
+            Move::Own(o) => o.spec().damage,
         }
     }
 
@@ -265,6 +280,8 @@ impl Move {
             Move::Spin => 18.0,
             Move::Super => ARENA_W,
             Move::Throw => 11.0,
+            // (cada um sabe o seu, que muda com o tempo)
+            Move::Own(_) => 0.0,
         }
     }
 
@@ -277,6 +294,7 @@ impl Move {
             Move::Super => 40.0,
             // só pega quem está no chão (pular escapa)
             Move::Throw => 3.0,
+            Move::Own(o) => o.spec().height,
             _ => 12.0,
         }
     }
@@ -287,18 +305,22 @@ impl Move {
             Move::Punch => 340,
             Move::LowPunch => 320,
             Move::LowKick => 380,
+            Move::Own(o) => o.spec().stun,
             _ => 420,
         }
     }
 
     /// Derruba quem leva.
     fn knocks_down(self) -> bool {
-        matches!(self, Move::Upper | Move::Sweep | Move::Spin | Move::Super | Move::Throw)
+        match self {
+            Move::Own(o) => o.spec().down,
+            _ => matches!(self, Move::Upper | Move::Sweep | Move::Spin | Move::Super | Move::Throw),
+        }
     }
 
     /// Golpe especial: tira um pouquinho mesmo defendido.
     fn special(self) -> bool {
-        matches!(self, Move::Fireball | Move::Upper | Move::Sweep | Move::Spin | Move::Super)
+        matches!(self, Move::Fireball | Move::Upper | Move::Sweep | Move::Spin | Move::Super | Move::Own(_))
     }
 
     /// Pode emendar `next` logo depois de acertar este (combo).
@@ -329,6 +351,8 @@ struct Strike {
     landed: bool,
     /// Começou no ar (voadora pulando: só defende em pé).
     air: bool,
+    /// Golpe próprio: quantas partes já saíram (os três arranhões, o salto do bote).
+    step: u8,
     /// Quando acertou ou foi defendido (dá para emendar o próximo até `CANCEL_MS` depois).
     hit_at: Option<u64>,
 }
@@ -347,22 +371,83 @@ impl Strike {
         match self.mv {
             Move::LowKick | Move::Sweep => Zone::Low,
             Move::Throw => Zone::Throw,
+            Move::Own(o) => o.spec().zone,
             Move::Punch | Move::Kick if self.air => Zone::Overhead,
             _ => Zone::Mid,
         }
     }
 }
 
-/// Bola de laser andando pela arena.
+/// O que anda pela arena: a bola de laser de sempre, o barril do pirata e o tiro do astronauta.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShotKind {
+    #[default]
+    Laser,
+    Barrel,
+    Star,
+}
+
+/// Na ordem do código que vai pela rede.
+pub const SHOTS: [ShotKind; 3] = [ShotKind::Laser, ShotKind::Barrel, ShotKind::Star];
+
+pub fn shot_code(k: ShotKind) -> u8 {
+    SHOTS.iter().position(|&x| x == k).unwrap_or(0) as u8
+}
+
+/// Código que esta versão não conhece vira a bola de sempre.
+pub fn shot_from(n: u64) -> ShotKind {
+    SHOTS.get(n as usize).copied().unwrap_or_default()
+}
+
+impl ShotKind {
+    fn speed(self) -> f32 {
+        match self {
+            ShotKind::Laser => 0.14,
+            ShotKind::Barrel => 0.085,
+            ShotKind::Star => 0.12,
+        }
+    }
+
+    /// Quanto desce por ms.
+    fn fall(self) -> f32 {
+        if self == ShotKind::Star {
+            0.1
+        } else {
+            0.0
+        }
+    }
+
+    /// Altura do meio da bola que anda reto: quem pula mais que isso passa por cima.
+    pub fn height(self) -> f32 {
+        if self == ShotKind::Barrel {
+            4.0
+        } else {
+            8.0
+        }
+    }
+
+    fn mv(self) -> Move {
+        match self {
+            ShotKind::Laser => Move::Fireball,
+            ShotKind::Barrel => Move::Own(Own::Barrel),
+            ShotKind::Star => Move::Own(Own::Star),
+        }
+    }
+}
+
+/// Bola andando pela arena.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shot {
     /// Meio da bola.
     x: f32,
+    y: f32,
     dir: i8,
+    kind: ShotKind,
 }
 
 #[derive(Clone, Debug)]
 pub struct Fighter {
+    pub who: Who,
     /// Borda esquerda do sprite, de 0 a `ARENA_W - sprite::W`.
     pub x: f32,
     /// Altura dos pés acima do chão.
@@ -386,6 +471,10 @@ pub struct Fighter {
     back: bool,
     /// Agachado.
     crouch: bool,
+    /// Segurando para baixo (no ar também).
+    low: bool,
+    /// Astronauta: ainda tem o jato deste pulo.
+    fuel: bool,
     /// Voando depois de um golpe que derruba; cai no chão e levanta.
     knocked: bool,
     /// Caído no chão até essa hora (sem levar golpe).
@@ -403,14 +492,15 @@ pub struct Fighter {
 }
 
 impl Fighter {
-    fn new(x: f32, facing: i8) -> Fighter {
+    fn new(who: Who, x: f32, facing: i8) -> Fighter {
         Fighter {
+            who,
             x,
             y: 0.0,
             vx: 0.0,
             vy: 0.0,
             facing,
-            hp: MAX_HP,
+            hp: who.stats().hp,
             meter: 0.0,
             wins: 0,
             action: Action::Guard,
@@ -422,6 +512,8 @@ impl Fighter {
             queued: None,
             back: false,
             crouch: false,
+            low: false,
+            fuel: true,
             knocked: false,
             down_until: 0,
             inv_until: 0,
@@ -509,6 +601,7 @@ pub enum Stage {
 /// Um lutador do jeito que aparece na tela.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FighterView {
+    pub who: Who,
     pub x: f32,
     pub y: f32,
     pub facing: i8,
@@ -533,16 +626,19 @@ pub struct Spark {
     pub x: f32,
     /// Altura acima do chão.
     pub y: f32,
-    /// 0 = pancada, 1 = defendido, 2 = pancada forte.
+    /// 0 = pancada, 1 = defendido, 2 = pancada forte, 3 = aguentou sem parar.
     pub kind: u8,
     /// Há quanto tempo (ms).
     pub age: u64,
 }
 
-/// Bola de laser na tela.
+/// Bola de laser (ou barril, ou tiro) na tela.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShotView {
+    pub kind: ShotKind,
     pub x: f32,
+    /// Altura do meio acima do chão.
+    pub y: f32,
     pub dir: i8,
     /// De quem é (para a cor).
     pub owner: usize,
@@ -551,6 +647,8 @@ pub struct ShotView {
 /// Tudo que é preciso para desenhar a luta (vai pela rede para o outro PC).
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
+    /// O cenário atrás (só para ver: não muda a luta).
+    pub scene: Scene,
     pub stage: Stage,
     /// Contagem: segundos até começar. Luta: segundos que faltam.
     pub secs: u32,
@@ -573,6 +671,7 @@ pub struct View {
 
 pub struct Duel {
     pub fighters: [Fighter; 2],
+    scene: Scene,
     rules: Rules,
     round: u8,
     stage: Stage,
@@ -599,9 +698,16 @@ impl Duel {
         Duel::with_rules(Rules::default(), now)
     }
 
+    /// Clawd contra Clawd, no ringue de sempre.
+    #[cfg(test)]
     pub fn with_rules(rules: Rules, now: u64) -> Duel {
+        Duel::between([Who::Clawd; 2], Scene::Ring, rules, now)
+    }
+
+    pub fn between(who: [Who; 2], scene: Scene, rules: Rules, now: u64) -> Duel {
         let mut d = Duel {
-            fighters: [Fighter::new(0.0, 1), Fighter::new(0.0, -1)],
+            fighters: [Fighter::new(who[0], 0.0, 1), Fighter::new(who[1], 0.0, -1)],
+            scene,
             rules,
             round: 1,
             stage: Stage::Countdown,
@@ -625,7 +731,7 @@ impl Duel {
         let starts = [(ARENA_W * 0.22, 1), (ARENA_W * 0.78 - sprite::W, -1)];
         for (f, (x, facing)) in self.fighters.iter_mut().zip(starts) {
             let (meter, wins, taps, say, say_n) = (f.meter, f.wins, f.taps, std::mem::take(&mut f.say), f.say_n);
-            *f = Fighter::new(x, facing);
+            *f = Fighter::new(f.who, x, facing);
             (f.meter, f.wins, f.taps, f.say, f.say_n) = (meter, wins, taps, say, say_n);
             f.since = now;
         }
@@ -772,7 +878,8 @@ impl Duel {
                 self.strikes(now);
                 self.face_each_other();
                 if self.stage == Stage::Fight && now >= self.stage_at + self.rules.round_ms() {
-                    let [a, b] = [self.fighters[0].hp, self.fighters[1].hp];
+                    // (cada um tem a sua vida: vale quanto sobra da barra)
+                    let [a, b] = [0, 1].map(|i| self.fighters[i].hp / self.fighters[i].who.stats().hp * 100.0);
                     let winner = if (a - b).abs() < 0.5 { Outcome::Draw } else { Outcome::Winner(if a > b { 0 } else { 1 }) };
                     self.end_round(winner, Finish::Time, now);
                 }
@@ -839,6 +946,13 @@ impl Duel {
     fn pick_move(&mut self, i: usize, b: usize, now: u64) -> Option<Option<Move>> {
         let f = &mut self.fighters[i];
         let grounded = f.grounded();
+        if let Some(own) = f.who.own(b, grounded, f.low) {
+            // um tiro de cada vez
+            return if own.shot().is_some() && f.shot.is_some() { None } else { Some(Some(Move::Own(own))) };
+        }
+        if b == JUMP && !grounded && f.who == Who::Astronaut {
+            return f.jet(now).then_some(None);
+        }
         let mv = match b {
             PUNCH if !grounded => Move::Punch,
             KICK if !grounded => Move::Kick,
@@ -853,7 +967,7 @@ impl Duel {
             SWEEP => Move::Sweep,
             GRAB => Move::Throw,
             SUPER | SPECIAL if f.meter >= MAX_METER => Move::Super,
-            SPECIAL if f.meter >= 1.0 => Move::Spin,
+            SPECIAL if f.meter >= 1.0 => f.who.special(),
             SUPER | SPECIAL => {
                 f.queued = None;
                 f.shout(if b == SUPER { "super não tá pronto!" } else { "especial não tá pronto!" });
@@ -863,7 +977,7 @@ impl Duel {
                 if f.strike.is_some() {
                     return None;
                 }
-                f.vy = -JUMP_V;
+                f.vy = -f.who.stats().jump;
                 f.y = 0.01;
                 f.queued = None;
                 f.set(Action::Fall, now);
@@ -879,23 +993,24 @@ impl Duel {
         let grounded = f.grounded();
         f.queued = None;
         f.crouch = false;
-        f.strike = Some(Strike { mv, started: now, landed: false, air: !grounded, hit_at: None });
+        f.strike = Some(Strike { mv, started: now, landed: false, air: !grounded, step: 0, hit_at: None });
         f.action = mv.action();
         f.since = now;
         if grounded {
             f.vx = 0.0;
         }
         match mv {
-            Move::Spin => f.meter = (f.meter - 1.0).max(0.0),
+            Move::Spin | Move::Own(Own::Axe) => f.meter = (f.meter - 1.0).max(0.0),
             Move::Super => f.meter = 0.0,
             _ => {}
         }
-        if let Some(line) = mv.shout() {
+        if let Some(line) = f.who.shout(mv) {
             f.shout(line);
         }
         match mv {
             Move::Upper => {
-                f.vy = -0.36;
+                // (quem cai mais devagar sai mais devagar, para não sumir lá em cima)
+                f.vy = -0.36 * (f.who.stats().gravity / GRAVITY).sqrt();
                 f.y = 0.01;
                 f.vx = f.facing as f32 * 0.03;
                 f.inv_until = now + 180;
@@ -922,6 +1037,7 @@ impl Duel {
         }
         let dir = input.right as i8 - input.left as i8;
         f.back = dir != 0 && dir == -f.facing;
+        f.low = input.down;
         // emendar: o golpe acertou há pouco e o próximo combina com ele
         let cancel = f.strike.filter(|s| s.hit_at.is_some_and(|h| now <= h + CANCEL_MS));
         if !(f.can_act(now) || cancel.is_some() && now >= f.stun_until) {
@@ -950,6 +1066,7 @@ impl Duel {
         if cancel.is_some() {
             return;
         }
+        let body = f.who.stats();
         if grounded {
             if f.crouch {
                 f.vx = 0.0;
@@ -958,7 +1075,7 @@ impl Duel {
                 f.vx = 0.0;
                 f.set(Action::Block, now);
             } else if dir != 0 {
-                f.vx = dir as f32 * if f.back { WALK_BACK } else { WALK };
+                f.vx = dir as f32 * if f.back { body.back } else { body.walk };
                 f.set(Action::Walk, now);
             } else {
                 f.vx = 0.0;
@@ -968,7 +1085,7 @@ impl Duel {
             }
         } else {
             // no ar dá para mudar um pouco de direção
-            f.vx = dir as f32 * WALK;
+            f.vx = dir as f32 * body.air;
         }
     }
 
@@ -984,11 +1101,15 @@ impl Duel {
                 f.vx *= slow;
             }
             if !f.grounded() {
-                f.vy += GRAVITY * dt;
+                f.vy += if f.knocked { GRAVITY } else { f.who.stats().gravity } * dt;
                 f.y -= f.vy * dt;
+                if f.action == Action::Jet && f.vy >= 0.0 {
+                    f.set(Action::Fall, now);
+                }
                 if f.y <= 0.0 {
                     f.y = 0.0;
                     f.vy = 0.0;
+                    f.touchdown(now);
                     if f.knocked && f.hp > 0.0 {
                         // caiu: fica no chão um pouco e levanta
                         f.knocked = false;
@@ -1055,29 +1176,30 @@ impl Duel {
     fn shots(&mut self, dt: f32, now: u64) {
         for f in self.fighters.iter_mut() {
             if let Some(s) = f.shot.as_mut() {
-                s.x += s.dir as f32 * SHOT_SPEED * dt;
-                if s.x < -4.0 || s.x > ARENA_W + 4.0 {
+                s.x += s.dir as f32 * s.kind.speed() * dt;
+                s.y -= s.kind.fall() * dt;
+                if s.x < -4.0 || s.x > ARENA_W + 4.0 || s.y <= 0.0 {
                     f.shot = None;
                 }
             }
         }
         if let (Some(a), Some(b)) = (self.fighters[0].shot, self.fighters[1].shot) {
-            if a.dir != b.dir && ((a.x - b.x).abs() < 5.0 || (a.x - b.x).signum() as i8 == a.dir) {
+            if a.dir != b.dir && (a.y - b.y).abs() < 6.0 && ((a.x - b.x).abs() < 5.0 || (a.x - b.x).signum() as i8 == a.dir) {
                 // bateram uma na outra: somem as duas
                 self.fighters[0].shot = None;
                 self.fighters[1].shot = None;
-                self.spark = Some(((a.x + b.x) / 2.0, 8.0, 1, self.real));
+                self.spark = Some(((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, 1, self.real));
             }
         }
         for a in 0..2 {
             let Some(s) = self.fighters[a].shot else { continue };
             let def = &self.fighters[1 - a];
-            if (s.x - def.center()).abs() > HALF_BODY + 2.0 || def.y > SHOT_DODGE_Y || def.untouchable(now) {
+            if (s.x - def.center()).abs() > HALF_BODY + 2.0 || def.y > s.y + 1.0 || s.y > def.y + sprite::H || def.untouchable(now) {
                 continue;
             }
             self.fighters[a].shot = None;
-            let strike = Strike { mv: Move::Fireball, started: now, landed: true, air: false, hit_at: None };
-            self.hit(a, strike, (s.x, 8.0), now);
+            let strike = Strike { mv: s.kind.mv(), started: now, landed: true, air: false, step: 0, hit_at: None };
+            self.hit(a, strike, (s.x, s.y), now);
             if self.stage != Stage::Fight {
                 return;
             }
@@ -1087,6 +1209,13 @@ impl Duel {
     fn strikes(&mut self, now: u64) {
         for a in 0..2 {
             let Some(s) = self.fighters[a].strike else { continue };
+            if let Move::Own(o) = s.mv {
+                self.own_strike(a, s, o, now);
+                if self.stage != Stage::Fight {
+                    return;
+                }
+                continue;
+            }
             if s.landed || now < s.started + s.impact_ms() {
                 continue;
             }
@@ -1095,13 +1224,15 @@ impl Duel {
             }
             if s.mv == Move::Fireball {
                 let f = &mut self.fighters[a];
-                f.shot = Some(Shot { x: f.center() + f.facing as f32 * 10.0, dir: f.facing });
+                let kind = ShotKind::Laser;
+                f.shot = Some(Shot { x: f.center() + f.facing as f32 * 10.0, y: kind.height(), dir: f.facing, kind });
                 continue;
             }
             let d = 1 - a;
             let (att, def) = (&self.fighters[a], &self.fighters[d]);
             let ahead = (def.center() - att.center()) * att.facing as f32;
-            let reach = s.mv.reach() + HALF_BODY;
+            let longer = if matches!(s.mv, Move::Punch | Move::Kick | Move::LowPunch | Move::LowKick) { att.who.stats().reach } else { 0.0 };
+            let reach = s.mv.reach() + longer + HALF_BODY;
             let in_front = if s.mv == Move::Spin { ahead.abs() <= reach } else { ahead > -2.0 && ahead <= reach };
             if !in_front || (att.y - def.y).abs() > s.mv.height() || def.untouchable(now) {
                 continue;
@@ -1135,12 +1266,18 @@ impl Duel {
         // combo: cada golpe a mais tira um pouco menos
         let n = if blocked { 0 } else { def.combo.saturating_add(1) };
         let scale = if n >= 3 { (1.0 - 0.1 * (n - 2) as f32).max(0.5) } else { 1.0 };
-        let mut damage = s.mv.damage() * scale;
+        let mut damage = s.mv.damage() * self.fighters[a].who.stats().power * scale;
         if blocked {
             damage = if s.mv.special() { damage / 4.0 } else { 0.0 };
         }
         let heavy = s.mv.knocks_down() || s.mv == Move::Kick;
         let away = -(toward_attacker as f32);
+        // no meio de uma investida (ou aguentando firme), o golpe tira vida mas não para nem derruba
+        let strong = matches!(s.mv, Move::Super | Move::Throw);
+        let armored = !blocked && !strong && def.armored(now);
+        // puxão e garras emendariam para sempre: quem tem golpe próprio derruba no quinto do combo
+        let long = n >= COMBO_FALL && self.fighters[a].who != Who::Clawd;
+        let falls = long || s.mv.knocks_down() && (strong || !def.who.sturdy() || !def.grounded() || n >= 3);
         if let Some(st) = self.fighters[a].strike.as_mut() {
             st.hit_at = Some(now);
         }
@@ -1152,8 +1289,8 @@ impl Duel {
             } else {
                 HITSTOP_MS
             };
-        self.spark = Some((at.0, at.1, if blocked { 1 } else if heavy { 2 } else { 0 }, self.real));
-        if !blocked && (s.mv.knocks_down() || n >= 4) {
+        self.spark = Some((at.0, at.1, if armored { 3 } else if blocked { 1 } else if heavy { 2 } else { 0 }, self.real));
+        if !blocked && !armored && (falls || n >= 4) {
             self.shake = (self.real, if s.mv == Move::Super { 3.0 } else { 1.5 });
         }
         if s.mv == Move::Throw {
@@ -1177,7 +1314,7 @@ impl Duel {
             self.ko = Some(d);
             self.freeze_until = self.real + 260;
             self.shake = (self.real, 3.0);
-            let perfect = self.fighters[a].hp >= MAX_HP;
+            let perfect = self.fighters[a].hp >= self.fighters[a].who.stats().hp;
             self.fighters[a].gain(damage / 40.0);
             self.end_round(Outcome::Winner(a), if perfect { Finish::Perfect } else { Finish::Ko }, now);
             return;
@@ -1187,23 +1324,32 @@ impl Duel {
             def.stun_until = now + BLOCKSTUN_MS;
             def.set(if def.crouch { Action::LowBlock } else { Action::Block }, now);
             self.fighters[a].gain(0.02);
+            if let Move::Own(o) = s.mv {
+                self.own_hit(a, o, true, now);
+            }
             return;
         }
+        if armored {
+            self.fighters[a].gain(damage / 40.0);
+            return;
+        }
+        let push = def.who.stats().push;
         def.strike = None;
         def.queued = None;
         def.crouch = false;
         def.combo = n;
         def.since = now;
         def.action = Action::Hurt;
-        if s.mv.knocks_down() {
+        if falls {
             // sai voando e cai no chão
             def.knocked = true;
-            def.vx = away * if s.mv == Move::Throw { 0.18 } else { 0.14 };
+            def.vx = away * push * if s.mv == Move::Throw { 0.18 } else { 0.14 };
             def.vy = if s.mv == Move::Upper { -0.34 } else { -0.26 };
             def.y = def.y.max(0.01);
             def.stun_until = now + 60_000;
         } else {
-            def.vx = away * 0.05;
+            // (quem não cai com golpe que derruba escorrega para trás)
+            def.vx = away * push * if s.mv.knocks_down() { 0.14 } else { 0.05 };
             def.stun_until = now + s.mv.stun_ms();
             if !def.grounded() {
                 def.vy = def.vy.min(-0.1);
@@ -1215,6 +1361,9 @@ impl Duel {
         att.gain(damage / 40.0);
         if n == 3 {
             att.shout("combo!");
+        }
+        if let Move::Own(o) = s.mv {
+            self.own_hit(a, o, false, now);
         }
     }
 
@@ -1244,12 +1393,13 @@ impl Duel {
             }
             let combo = f.hits >= 2 && now.saturating_sub(f.hits_at) < COMBO_SHOW_MS;
             FighterView {
+                who: f.who,
                 x: f.x,
                 y: f.y,
                 facing: f.facing,
                 action: f.action,
                 t,
-                hp: f.hp / MAX_HP,
+                hp: f.hp / f.who.stats().hp,
                 meter: f.meter,
                 say: f.say.clone(),
                 say_n: f.say_n,
@@ -1262,7 +1412,7 @@ impl Duel {
             Stage::Fight => (self.stage_at + self.rules.round_ms()).saturating_sub(now).div_ceil(1000) as u32,
             _ => 0,
         };
-        let shots = (0..2).filter_map(|i| self.fighters[i].shot.map(|s| ShotView { x: s.x, dir: s.dir, owner: i })).collect();
+        let shots = (0..2).filter_map(|i| self.fighters[i].shot.map(|s| ShotView { kind: s.kind, x: s.x, y: s.y, dir: s.dir, owner: i })).collect();
         let spark = self.spark.and_then(|(x, y, kind, at)| {
             let age = self.real.saturating_sub(at);
             (age < 300).then_some(Spark { x, y, kind, age })
@@ -1277,6 +1427,7 @@ impl Duel {
             }
         };
         View {
+            scene: self.scene,
             stage: self.stage,
             secs,
             outcome: self.outcome,
@@ -1296,7 +1447,7 @@ impl Duel {
 /* ---------- Ações pela rede ---------- */
 
 /// Ações que aparecem num duelo, na ordem do código que vai pela rede.
-pub const ACTIONS: [Action; 23] = [
+pub const ACTIONS: [Action; 33] = [
     Action::Guard,
     Action::Walk,
     Action::Fall,
@@ -1321,6 +1472,17 @@ pub const ACTIONS: [Action; 23] = [
     Action::Fireball,
     Action::Super,
     Action::Floored,
+    // os golpes próprios de cada lutador
+    Action::Lunge,
+    Action::Claws,
+    Action::Hook,
+    Action::Barrel,
+    Action::Charge,
+    Action::Quake,
+    Action::Axe,
+    Action::Jet,
+    Action::Star,
+    Action::Meteor,
 ];
 
 pub fn action_code(a: Action) -> u8 {
@@ -1329,124 +1491,6 @@ pub fn action_code(a: Action) -> u8 {
 
 pub fn action_from(code: u64) -> Action {
     ACTIONS.get(code as usize).copied().unwrap_or(Action::Guard)
-}
-
-/* ---------- Computador (treino) ---------- */
-
-/// Adversário do treino: chega perto, bate, emenda combos, solta especiais, às vezes defende
-/// (agachado quando o golpe é baixo) ou pula a bola de laser.
-pub struct Bot {
-    rng: Rng,
-    input: Input,
-    think_at: u64,
-    /// Lento para reagir de propósito (dá para ganhar).
-    reaction_ms: u64,
-    /// Próximo botão do combo e quando apertar.
-    follow: Option<(usize, u64)>,
-}
-
-impl Bot {
-    pub fn new(seed: u64) -> Bot {
-        Bot { rng: Rng::new(seed), input: Input::default(), think_at: 0, reaction_ms: 260, follow: None }
-    }
-
-    fn tap(&mut self, b: usize) {
-        self.input.taps[b] = self.input.taps[b].wrapping_add(1);
-    }
-
-    /// Segura para trás (defende) e, se `low`, agachado.
-    fn guard(&mut self, toward: bool, low: bool) {
-        self.input.left = toward;
-        self.input.right = !toward;
-        self.input.down = low;
-    }
-
-    /// O que o computador aperta agora, lutando como `me`. `now`: o mesmo relógio do `tick`.
-    pub fn input(&mut self, duel: &Duel, me: usize, now: u64) -> Input {
-        if let Some((b, at)) = self.follow {
-            if now >= at {
-                self.follow = None;
-                self.tap(b);
-            }
-        }
-        if now < self.think_at {
-            return self.input;
-        }
-        self.think_at = now + self.reaction_ms / 2 + (self.rng.next() * self.reaction_ms as f32) as u64;
-        let (f, foe) = (&duel.fighters[me], &duel.fighters[1 - me]);
-        let gap = foe.center() - f.center();
-        let dist = gap.abs();
-        let toward = gap > 0.0;
-        self.input.left = false;
-        self.input.right = false;
-        self.input.down = false;
-        // bola de laser vindo: pula ou defende
-        if let Some(s) = foe.shot {
-            let coming = (f.center() - s.x) * s.dir as f32 > 0.0 && (f.center() - s.x).abs() < 45.0;
-            if coming && self.rng.chance(0.6) {
-                if self.rng.chance(0.4) {
-                    self.tap(JUMP);
-                } else {
-                    self.guard(toward, false);
-                }
-                return self.input;
-            }
-        }
-        // o outro está batendo e eu estou perto: às vezes defende (baixo se for golpe baixo)
-        if let Some(s) = foe.strike.filter(|s| !s.landed) {
-            if dist < 34.0 && self.rng.chance(0.45) {
-                self.guard(toward, s.zone() == Zone::Low);
-                return self.input;
-            }
-        }
-        // pulou perto de mim: gancho
-        if foe.y > 4.0 && dist < 26.0 && self.rng.chance(0.5) {
-            self.tap(UPPER);
-            return self.input;
-        }
-        if f.meter >= MAX_METER && dist < 80.0 && self.rng.chance(0.5) {
-            self.tap(SUPER);
-        } else if f.meter >= 1.0 && dist < 22.0 && self.rng.chance(0.4) {
-            self.tap(SPECIAL);
-        } else if dist < 20.0 && foe.action == Action::Block && self.rng.chance(0.4) {
-            // defendendo em pé? agarra ou vai por baixo
-            let b = if self.rng.chance(0.5) { GRAB } else { SWEEP };
-            self.tap(b);
-        } else if dist < 21.0 {
-            let r = self.rng.next();
-            if r < 0.3 {
-                // soco e emenda
-                self.tap(PUNCH);
-                let next = if self.rng.chance(0.5) { KICK } else { FIREBALL };
-                self.follow = Some((next, now + 150));
-            } else if r < 0.45 {
-                self.tap(KICK);
-            } else if r < 0.55 {
-                self.input.down = true;
-                self.tap(KICK);
-            } else if r < 0.62 {
-                self.tap(SWEEP);
-            } else if r < 0.68 {
-                self.tap(GRAB);
-            } else if r < 0.8 {
-                // recua um pouco
-                self.input.left = toward;
-                self.input.right = !toward;
-            } else {
-                let low = self.rng.chance(0.4);
-                self.guard(toward, low);
-            }
-        } else if dist < 70.0 && f.shot.is_none() && self.rng.chance(0.3) {
-            self.tap(FIREBALL);
-        } else {
-            self.input.left = !toward;
-            self.input.right = toward;
-            if self.rng.chance(0.06) {
-                self.tap(JUMP);
-            }
-        }
-        self.input
-    }
 }
 
 /* ---------- Teclado ---------- */
@@ -1985,6 +2029,31 @@ mod tests {
                 assert!(seen.contains(&act), "semente {seed}: faltou {act:?}");
             }
         }
+    }
+
+    /// O Clawd é a referência de equilíbrio: Clawd contra Clawd luta exatamente como antes de
+    /// existirem os outros lutadores (os números são da versão de então).
+    #[test]
+    fn clawd_against_clawd_fights_like_it_always_did() {
+        let mut got = Vec::new();
+        for seed in 1..=8u64 {
+            let mut d = Duel::with_rules(Rules::new(if seed % 2 == 0 { 3 } else { 1 }), 0);
+            let (mut a, mut b) = (Bot::new(seed), Bot::new(seed * 77));
+            let (mut t, mut sum) = (0, 0u32);
+            while d.stage() != Stage::Over && t < 5 * ROUND_MS {
+                t += 16;
+                let inputs = [a.input(&d, 0, t), b.input(&d, 1, t)];
+                d.tick(inputs, t);
+                for f in &d.fighters {
+                    sum = sum.wrapping_mul(31).wrapping_add((f.x * 8.0) as u32 ^ (f.y * 8.0) as u32 ^ f.hp as u32 ^ ((f.meter * 64.0) as u32) << 8);
+                }
+            }
+            got.push((t, sum));
+        }
+        assert_eq!(
+            got,
+            [(21744, 179837107), (73536, 704064201), (23520, 4044354413), (63024, 2008570959), (21808, 3488539166), (68368, 483668228), (29120, 1966764528), (47040, 1368392976)]
+        );
     }
 
     #[test]

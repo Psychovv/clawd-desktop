@@ -3,6 +3,8 @@
 //! O gatinho (`cat`) usa as mesmas poses e objetos, com o corpo dele.
 
 mod cat;
+mod gear;
+pub use gear::beam;
 
 use crate::life::Face;
 use crate::season::Season;
@@ -216,12 +218,14 @@ pub struct Painter<'a> {
     pub tie: bool,
     /// Sonho dormindo (0 = nenhum).
     pub dream: u8,
+    /// Está lutando: o pirata, o viking e o astronauta aparecem com o que usam na briga.
+    pub armed: bool,
     stack: Vec<Tf>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(canvas: &'a mut Canvas, ox: f32, oy: f32, scale: f32, flip: bool) -> Self {
-        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, face: Face::Normal, night: false, tie: false, dream: 0, stack: Vec::with_capacity(4) }
+        Painter { canvas, ox, oy, scale, flip, body: ORANGE, kind: Kind::Clawd, skin: Skin::None, season: Season::None, face: Face::Normal, night: false, tie: false, dream: 0, armed: false, stack: Vec::with_capacity(4) }
     }
 
     fn push(&mut self, dx: f32, dy: f32) {
@@ -819,6 +823,7 @@ fn pose(action: Action, t: u64, track: (f32, f32)) -> Pose {
             p.arm_l = (-1.0, 2.0);
             p.arm_r = (1.0, 2.0);
         }
+        Lunge | Claws | Hook | Barrel | Charge | Quake | Axe | Jet | Star | Meteor => gear::pose(&mut p, action, t),
         Eat => {
             // biscoito na boca: mastiga e, a cada mordida, fecha os olhos de gosto
             p.arm_r = (-6.0, 0.0);
@@ -1028,6 +1033,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
     let (dx, dy, sx, sy) = p.whole;
     pt.push_scale(dx, dy, sx, sy, 10.0, 16.0);
     wear_back(pt, &p, t);
+    gear::back(pt, &p, action, t);
 
     match action {
         Computer => desk(pt, t),
@@ -1040,6 +1046,7 @@ pub fn draw(pt: &mut Painter, action: Action, t: u64, track: (f32, f32)) {
         Kind::Clawd => clawd(pt, &p, action, t, body),
         Kind::Cat => cat::body(pt, &p, action, t, body),
     }
+    gear::hands(pt, &p, action, t);
     if pt.skin == Skin::Gold {
         sparkles(pt, t);
     }
@@ -1621,7 +1628,7 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
         Ouch => whip_crack(pt, t),
         Punch => {
             let q = t as f32 / behavior::PUNCH_MS as f32;
-            if (0.4..0.65).contains(&q) {
+            if (0.4..0.65).contains(&q) && !gear::scratch(pt, q, 9.0) {
                 impact(pt, 25.0, 9.0, t);
             }
         }
@@ -1684,7 +1691,7 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
         }
         LowPunch => {
             let q = t as f32 / behavior::LOW_PUNCH_MS as f32;
-            if (0.4..0.65).contains(&q) {
+            if (0.4..0.65).contains(&q) && !gear::scratch(pt, q, 12.0) {
                 impact(pt, 25.0, 12.0, t);
             }
         }
@@ -1736,15 +1743,18 @@ fn effects(pt: &mut Painter, action: Action, t: u64) {
             } else if q < 0.9 {
                 // o começo do raio sai das mãos (o resto é desenhado no ringue)
                 let flick = st(ph(t, 70, 0), &[(0.0, 0.0), (0.5, 1.0)]);
-                pt.rect(19.0, 6.0 - flick, 12.0, 7.0 + 2.0 * flick, 0xffef4444);
-                pt.rect(19.0, 8.0, 12.0, 3.0, 0xfffde68a);
+                let (edge, core) = gear::beam(pt.kind, pt.skin);
+                pt.rect(19.0, 6.0 - flick, 12.0, 7.0 + 2.0 * flick, edge);
+                pt.rect(19.0, 8.0, 12.0, 3.0, core);
             }
+            gear::cannon(pt, q);
         }
         Floored if t < 500 => {
             pt.push(0.0, 3.0 - up);
             dizzy(pt, t);
             pt.pop();
         }
+        Lunge | Claws | Hook | Barrel | Charge | Quake | Axe | Jet | Star | Meteor => gear::effects(pt, action, t),
         _ => {}
     }
     if action == Flee {
@@ -2143,6 +2153,10 @@ const LIFE: [Action; 18] = [Eat, Sulk, Hungry, Sneeze, Hiccup, Trip, Popcorn, Pe
 #[cfg(test)]
 const FIGHT: [Action; 9] = [Crouch, LowBlock, LowPunch, LowKick, Uppercut, Sweep, Fireball, Super, Floored];
 
+/// Os golpes próprios dos lutadores do duelo.
+#[cfg(test)]
+const OWN: [Action; 10] = [Lunge, Claws, Hook, Barrel, Charge, Quake, Axe, Jet, Star, Meteor];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2150,7 +2164,7 @@ mod tests {
 
     #[test]
     fn every_action_draws_without_panicking_and_stays_near_the_body() {
-        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW).chain(FIGHT).chain(LIFE);
+        let all = BRAIN.iter().map(|(a, _)| *a).chain([Celebrate, Pet, Dangle, Fall, Land, Ouch]).chain(NEW).chain(FIGHT).chain(OWN).chain(LIFE);
         for action in all {
             for t in (0..6000).step_by(97) {
                 for flip in [false, true] {
@@ -2178,7 +2192,7 @@ mod tests {
     #[test]
     fn every_skin_stays_in_the_window_and_shows() {
         for skin in SKINS {
-            for action in [Idle, Walk, Guard, Punch, Kick, Hurt, Ko, Crouch, Sweep, Uppercut, Super, Floored, Sleep, Celebrate] {
+            for action in [Idle, Walk, Guard, Punch, Kick, Hurt, Ko, Crouch, Sweep, Uppercut, Super, Floored, Sleep, Celebrate].into_iter().chain(OWN) {
                 for t in (0..3000).step_by(137) {
                     for (_, kind) in KINDS {
                         let mut plain = Canvas::new(240, 160);
@@ -2189,6 +2203,7 @@ mod tests {
                         let mut p = Painter::new(&mut c, 90.0, 100.0, 3.0, true);
                         p.kind = kind;
                         p.skin = skin;
+                        p.armed = t % 2 == 1;
                         draw(&mut p, action, t, (0.0, 0.0));
                         let (x0, y0) = (90 - 18 * 3, 100 - 12 * 3);
                         for y in 0..160 {
@@ -2236,13 +2251,15 @@ fn preview() {
     let Ok(path) = std::env::var("CLAWD_PREVIEW") else { return };
     // CLAWD_PREVIEW_SET=batalha: só as poses da batalha, quadros espalhados pela duração de cada golpe
     let set = std::env::var("CLAWD_PREVIEW_SET").unwrap_or_default();
-    let battle = set == "batalha" || set == "novas" || set == "luta" || set == "vida";
+    let battle = set == "batalha" || set == "novas" || set == "luta" || set == "lutadores" || set == "vida";
     let actions: Vec<Action> = if set == "vida" {
         LIFE.to_vec()
     } else if set == "novas" {
         NEW.to_vec()
     } else if set == "luta" {
         FIGHT.to_vec()
+    } else if set == "lutadores" {
+        OWN.to_vec()
     } else if battle {
         vec![Guard, Punch, Kick, Laser, Spin, Block, Hurt, Ko]
     } else {
@@ -2328,7 +2345,9 @@ fn anim_sheet() {
         Paper => "papel", Scissors => "tesoura", Dizzy => "tonto", Crouch => "agachado",
         LowBlock => "defesa baixa", LowPunch => "soco agachado", LowKick => "chute baixo",
         Uppercut => "gancho", Sweep => "rasteira", Fireball => "bola de laser", Super => "super",
-        Floored => "derrubado", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
+        Floored => "derrubado", Lunge => "bote", Claws => "garras", Hook => "arpéu", Barrel => "barril",
+        Charge => "investida viking", Quake => "terremoto", Axe => "machadada", Jet => "jato",
+        Star => "tiro de cima", Meteor => "meteoro", Eat => "comer", Sulk => "emburrado", Hungry => "fome",
         Sneeze => "espirro", Hiccup => "soluço", Trip => "tropeção", Popcorn => "pipoca", Peek => "espiar",
         Sit => "sentar", Climb => "escalar", Hang => "pendurar", Pounce => "bote", ChaseTail => "rabo",
         Tug => "cabo de guerra", Gift => "presente", Hug => "abraço", Count => "contar", Build => "construir",

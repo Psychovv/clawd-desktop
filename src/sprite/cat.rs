@@ -73,6 +73,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Peek => Tail::Up { h: 4, lean: sway(1800, 0.8), curl: true },
         Climb => Tail::Hang { swing: sway(900, 0.6) },
         Hang => Tail::Hang { swing: (t as f32 / 1400.0 * std::f32::consts::TAU).sin() },
+        Lunge | Meteor | Charge => Tail::Back { wave: sway(220, 1.0) },
         Pounce => Tail::Up { h: 3, lean: sway(160, 1.0), curl: false },
         ChaseTail => Tail::Back { wave: sway(200, 1.0) },
         Tug => Tail::Back { wave: sway(180, 0.4) },
@@ -81,7 +82,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
         Build => Tail::Up { h: 4, lean: sway(900, 0.6), curl: true },
         // briga e brincadeira: rabo em pé, a ponta chicoteando
         Guard | Punch | Kick | Laser | Block | Taunt | Grab | Throw | Carry | Rock | Paper | Scissors | Crouch | LowBlock | LowPunch
-        | LowKick | Fireball | Super => {
+        | LowKick | Fireball | Super | Claws | Hook | Barrel | Quake | Axe | Jet | Star => {
             Tail::Up { h: 4, lean: sway(380, 0.8), curl: false }
         }
     }
@@ -89,7 +90,7 @@ fn tail_for(action: Action, t: u64) -> Tail {
 
 fn ears_for(action: Action, t: u64) -> Ears {
     match action {
-        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash | LowBlock | Floored | Fireball | Sulk | Trip => Ears::Flat,
+        Ouch | Hurt | Flee | Duck | Ko | Block | Dizzy | Laser | Dash | LowBlock | Floored | Fireball | Sulk | Trip | Lunge | Claws | Meteor => Ears::Flat,
         Idle | Look | Read | Computer | Coffee | Walk if ph(t, 3700, 0) > 0.95 => Ears::Twitch,
         _ => Ears::Up,
     }

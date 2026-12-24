@@ -73,7 +73,7 @@ Para ele abrir junto com o Windows, ligue **Iniciar com o Windows** na mesma aba
 | **Diversão** → Brincar | enfeites de datas comemorativas, como ele está (fome, sono, alegria, jeito), dar biscoito, cesta de basquete, a **invasão** (começar uma e as de surpresa) e os recordes |
 | **Diversão** → Coleção | as coisinhas que ele achou pela tela |
 | **Diversão** → Conquistas | as 23 medalhas, ganhas e por ganhar |
-| **Jogar** → Duelo | um cartaz com uma luta rolando, o treino contra o robô, o placar, os colegas, o ranking, o torneio e as teclas |
+| **Jogar** → Duelo | um cartaz com uma luta rolando, o treino contra o robô, os colegas, o ranking, o torneio e as teclas; em **Lutador e cenário**, com quem você luta e onde |
 | **Jogar** → Guerra | uma partida de robôs rolando no mapa escolhido, os mapas, jogar contra o computador ou chamar um colega, o tamanho da janelinha, as regras e o ranking |
 | **Online** → Conexão | modo online, seu nome, visitar sozinho, modo batalha, conectar por IP e os colegas, com **Visitar** e **Duelo** |
 | **Online** → Equipe | o placar dos colegas (vitórias, embaixadinhas, cestas) e **Assistir** quem está duelando |
@@ -575,6 +575,33 @@ tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois
   tempo**. Cada um controla só o seu. Os dois veem exatamente a mesma luta: o PC de quem convidou roda o
   jogo e manda para o outro umas 60 vezes por segundo (na rede local o atraso é de poucos milissegundos).
 
+#### Lutadores e cenários
+
+Escolha em **Jogar → Duelo → Lutador e cenário**. Todos já vêm liberados, e a escolha não tem nada a ver com
+o bichinho nem com a skin do seu Clawd: a cor continua a sua. As teclas são as mesmas para todos; muda o que sai.
+
+![Os cinco lutadores e os golpes de cada um, nos quatro cenários](docs/duelo-lutadores.png)
+
+| Lutador | Corpo | Golpes só dele |
+| --- | --- | --- |
+| **Clawd** | equilibrado (100 de vida) | bola de laser, gancho e rasteira, os de sempre |
+| **Gatinho** | o mais rápido e o que pula mais alto, mas com 88 de vida e golpes mais fracos | **L** *bote*: pula em cima do outro, de longe (defende em pé). **P** *garras*: três arranhões andando |
+| **Pirata** | anda um pouco mais devagar, 94 de vida, alcança um pouco mais | **L** *arpéu*: vai longe e puxa quem pega para perto, na hora de emendar um soco (pule!). **P** *barril*: rola devagar pelo chão, defende agachado. O gancho dele é de sabre |
+| **Viking** | o mais lento, 110 de vida, bate mais forte. Rasteira e gancho não derrubam ele, só escorrega | **L** *investida*: corre de cabeça, e golpe ou tiro no caminho não para. **P** *terremoto*: a onda vai pelo chão para os dois lados. **I** *machadada*, com 1 barra: lenta, forte e ninguém interrompe |
+| **Astronauta** | flutua: cai devagar e fica muito tempo no ar, 96 de vida | no ar: **W** *jato* (mais um empurrão por pulo), **L** *tiro para baixo* na diagonal e **P** (ou S + chute) *meteoro*: desce pegando fogo e quica em quem acertar. No chão, os de sempre |
+
+O super de cada um tem a cor dele, e o do pirata sai de um canhão. O computador do treino (e os robôs do
+torneio) sorteia um lutador e sabe usar os golpes dele. Um combo com golpe próprio derruba no quinto acerto,
+para ninguém ficar preso.
+
+Os **cenários** são o ringue de sempre (só as cordas, com a sua tela atrás), o **telhado** à noite, a **praia** e
+o **vulcão**, com alguma coisa se mexendo devagar no fundo. Dá para escolher um ou deixar **Sorteado**. Só
+muda o fundo, não a luta; contra um colega vale o de quem convidou, e com **Ficar parado** nada se mexe.
+
+![Escolha do lutador e do cenário no painel](docs/painel-duelo-lutadores.png)
+
+#### Teclas e golpes
+
 | Tecla | O quê |
 | --- | --- |
 | **A / D** (ou ← →) | andar. **Segurar para trás defende** (só quando vem golpe; senão anda para trás) |
@@ -587,7 +614,7 @@ tarefas**, com cordas, barras de vida, barra de super, rounds e tempo, e os dois
 | **Esc** | sair do duelo (sair no meio conta como derrota) |
 
 Golpes especiais, por comando (aperte as setas **uma depois da outra**, nada de diagonal) ou pelo
-atalho de uma tecla:
+atalho de uma tecla. Estes são os do Clawd; no lugar deles sai o golpe do seu lutador:
 
 | Comando | Atalho | Golpe |
 | --- | --- | --- |
@@ -605,8 +632,8 @@ atalho de uma tecla:
 - **Defesa**: golpe no meio defende em pé ou agachado; golpe baixo (rasteira, chute baixo) só agachado;
   golpe do ar só em pé. Defendendo, golpe normal não tira nada e especial tira só ¼.
 - **Barra de super**: enche batendo e apanhando, tem 2 níveis. 1 barra = especial, 2 = super.
-- **Rounds**: cada round vale 100 de vida e até 90 segundos (60 nos melhor de 3/5). Aparece ROUND 1,
-  LUTEM!, K.O.!, PERFEITO! (sem levar dano) ou TEMPO! (ganha quem tem mais vida). As bolinhas no placar
+- **Rounds**: cada round vale uma vida inteira (100, no Clawd) e até 90 segundos (60 nos melhor de 3/5). Aparece ROUND 1,
+  LUTEM!, K.O.!, PERFEITO! (sem levar dano) ou TEMPO! (ganha quem tem mais vida sobrando na barra). As bolinhas no placar
   mostram quantos rounds cada um ganhou.
 
 Depois do resultado o seu Clawd volta ao normal e conta como foi ("venci o duelo contra a Ana!").
@@ -641,7 +668,7 @@ configurações.
 
 As teclas só vão para o jogo enquanto o ringue está em primeiro plano. Se você clicar em outra janela,
 o placar pede **"clique aqui para controlar o seu Clawd"**: clique no placar ou no seu Clawd e pronto.
-Os dois PCs precisam estar com a versão nova do Clawd (o duelo com rounds não fala com a versão
+Os dois PCs precisam estar com a versão nova do Clawd (o duelo com lutadores não fala com a versão
 antiga). Se o colega estiver numa versão antiga, o seu Clawd avisa que ele precisa atualizar.
 
 **Visitar colegas sozinho** (desligado por padrão): a cada 10 a 20 minutos, se nenhum agente estiver
@@ -807,7 +834,9 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/battle.rs` | Batalha automática pelas telas: golpes, fuga, perseguição, investida e arremesso |
 | `src/play.rs` | Brincadeiras entre Clawds: pega-pega, pedra-papel-tesoura, pula-sela, bolinha, embaixadinha em dupla, esconde-esconde, cabo de guerra, corrida, siga o mestre, conversinha, presente e a torre de três |
 | `src/demo.rs`, `src/demo/invasao.rs`, `tools/demo_gif.py`, `tools/duel_gif.py`, `tools/panel_png.py`, `tools/sheet_png.py` | Gera os GIFs deste README a partir da simulação |
-| `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super, defesa e o computador do treino |
+| `src/duel.rs` | Duelo controlado pelo teclado: rounds, combos, especiais por comando, super e defesa |
+| `src/duel/fighters.rs`, `src/duel/moves.rs` | Os lutadores (corpo, roupa, frases) e os golpes que só cada um tem |
+| `src/duel/minds.rs`, `src/duel/trials.rs` | O computador do treino, e as provas dos golpes com a tabela de equilíbrio (`cargo test --release equilibrio -- --ignored --nocapture`) |
 | `src/life.rs` | Fome, sono, alegria, emburrar, personalidade, hora do dia e dia da semana |
 | `src/toys.rs` | Brinquedos soltos pela tela: o biscoito, a cesta, as coisinhas da coleção, a bola, o castelinho e o passarinho (física, desenho e o que ele faz com eles) |
 | `src/invasion.rs` | A invasão: as ondas, o que foi roubado e devolvido, e o fim |
@@ -834,11 +863,12 @@ qualquer sistema. Só `src/win/` fala com a API do Windows.
 | `src/field.rs` | A janelinha da Guerra de Clawds: câmera, minimapa, cenário, times, explosões e onde cada clique cai |
 | `src/field/` | O cenário (`scene`: céu, paisagem, nuvens, água e luz), o peso das coisas (`juice`: fumaça, tremida, lápides e a arma na mão) e o fim (`ending`: resumo, botões e a faixa do replay) |
 | `src/warnet.rs` | A guerra pela rede: o que vai em cada pacote e a conferência do que chega |
-| `src/ring.rs` | O ringue, o placar, os avisos (ROUND, K.O.!) e os efeitos do duelo |
+| `src/ring.rs`, `src/ring/scenes.rs` | O ringue, o placar, os avisos (ROUND, K.O.!), os efeitos do duelo e os cenários |
 | `src/net.rs` | Modo online: colegas na rede, visitas, recados, as mensagens do duelo, o placar da equipe e quem assiste |
 | `src/netcheck.rs` | O teste de conexão: regras do firewall, os códigos de erro e o relatório |
 | `src/sprite.rs` | A pixel art e as 67 animações |
 | `src/sprite/cat.rs` | O gatinho: o corpo dele (orelhas, bigodes, rabo) nas mesmas poses do Clawd |
+| `src/sprite/gear.rs` | O que cada lutador do duelo usa (arpéu, sabre, machado, jato, garras) e as poses dos golpes deles |
 | `tools/abrir_clawd.ps1` | Abre o `clawd.exe` compilado e diz se ele ficou de pé (roda no CI) |
 | `src/render.rs` | Monta o quadro: sprite e balão de fala |
 | `src/agents.rs` | Eventos dos agentes e o humor do Clawd |

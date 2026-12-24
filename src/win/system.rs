@@ -77,6 +77,9 @@ pub struct Config {
     pub counts: [u32; 7],
     /// Conquistas já ganhas (ids de `achievements::ALL`).
     pub achieved: Vec<String>,
+    /// Duelo: com quem você luta e o cenário (0 = sorteado, depois a posição em `scenes::SCENES` + 1).
+    pub fighter: crate::duel::Who,
+    pub duel_scene: u8,
     /// Guerra: mapa (0 = sorteado) e tamanho da janela (0 a 2, ou `WAR_CUSTOM`).
     pub war_map: u8,
     pub war_size: u8,
@@ -119,7 +122,7 @@ impl Config {
     }
 
     pub fn look(&self) -> crate::net::Look {
-        crate::net::Look { color: self.body(), size: self.size, kind: self.kind, skin: self.skin, wins: self.record.wins }
+        crate::net::Look { color: self.body(), size: self.size, kind: self.kind, skin: self.skin, wins: self.record.wins, fighter: self.fighter }
     }
 
     fn path() -> std::path::PathBuf {
@@ -166,6 +169,8 @@ impl Config {
                 c
             },
             achieved: v["achieved"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            fighter: crate::duel::Who::from_id(v["fighter"].as_str().unwrap_or("")),
+            duel_scene: v["duel_scene"].as_u64().filter(|n| *n <= crate::ring::scenes::SCENES.len() as u64).unwrap_or(0) as u8,
             war_map: crate::panel::war_map_saved(v["war_map"].as_u64().unwrap_or(0), v["war_maps"].as_u64()),
             war_volume: v["war_volume"].as_u64().map(|n| n.min(3) as u8),
             war_size: v["war_size"].as_u64().unwrap_or(1).min(WAR_CUSTOM as u64) as u8,
@@ -210,6 +215,8 @@ impl Config {
         let duels = json!({ "wins": r.wins, "losses": r.losses, "practice": r.practice_wins, "streak": r.streak, "best_streak": r.best_streak, "titles": r.titles, "war_wins": r.war_wins, "war_losses": r.war_losses, "war_practice": r.war_practice });
         let war = json!({ "rules": self.war_rules.picks(), "names": self.war_names, "daily": self.daily, "daily_day": self.daily_day, "v": crate::net::WAR_VERSION, "view": self.war_view, "at": self.war_at.map(|(x, y)| [x, y]) });
         let mut v = json!({ "size": self.size, "react": self.react, "paused": self.paused, "reduced": self.reduced, "monitors": self.monitors, "silent": self.silent, "whip": self.whip, "ponto": self.ponto, "saude": self.saude, "meetings": self.meetings, "online": self.online, "name": self.name, "manual": self.manual, "auto_visit": self.auto_visit, "color": self.color, "pet": self.kind.id(), "update_checked": self.update_checked, "battle": self.battle, "skin": self.skin.id(), "duels": duels, "juggle_best": r.juggle_best, "seasons": self.seasons, "life": self.life, "life_at": self.life_at, "hoop_best": self.hoop_best, "baskets": self.baskets, "memory": self.memory, "collection": self.collection, "duo_best": self.duo_best, "castle": self.castle, "castle_level": self.castle_level, "castle_day": self.castle_day, "troll": self.troll, "sounds": self.sounds, "counts": self.counts, "achieved": self.achieved, "agent_day": self.agent_day, "war_map": self.war_map, "war_size": self.war_size, "war_volume": self.war_volume, "war": war });
+        v["fighter"] = json!(self.fighter.id());
+        v["duel_scene"] = json!(self.duel_scene);
         v["war_maps"] = json!(crate::warmap::MAPS.len());
         v["panel"] = json!(self.panel_size.map(|(w, h)| [w, h]));
         v["crash_seen"] = json!(self.crash_seen);

@@ -37,9 +37,9 @@ use super::toy_win::ToyWin;
 use super::{lan_win, prompt, setup_win, updater, wide};
 use crate::battle::{Battle, End};
 use crate::play::{Game, Play};
-use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Rules, Stage, View};
+use crate::duel::{Bot, Duel, Input, Key, Outcome, Pad, Rules, Stage, View, Who, FIGHTERS};
 use crate::panel::{self, Act, Switch, Tab};
-use crate::ring;
+use crate::ring::{self, scenes::Scene};
 use crate::field::{self, Field};
 use crate::geom::Rect;
 use crate::war::{self, War};
@@ -555,6 +555,8 @@ struct App {
     war_out: Option<(u64, u64, net::WarOffer)>,
     /// Parte aberta da aba Guerra (0: jogar, 1: regras e nomes).
     war_page: u8,
+    /// Parte aberta da aba Duelo.
+    duel_page: u8,
     /// Placar do mapa do dia dos colegas que apareceram hoje: (dia, [(quem, nome, pontos)]).
     war_scores: (u32, Vec<(u64, String, u32)>),
     /// Convite que chegou: (de quem, visual, prazo, o que ofereceu).
@@ -857,6 +859,7 @@ pub fn run() {
             war: None,
             war_out: None,
             war_page: 0,
+            duel_page: 0,
             war_scores: (0, Vec::new()),
             war_in: None,
             tourney: None,
@@ -1000,7 +1003,7 @@ impl App {
     fn watch_asked(&mut self, from: u64, now: u64) {
         let Some(d) = self.duel.as_ref().filter(|d| matches!(d.role, Role::Host(_))) else { return };
         let mine = self.cfg.look();
-        let foe = net::Look { color: d.foe.sim.body, size: self.cfg.size, kind: d.foe.sim.kind, skin: d.foe.sim.skin, wins: 0 };
+        let foe = net::Look { color: d.foe.sim.body, size: self.cfg.size, kind: d.foe.sim.kind, skin: d.foe.sim.skin, wins: 0, fighter: d.view.fighters[1].who };
         let names = d.names.clone();
         let new = !self.watchers.iter().any(|(id, _)| *id == from);
         self.watchers.retain(|(id, _)| *id != from);
@@ -1047,7 +1050,7 @@ impl App {
             sim.silent = self.cfg.silent;
             Body::new(hwnd, sim, None)
         });
-        let view = Duel::with_rules(Rules::new(3), now).view();
+        let view = Duel::between([Who::Clawd; 2], Scene::Ring, Rules::new(3), now).view();
         let mut run = WatchRun {
             host,
             ring,
@@ -1130,6 +1133,7 @@ impl App {
             let body = &mut w.bodies[i];
             let x = w.arena_left + (f.x + w.view.shake) * w.scale;
             let feet = w.floor - f.y * w.scale;
+            (body.sim.kind, body.sim.skin) = f.who.dress(body.sim.skin);
             body.sim.pose(x, feet, f.facing, f.action, f.t, Some(f.hp), now);
             if f.hp < w.hp[i] - 0.001 {
                 self.sfx = Some(crate::sound::Sound::Hit);
@@ -1160,13 +1164,14 @@ impl App {
     }
 
     fn draw_watch(&mut self) {
+        let clock = self.scene_clock();
         let Some(w) = self.watch.as_mut() else { return };
         for b in w.bodies.iter_mut() {
             b.draw(&self.desk, &mut self.text);
         }
         let names = [w.names[0].as_str(), w.names[1].as_str()];
         // me = 2: nenhum dos dois é você
-        let info = ring::Info { names, colors: w.colors, titles: w.titles, me: 2, focused: true, notice: w.notice.as_deref() };
+        let info = ring::Info { names, colors: w.colors, titles: w.titles, me: 2, focused: true, notice: w.notice.as_deref(), clock };
         let shake = (w.view.shake * w.scale).round() as i32;
         w.ring.draw(w.scale, &w.view, &info, &mut self.text, w.ring_left + shake, w.floor.round() as i32);
         if !w.stacked {
@@ -2304,9 +2309,10 @@ impl App {
         }
         let mine = self.cfg.body();
         let color = sprite::PALETTE.iter().copied().find(|&c| c != mine).unwrap_or(sprite::PALETTE[0]);
-        // o computador luta com o outro bichinho
-        let kind = if self.cfg.kind == sprite::Kind::Cat { sprite::Kind::Clawd } else { sprite::Kind::Cat };
-        let look = net::Look { color, size: self.cfg.size, kind, skin: sprite::Skin::None, wins: 0 };
+        // o computador luta com qualquer um
+        let fighter = FIGHTERS[(self.rng.next() * FIGHTERS.len() as f32) as usize % FIGHTERS.len()];
+        let (kind, skin) = fighter.dress(sprite::Skin::None);
+        let look = net::Look { color, size: self.cfg.size, kind, skin, wins: 0, fighter };
         self.start_duel(Role::Practice, name.into(), look, Rules::new(rounds), now);
     }
 
@@ -2422,7 +2428,8 @@ impl App {
 
     /// Monta a arena em cima da barra de tarefas (no monitor onde o seu Clawd está) e começa.
     fn start_duel(&mut self, role: Role, foe_name: String, foe_look: net::Look, rules: Rules, now: u64) {
-        let (foe_color, foe_kind) = (foe_look.color, foe_look.kind);
+        let foe_color = foe_look.color;
+        let ((foe_kind, foe_skin), (_, my_skin)) = (foe_look.fighter.dress(foe_look.skin), self.cfg.fighter.dress(self.cfg.skin));
         let Some(ring) = RingWin::new(CLASS) else { return };
         let foe_hwnd = clawd_window();
         if foe_hwnd.is_null() {
@@ -2447,13 +2454,19 @@ impl App {
         let mut names = [self.cfg.name.clone(), foe_name.clone()];
         let mut colors = [self.cfg.body(), foe_color];
         let mut titles = [skins::title(self.cfg.record.wins), skins::title(foe_look.wins)];
-        if foe_look.skin == sprite::Skin::Gold {
+        if role == Role::Practice {
+            // em vez de título, quem o computador sorteou
+            titles[1] = foe_look.fighter.name();
+        }
+        if foe_skin == sprite::Skin::Gold {
             colors[1] = 0xffe8b923;
         }
-        if self.cfg.skin == sprite::Skin::Gold {
+        if my_skin == sprite::Skin::Gold {
             colors[0] = 0xffe8b923;
         }
+        let mut who = [self.cfg.fighter, foe_look.fighter];
         if me == 1 {
+            who.swap(0, 1);
             names.swap(0, 1);
             colors.swap(0, 1);
             titles.swap(0, 1);
@@ -2464,7 +2477,7 @@ impl App {
         sim.hush();
         sim.body = foe_color;
         sim.kind = foe_kind;
-        sim.skin = foe_look.skin;
+        sim.skin = foe_skin;
         sim.tag = Some(foe_name);
         sim.silent = self.cfg.silent;
         let foe = Body::new(foe_hwnd, sim, None);
@@ -2473,8 +2486,11 @@ impl App {
         self.home.sim.scale = scale;
         self.home.sim.tag = Some(self.cfg.name.clone());
         let host = !matches!(role, Role::Guest(_));
-        let game = host.then(|| Duel::with_rules(rules, now));
-        let view = Duel::with_rules(rules, now).view();
+        // vale o cenário de quem convida (no convidado, o ringue de sempre até chegar o primeiro quadro)
+        let scene = if host { Scene::picked(self.cfg.duel_scene, seed) } else { Scene::Ring };
+        let game = Duel::between(who, scene, rules, now);
+        let view = game.view();
+        let game = host.then_some(game);
         let hp = [view.fighters[0].hp, view.fighters[1].hp];
         self.watchers.clear();
         let run = DuelRun {
@@ -2588,6 +2604,9 @@ impl App {
             // golpe forte: a arena treme
             let x = d.arena_left + (f.x + d.view.shake) * d.scale;
             let feet = d.floor - f.y * d.scale;
+            // a roupa do lutador por cima da skin de cada um
+            let skin = if i == d.me { self.cfg.skin } else { body.sim.skin };
+            (body.sim.kind, body.sim.skin) = f.who.dress(skin);
             body.sim.pose(x, feet, f.facing, f.action, f.t, Some(f.hp), now);
             if f.hp < d.hp[i] - 0.001 {
                 self.sfx = Some(crate::sound::Sound::Hit);
@@ -2602,11 +2621,21 @@ impl App {
         }
     }
 
+    /// O relógio que move o cenário (parado com os efeitos reduzidos).
+    fn scene_clock(&self) -> u64 {
+        if self.cfg.reduced {
+            0
+        } else {
+            self.now()
+        }
+    }
+
     fn draw_duel(&mut self) {
+        let clock = self.scene_clock();
         let Some(d) = self.duel.as_mut() else { return };
         d.foe.draw(&self.desk, &mut self.text);
         let names = [d.names[0].as_str(), d.names[1].as_str()];
-        let info = ring::Info { names, colors: d.colors, titles: d.titles, me: d.me, focused: d.ring.focused, notice: d.notice.as_deref() };
+        let info = ring::Info { names, colors: d.colors, titles: d.titles, me: d.me, focused: d.ring.focused, notice: d.notice.as_deref(), clock };
         let shake = (d.view.shake * d.scale).round() as i32;
         d.ring.draw(d.scale, &d.view, &info, &mut self.text, d.ring_left + shake, d.floor.round() as i32);
         if !d.stacked {
@@ -2677,6 +2706,8 @@ impl App {
         let Some(d) = self.duel.take() else { return };
         self.home.sim.set_puppet(false, now);
         self.home.sim.tag = None;
+        // tira a roupa do lutador
+        (self.home.sim.kind, self.home.sim.skin) = (self.cfg.kind, self.cfg.skin);
         self.last_slow = 0;
         let foe = &d.names[1 - d.me];
         let practice = d.role == Role::Practice;
@@ -3540,6 +3571,9 @@ impl App {
             war_map: self.cfg.war_map,
             war_size: self.cfg.war_size,
             war_page: self.war_page,
+            fighter: self.cfg.fighter,
+            duel_scene: self.cfg.duel_scene,
+            duel_page: self.duel_page,
             war_rules: self.cfg.war_rules,
             war_names: self.cfg.war_names.clone(),
             reduced: self.cfg.reduced,
@@ -4055,6 +4089,7 @@ fn foe_look(from: u64, look: Option<net::Look>) -> net::Look {
         kind: sprite::Kind::Clawd,
         skin: sprite::Skin::None,
         wins: 0,
+        fighter: Who::Clawd,
     })
 }
 
@@ -4438,6 +4473,22 @@ fn panel_act(act: Act) {
             _ => cmd::PRACTICE,
         }),
         Act::QuitDuel => run_command(cmd::DUEL_QUIT),
+        Act::DuelPage(n) => {
+            with_app(|a| a.duel_page = n);
+        }
+        Act::Fighter(n) => {
+            with_app(|a| {
+                a.cfg.fighter = Who::from_code(n as u64);
+                a.cfg.save();
+                a.sync_look();
+            });
+        }
+        Act::DuelScene(n) => {
+            with_app(|a| {
+                a.cfg.duel_scene = n;
+                a.cfg.save();
+            });
+        }
         Act::War(n) => run_command(cmd::WAR_EASY + n.min(2) as usize),
         Act::QuitWar => run_command(cmd::WAR_QUIT),
         Act::WarDaily => run_command(cmd::WAR_DAILY),
@@ -4705,16 +4756,19 @@ unsafe fn panel_msg(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRES
 
 /// Chegou convite para duelo: pergunta se aceita.
 fn duel_invite_dialog() {
-    let Some((from, name, rounds)) = with_app(|a| a.duel_in.as_ref().map(|(id, _, _, r)| (*id, a.peer_name(*id), *r))).flatten() else {
+    let asked = with_app(|a| a.duel_in.as_ref().map(|(id, look, _, r)| (*id, a.peer_name(*id), look.map_or(Who::Clawd, |l| l.fighter), a.cfg.fighter, *r)));
+    let Some((from, name, theirs, mine, rounds)) = asked.flatten() else {
         return;
     };
     let text = format!(
         "{name} chamou você para um duelo de Clawds ({})! 🎮\n\n\
-         Cada um controla o seu Clawd pelo teclado, e a luta aparece na tela dos dois, num ringue em cima da barra de tarefas.\n\n\
+         Cada um controla o seu Clawd pelo teclado, e a luta aparece na tela dos dois, num ringue em cima da barra de tarefas. {name} vai de {}, e você, de {}.\n\n\
          {}\n{}\n\nAceitar?",
         Rules::new(rounds).label(),
+        theirs.name(),
+        mine.name(),
         ring::KEYS_HINT,
-        ring::MOVES_HINT
+        mine.hint()
     );
     let yes = ask_yes_no(&text);
     with_app(|a| a.answer_duel(from, yes));

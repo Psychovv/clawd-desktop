@@ -523,6 +523,8 @@ pub struct Frame<'a> {
     pub tie: bool,
     /// Sonho no balão de pensamento (dormindo).
     pub dream: u8,
+    /// No duelo: aparece com o que o lutador usa.
+    pub armed: bool,
 }
 
 /// Depois da chicotada: quanto tempo e quanto mais rápido ele fica.
@@ -891,6 +893,7 @@ impl Sim {
             night: !self.fight && self.life.clock.night(),
             tie: !self.fight && self.senses.meeting,
             dream: if self.action == Action::Sleep { self.dream } else { 0 },
+            armed: self.puppet && self.hp.is_some(),
         }
     }
 
