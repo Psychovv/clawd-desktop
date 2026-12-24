@@ -6,7 +6,9 @@ use super::omen::{write, Pose};
 use super::scene::bayer;
 use super::mix;
 use crate::canvas::Canvas;
-use crate::war::{Fighter, Shell, War, LONG};
+use crate::war::boss::Act;
+use crate::war::{Boss, Fighter, Shell, War, LONG};
+use crate::warmap::Land;
 
 const GREEN: [u32; 6] = [0xff071f22, 0xff0d3b36, 0xff17604a, 0xff2f8f4e, 0xff74c653, 0xffd2f58a];
 const RED: [u32; 6] = [0xff16060f, 0xff380c1c, 0xff6b1526, 0xffa8262c, 0xffdf5230, 0xffffa14a];
@@ -284,7 +286,22 @@ pub(super) fn crawl(c: &mut Canvas, war: &War, snake: &Shell, s: i32) {
         let r = GIRTH * thin * (1.0 + 0.42 * hump(30.0, 17.0)) * (1.0 + 0.5 * full.iter().map(|at| hump(*at, 14.0)).sum::<f32>());
         ribs.push(Rib { x: k.x + nx * sway, y: k.y + ny * sway, nx, ny, r, back: b });
     }
-    let put = |c: &mut Canvas, x: i32, y: i32, color: u32| c.fill(x * s, y * s, (x + 1) * s, (y + 1) * s, color);
+    flesh(c, land, &ribs, gone, s, |color| color);
+    let Some(k) = war.coil(snake, 0) else { return };
+    // abre a boca para quem está na frente
+    let ahead = |f: &Fighter| (f.x - k.x - k.dx * 18.0).hypot(f.y - 4.5 - k.y - k.dy * 18.0);
+    let close = war.fighters.iter().filter(|f| f.alive && !f.swallowed()).map(ahead).fold(f32::MAX, f32::min);
+    let open = (1.0 - (close - 20.0) / 45.0).clamp(0.12, 1.0);
+    let tongue = if open < 0.2 && (t * 1.4).fract() < 0.4 { 0.9 } else { 0.0 };
+    head(c, land, &Skull { x: k.x, y: k.y, dx: k.dx, dy: k.dy, size: HEAD, open, tongue, t }, s, |color| color);
+}
+
+fn put(c: &mut Canvas, x: i32, y: i32, color: u32, s: i32) {
+    c.fill(x * s, y * s, (x + 1) * s, (y + 1) * s, color);
+}
+
+/// O corpo em volta das vértebras, menos dentro da terra. `tint` muda a cor no fim.
+fn flesh(c: &mut Canvas, land: &Land, ribs: &[Rib], gone: f32, s: i32, tint: impl Fn(u32) -> u32) {
     if !ribs.is_empty() {
         let far = |get: fn(&Rib) -> f32| ribs.iter().map(|k| (get(k) - k.r - 1.0, get(k) + k.r + 2.0)).fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
         let ((x0, x1), (y0, y1)) = (far(|k| k.x), far(|k| k.y));
@@ -307,27 +324,36 @@ pub(super) fn crawl(c: &mut Canvas, war: &War, snake: &Shell, s: i32) {
             let (x, y, k) = (x0 + i as i32 % w, y0 + i as i32 / w, &ribs[k]);
             if d <= k.r && !land.at(x, y) {
                 let n = ((x as f32 + 0.5 - k.x) * k.nx + (y as f32 + 0.5 - k.y) * k.ny) / k.r;
-                put(c, x, y, if d > k.r - 1.2 { INK } else { skin(gone - k.back, n, bayer(x, y)) });
+                put(c, x, y, tint(if d > k.r - 1.2 { INK } else { skin(gone - k.back, n, bayer(x, y)) }), s);
             }
         }
     }
-    let Some(k) = war.coil(snake, 0) else { return };
-    // abre a boca para quem está na frente
-    let ahead = |f: &Fighter| (f.x - k.x - k.dx * 18.0).hypot(f.y - 4.5 - k.y - k.dy * 18.0);
-    let close = war.fighters.iter().filter(|f| f.alive && !f.swallowed()).map(ahead).fold(f32::MAX, f32::min);
-    let open = (1.0 - (close - 20.0) / 45.0).clamp(0.12, 1.0);
-    let tongue = if open < 0.2 && (t * 1.4).fract() < 0.4 { 0.9 } else { 0.0 };
+}
+
+/// A cabeça de lado: onde está, para onde olha, o tamanho e a boca.
+struct Skull {
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    size: f32,
+    open: f32,
+    tongue: f32,
+    t: f32,
+}
+
+fn head(c: &mut Canvas, land: &Land, k: &Skull, s: i32, tint: impl Fn(u32) -> u32) {
     let side = if k.dx < 0.0 { -1.0 } else { 1.0 };
-    let far = 60;
+    let far = (k.size * 3.0) as i32;
     let w = 2 * far as usize;
     let (x0, y0) = (k.x as i32 - far, k.y as i32 - far);
     let (mut px, mut glow, mut neck) = (vec![0u32; w * w], vec![false; w * w], vec![false; w * w]);
     for i in 0..w * w {
         let (x, y) = (x0 + (i % w) as i32, y0 + (i / w) as i32);
         let (dx, dy) = (x as f32 + 0.5 - k.x, y as f32 + 0.5 - k.y);
-        let (a, b) = ((dx * k.dx + dy * k.dy) / HEAD, (dx * k.dy - dy * k.dx) * side / HEAD);
+        let (a, b) = ((dx * k.dx + dy * k.dy) / k.size, (dx * k.dy - dy * k.dx) * side / k.size);
         if (-1.3..2.9).contains(&a) && (-1.5..1.5).contains(&b) {
-            if let Some((color, lit)) = profile(a, b, open, tongue, t, bayer(x, y)) {
+            if let Some((color, lit)) = profile(a, b, k.open, k.tongue, k.t, bayer(x, y)) {
                 (px[i], glow[i], neck[i]) = (color, lit, a < -0.95);
             }
         }
@@ -336,9 +362,58 @@ pub(super) fn crawl(c: &mut Canvas, war: &War, snake: &Shell, s: i32) {
     for (i, p) in px.iter().enumerate().filter(|(_, p)| **p != 0) {
         let (x, y) = (x0 + (i % w) as i32, y0 + (i / w) as i32);
         if glow[i] || !land.at(x, y) {
-            put(c, x, y, *p);
+            put(c, x, y, tint(*p), s);
         }
     }
+}
+
+/// O chefe da Selva: de pé, saindo da água (ou de onde for), com a cabeça onde ela está agora.
+pub(super) fn tower(c: &mut Canvas, war: &War, b: &Boss, s: i32, tint: impl Fn(u32) -> u32 + Copy) {
+    let land = &war.world.land;
+    let t = war.now as f32 / 1000.0;
+    let (hx, hy) = b.head();
+    let low = land.h as f32;
+    if hy > low + 40.0 {
+        return;
+    }
+    let away = (hx - b.x).hypot(hy - b.y);
+    // quieta, respira; esticada no bote, fica reta
+    let calm = (1.0 - away / 60.0).clamp(0.0, 1.0);
+    let hy = hy + (t * 2.1).sin() * 1.5 * calm;
+    let striking = matches!(b.act, Some((Act::Bite, _))) && away > 14.0;
+    let base = (b.x, (b.y + 112.0).min(low + 30.0).max(hy + 24.0));
+    let mut spine = Vec::new();
+    // da cabeça até a base, uma curva; da base para baixo, reto
+    let far = ((hx - base.0).hypot(hy - base.1) / 2.0).max(8.0) as i32;
+    for i in 0..=far {
+        let q = i as f32 / far as f32;
+        let mid = (b.x - b.dir * 14.0 * calm, if striking && away > 60.0 { hy.min(b.y) - 24.0 } else { (hy + base.1) / 2.0 });
+        let (p, r) = (1.0 - q, 2.0 * q * (1.0 - q));
+        let wave = (q * std::f32::consts::TAU).sin() * 6.0 * calm * -b.dir;
+        spine.push((hx * p * p + mid.0 * r + base.0 * q * q + wave, hy * p * p + mid.1 * r + base.1 * q * q));
+    }
+    spine.extend((1..).map(|i| (base.0, base.1 + i as f32 * 2.0)).take_while(|p| p.1 < low + 20.0));
+    let ribs: Vec<Rib> = spine
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| {
+            let (p, n) = (spine[i.saturating_sub(2)], spine[(i + 2).min(spine.len() - 1)]);
+            let long = (n.0 - p.0).hypot(n.1 - p.1).max(0.1);
+            let (dx, dy) = ((n.0 - p.0) / long, (n.1 - p.1) / long);
+            let back = i as f32 * 2.0;
+            let swell = (-((back - 34.0) / 20.0).powi(2)).exp();
+            // (a barriga virada para a frente)
+            Rib { x, y, nx: dy * b.dir, ny: -dx * b.dir, r: 13.0 + 5.0 * swell, back }
+        })
+        .collect();
+    flesh(c, land, &ribs, 0.0, s, tint);
+    let spitting = matches!(b.act, Some((Act::Venom, age)) if age < b.lands(Act::Venom, b.marks.len().max(1) - 1) - 800);
+    let open = if spitting { 0.75 + 0.25 * (t * 30.0).sin() } else if striking { 1.0 } else if b.gaping() { 0.62 + 0.1 * (t * 3.0).sin() } else { 0.0 };
+    let tongue = if open == 0.0 && (t * 0.9).fract() < 0.3 { 0.9 } else { 0.0 };
+    // no bote, a cabeça aponta para onde vai
+    let (dx, dy) = if striking && away > 30.0 { ((hx - b.x) / away, (hy - b.y) / away) } else { (b.dir, 0.12) };
+    let long = dx.hypot(dy);
+    head(c, land, &Skull { x: hx, y: hy, dx: dx / long, dy: dy / long, size: 25.0, open, tongue, t }, s, tint);
 }
 
 /// O couro: manchas em sela com a beirada de ouro, e a barriga de placas. `n` vai de -1 (dorso) a 1.

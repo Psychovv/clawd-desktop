@@ -55,6 +55,41 @@ pub(super) fn clown(pose: &Pose, size: f32) -> Canvas {
     c
 }
 
+/// O chefe do Parque: o mesmo palhaço, de perto e virado para `dir`, com o nariz enorme. O (0, 0) do
+/// desenho é o meio da cara.
+pub(super) fn jester(r: f32, dir: f32, open: f32, pose: &Pose) -> Canvas {
+    let (w, h) = (((ROOM[0] + ROOM[1]) * r) as i32, ((ROOM[2] + ROOM[3]) * r) as i32);
+    let mut c = Canvas::new(w as usize, h as usize);
+    let tilt = 0.05 * (pose.beat as f32 / 2.0).sin() * open;
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / r - ROOM[0], (y as f32 + 0.5) / r - ROOM[2]);
+            let (hu, hv) = (u + tilt * (v - 1.0), v + tilt * u * 0.6);
+            // de três quartos: a cara desliza para o lado, a cabeça fica
+            let turn = if hu.abs() < 0.8 && hv < 0.95 { hu - dir * 0.4 * (1.0 - (hu / 0.8).powi(2)) } else { hu };
+            let grain = bayer(x, y);
+            if let Some((color, _)) = face(turn, hv, open, pose, grain).or_else(|| body(u, v, grain)) {
+                c.px[(y * w + x) as usize] = color;
+            }
+        }
+    }
+    c
+}
+
+/// A locomotiva dele, `k` vezes maior, com o trilho em (x, y).
+pub(super) fn loco(c: &mut Canvas, (x, y): (f32, f32), dir: f32, k: f32, age: u64, s: i32, tint: impl Fn(u32) -> u32) {
+    let (long, high) = ((18.0 * k) as i32, (22.0 * k) as i32);
+    for dy in 0..high {
+        for dx in -long..=long {
+            let color = engine((dx as f32 + 0.5) / k * dir, (dy as f32 + 0.5) / k, age);
+            if color != 0 {
+                let (x, y) = (x as i32 + dx, y as i32 - dy - 1);
+                c.fill(x * s, y * s, (x + 1) * s, (y + 1) * s, tint(color));
+            }
+        }
+    }
+}
+
 /// Dentro da elipse com o meio em (x, y)?
 pub(super) fn oval(u: f32, v: f32, x: f32, y: f32, rx: f32, ry: f32) -> bool {
     let (a, b) = ((u - x) / rx, (v - y) / ry);

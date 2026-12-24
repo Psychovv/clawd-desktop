@@ -2,6 +2,7 @@
 //! armas embaixo e o minimapa. Recolhida, vira uma tirinha com de quem é a vez. Só desenho e onde
 //! cada clique cai: a regra do jogo fica em `war`.
 
+mod boss;
 pub mod ending;
 mod ghost;
 mod idol;
@@ -15,6 +16,7 @@ use crate::behavior::{Action, CROUCH_MS};
 use crate::canvas::Canvas;
 use crate::render::TextRaster;
 use crate::sprite::{self, Kind, Painter, Skin};
+use crate::war::boss::Act;
 use crate::war::{Boost, Crate, Fighter, Fx, Loot, Phase, Prop, Thing, Twist, War, Weapon};
 use crate::war::{BANNER_MS, BUILD_REACH, ENDLESS, FX_MS, HEAL, JET_FUEL, REST_MS, SHIELD, TALL, UNDO, UNDO_R, UNDO_REACH, WEAPONS};
 use crate::warmap::{self, Land, Map};
@@ -351,6 +353,9 @@ impl Cam {
         let me = war.acting();
         match war.phase {
             Phase::Flying => {
+                if let Some(at) = war.foe().and_then(boss::focus) {
+                    return at;
+                }
                 if let Some(s) = war.shells.iter().find(|s| s.weapon != Weapon::Boulder).or(war.shells.first()) {
                     return (s.x, s.y);
                 }
@@ -376,7 +381,7 @@ impl Cam {
                 }
             }
             Phase::Over { winner, .. } => {
-                if let Some(f) = war.fighters.iter().find(|f| f.alive && Some(f.team) == winner) {
+                if let Some(f) = war.fighters.iter().find(|f| f.alive && (Some(f.team) == winner || war.won(f.team))) {
                     return (f.x, f.y - 10.0);
                 }
             }
@@ -660,6 +665,7 @@ impl Field {
         } else if let Some(card) = info.card {
             card.draw(c, info.sides, cam, info.mouse, text);
         } else {
+            boss::bar(c, war, cam, text);
             feed(c, war, cam, text);
             banner(c, war, info, cam, text);
         }
@@ -700,6 +706,7 @@ impl Field {
         for k in &war.crates {
             crate_at(c, war, k, s);
         }
+        boss::draw(c, war, s);
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive && !f.swallowed()) {
             fighter(c, war, i, f, &info.sides[f.team], s);
             bubble(c, war, f, s);
@@ -726,10 +733,12 @@ impl Field {
             let up = if shell.weapon == Weapon::Dynamite { 18.0 } else { 14.0 };
             outlined(c, text, &left.to_string(), (5 * s).max(11), px(shell.x, s), px(shell.y - up, s), if left <= 1 { RED } else { WHITE });
         }
+        boss::flying(c, war, s);
         self.juice.draw(c, s);
         effects(c, war, info.calm, s, text);
         wade(c, war, cam);
         tide(c, war, s);
+        boss::marks(c, war, s);
         for (i, f) in war.fighters.iter().enumerate().filter(|(_, f)| f.alive) {
             tag(c, war, i, f, info.sides[f.team].color, s, text);
         }
@@ -767,6 +776,7 @@ impl Field {
             c.fill(px - 2, py - 4, px + 2, py, DARK);
             c.fill(px - 1, py - 3, px + 1, py - 1, if blink { YELLOW } else { info.sides[f.team].color });
         }
+        boss::mini(c, war, at);
         // o pedaço que está na janela
         let ((x0, y0), (x1, y1)) = (at(cam.x, cam.y.max(0.0)), at(cam.x + cam.vw as f32, cam.y + cam.vh as f32));
         for (a, b, d, e) in [(x0, y0, x1, y0 + 1), (x0, y1 - 1, x1, y1), (x0, y0, x0 + 1, y1), (x1 - 1, y0, x1, y1)] {
@@ -1158,7 +1168,7 @@ fn tide(c: &mut Canvas, war: &War, s: i32) {
 
 fn pose(war: &War, i: usize, f: &Fighter) -> (Action, u64) {
     if let Phase::Over { winner, at } = war.phase {
-        if winner == Some(f.team) {
+        if winner == Some(f.team) || war.won(f.team) {
             return (Action::Celebrate, war.now - at + i as u64 * 130);
         }
     }
@@ -2226,7 +2236,8 @@ fn feed(c: &mut Canvas, war: &War, cam: &Cam, text: &mut impl TextRaster) {
     let room = cam.mini().0 - 6 * s;
     let m = text.mask(&n.feed(war), (4 * s).max(11), room - 6 * s);
     let (w, h) = (m.w as i32 + 6 * s, m.h as i32 + 3 * s);
-    let (x, y) = (3 * s, cam.top() + 3 * s);
+    // (com chefe, embaixo da vida dele)
+    let (x, y) = (3 * s, cam.top() + if war.boss.is_some() { 23 } else { 3 } * s);
     c.fill(x, y, x + w, y + h, 0xd01b1730);
     c.blit_mask(x + 3 * s, y + (h - m.h as i32) / 2, &m, YELLOW);
 }
@@ -2306,9 +2317,11 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
     let cx = c.w as i32 / 2;
     let small = (5 * s).max(12);
     let big = 10 * s;
-    let y = cam.top() + 26 * s;
+    let y = cam.top() + if war.boss.is_some() { 36 } else { 26 } * s;
     if let Phase::Over { winner, .. } = war.phase {
         let (line, color) = match winner {
+            Some(_) if war.boss.is_some() => ("Vocês derrubaram o chefe!".to_string(), YELLOW),
+            None if war.boss.is_some() => ("O chefe venceu…".to_string(), RED),
             Some(w) => (format!("{} venceu!", info.sides[w].name), info.sides[w].color),
             None => ("Ninguém sobrou! Empate!".to_string(), WHITE),
         };
@@ -2324,12 +2337,19 @@ fn banner(c: &mut Canvas, war: &War, info: &Info, cam: &Cam, text: &mut impl Tex
         // alguém acabou de pegar o ídolo
         outlined(c, text, "O templo acordou!", big, cx, y, if war.now / 180 % 2 == 0 { RED } else { ORANGE });
         outlined(c, text, "corra da pedra!", small, cx, y + big * 3 / 2, WHITE);
+    } else if let Some((act, _)) = war.foe().and_then(|b| b.act).filter(|a| a.1 < 1500) {
+        let line = if act == Act::Fall { "Caiu!".to_string() } else { format!("{}!", act.name()) };
+        outlined(c, text, &line, big, cx, y, if war.now / 180 % 2 == 0 { RED } else { ORANGE });
     } else if matches!(war.phase, Phase::Turn { .. }) && war.now < war.turn_at + BANNER_MS {
         let f = war.acting();
         let line = if f.team == info.me { format!("Sua vez, {}!", f.name) } else { format!("Vez de {}!", f.name) };
         outlined(c, text, &line, big, cx, y, info.sides[f.team].color);
         if war.tide() {
             outlined(c, text, war.map.tide_line(), small, cx, y + big * 3 / 2, SKY);
+        } else if let Some(b) = war.foe() {
+            // no começo, onde dói; depois, o que vem aí
+            let line = if war.turn == 1 { b.kind.tip() } else { b.plan.warning() };
+            outlined(c, text, line, small, cx, y + big * 3 / 2, if war.turn == 1 { WHITE } else { ORANGE });
         } else if let Some(line) = war.warning() {
             outlined(c, text, line, small, cx, y + big * 3 / 2, ORANGE);
         } else if war.turn <= 2 {
