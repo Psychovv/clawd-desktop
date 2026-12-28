@@ -7,8 +7,8 @@ pelas janelas, briga com os Clawds dos colegas e acompanha os seus agentes de IA
 
 ## Como funciona o online
 
-É só na **rede local** (o Wi-Fi ou o cabo do escritório ou de casa). Não tem servidor nem conta, e
-nada passa pela internet.
+Foi feito para a **rede local** (o Wi-Fi ou o cabo do escritório ou de casa). O jogo não tem servidor
+nem conta.
 
 1. Cada um abre o painel → **Online** e liga o **Modo online**. Se o Windows perguntar sobre o
    firewall, clique em **Permitir** (rede privada).
@@ -18,6 +18,11 @@ nada passa pela internet.
 
 Os PCs só trocam mensagens pequenas do jogo (porta UDP 47474): nada de arquivos, tela ou controle do
 computador. Não conectou? [Testar conexão](docs/guia/online.md#n%C3%A3o-conecta-testar-conex%C3%A3o).
+
+![O Clawd é arremessado no PC 1 e chega no PC 2](docs/online.gif)
+
+É mais legal **local, um do lado do outro**: você joga o Clawd e vê a cara do colega. Mas quem está
+longe também dá para juntar [pelo Hamachi](docs/guia/online.md#de-longe-pelo-hamachi).
 
 ## Baixar e jogar
 

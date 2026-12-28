@@ -2,9 +2,10 @@
 //! mentira e grava os quadros. `tools/demo_gif.py` monta os GIFs (fundo, janelas e balões).
 //!
 //! `CLAWD_DEMO_DIR=pasta cargo test --release demo_scenes -- --ignored`
-//! (`CLAWD_DEMO_ONLY=fisica`, `batalha`, `gatinho` ou `invasao` grava só essa cena)
+//! (`CLAWD_DEMO_ONLY=fisica`, `batalha`, `gatinho` `invasao` ou `online` grava só essa cena)
 
 mod invasao;
+mod online;
 
 use std::fmt::Write as _;
 
@@ -337,6 +338,7 @@ fn demo_scenes() {
             "batalha" => battle_scene(&dir),
             "gatinho" => cat_scene(&dir),
             "invasao" => invasao::scene(&dir),
+            "online" => online::scene(&dir),
             _ => {}
         }
         return;
@@ -347,6 +349,7 @@ fn demo_scenes() {
     play_scene(&dir, "brincadeiras", &[Game::Rps, Game::Leapfrog], false, 200.0, 420.0, |p| p.game != Game::Rps || p.score.iter().any(|&s| s == 2));
     cat_scene(&dir);
     invasao::scene(&dir);
+    online::scene(&dir);
 }
 
 /// O gatinho (laranja) brincando com o Clawd (azul): pega-pega pelas telas e pedra-papel-tesoura.

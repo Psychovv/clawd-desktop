@@ -106,7 +106,24 @@ Mais coisas:
 - O seu Clawd nunca fica perdido: o PC do colega avisa a cada 2,5 s quais Clawds estão com ele. Se o
   seu sumir de lá (o colega abriu um jogo em tela cheia, fechou o app, o Wi-Fi caiu…), ele volta sozinho
   em poucos segundos. **Chamar meu Clawd de volta** também traz ele em no máximo 6 segundos.
-- Usa a porta UDP 47474. Só funciona na mesma rede local, nada passa pela internet. Desligado por padrão.
+- Usa a porta UDP 47474. Feito para a mesma rede local: o jogo não usa servidor na internet
+  (para quem está longe, veja [o Hamachi](#de-longe-pelo-hamachi)). Desligado por padrão.
+
+## De longe, pelo Hamachi
+
+O melhor é jogar **local, um do lado do outro**. Para quem está longe, o
+[Hamachi](https://vpn.net) cria uma rede local virtual, e **na teoria** o Clawd funciona por ela (ainda
+não foi testado):
+
+1. Todos instalam o Hamachi e entram na mesma rede dele.
+2. Cada um abre o Clawd e liga o **Modo online**.
+3. Se os colegas não aparecerem sozinhos, use **Conectar por IP** com o IP do Hamachi do outro
+   (`25.x.x.x`), de preferência nos dois PCs. O teste de conexão só procura nos 254 IPs mais perto, e a
+   rede do Hamachi é bem maior que isso.
+4. Se ainda não conectar, clique em **Liberar no firewall** nos dois.
+
+Por esse caminho o tráfego passa pela internet, por dentro do Hamachi. O duelo, que é em tempo real,
+pode travar se a conexão for ruim; a guerra, por turnos, deve sofrer bem menos.
 
 ## Não conecta? Testar conexão
 

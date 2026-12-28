@@ -188,6 +188,10 @@ def build(scene, out, speed=1.0, step=1):
     bin_data = (scene / "sprites.bin").read_bytes()
     frames = [json.loads(l) for l in (scene / "frames.jsonl").read_text().splitlines()]
     base = background(meta)
+    if scene.name == "online":
+        d = ImageDraw.Draw(base)
+        for i, (left, top, _, _) in enumerate(meta["monitors"]):
+            d.text((left + PAD + 10, top + PAD + 8), f"PC {i + 1}", font=font(16, bold=True), fill=(255, 255, 255))
     cache = {}
     imgs = []
     for f in frames[::step]:
@@ -214,7 +218,7 @@ def build(scene, out, speed=1.0, step=1):
 if __name__ == "__main__":
     src, dst = Path(sys.argv[1]), Path(sys.argv[2])
     dst.mkdir(parents=True, exist_ok=True)
-    plan = {"batalha": (1.5, 1), "pega-pega": (1.5, 1), "brincadeiras": (1.0, 1), "fisica": (1.0, 1), "gatinho": (1.5, 1), "invasao": (1.4, 1)}
+    plan = {"batalha": (1.5, 1), "pega-pega": (1.5, 1), "brincadeiras": (1.0, 1), "fisica": (1.0, 1), "gatinho": (1.5, 1), "invasao": (1.4, 1), "online": (1.0, 1)}
     for name, (speed, step) in plan.items():
         if (src / name / "meta.json").exists():
             build(src / name, dst / f"{name}.gif", speed, step)
