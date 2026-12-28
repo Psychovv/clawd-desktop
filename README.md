@@ -5,6 +5,20 @@ pelas janelas, briga com os Clawds dos colegas e acompanha os seus agentes de IA
 
 ![Guerra de Clawds no mapa do vulcão](docs/guerra.gif)
 
+## Como funciona o online
+
+É só na **rede local** (o Wi-Fi ou o cabo do escritório ou de casa). Não tem servidor nem conta, e
+nada passa pela internet.
+
+1. Cada um abre o painel → **Online** e liga o **Modo online**. Se o Windows perguntar sobre o
+   firewall, clique em **Permitir** (rede privada).
+2. Os Clawds se acham sozinhos em alguns segundos. Se não, use **Conectar por IP**.
+3. Aí dá para visitar (arremesse o seu Clawd para fora da tela), mandar recado, brigar, chamar para um
+   duelo ou uma guerra e assistir aos duelos dos outros.
+
+Os PCs só trocam mensagens pequenas do jogo (porta UDP 47474): nada de arquivos, tela ou controle do
+computador. Não conectou? [Testar conexão](docs/guia/online.md#n%C3%A3o-conecta-testar-conex%C3%A3o).
+
 ## Baixar e jogar
 
 1. Baixe o `clawd.exe` em **Assets**, na versão mais nova da página **Releases**, e deixe numa pasta fixa.
@@ -40,7 +54,7 @@ Criaturas sobem pelas janelas. Clique nelas para ajudar o Clawd.
 
 - **[O bichinho](docs/guia/mascote.md)**: arraste, arremesse, dê biscoito. Tem humor, coleção, conquistas,
   lembretes e também pode ser um gatinho.
-- **[Com os colegas](docs/guia/online.md)**: na mesma rede, mande o seu Clawd visitar, levar recado ou brigar.
+- **[Com os colegas](docs/guia/online.md)**: visitas, brincadeiras, recados e batalhas, explicados um a um.
 - **[Agentes de IA](docs/guia/agentes.md)**: reage ao Claude Code, Cursor e Codex, no Windows e no WSL.
   Para ligar, painel → **Sistema** → **Conectar**.
 
