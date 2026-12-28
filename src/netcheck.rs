@@ -1,6 +1,6 @@
 //! "Testar conexão": junta o que se sabe da rede (placas, firewall, ping, respostas dos colegas) e
 //! diz o que está errado, com um código (E01, E02…) e o que fazer. Aqui só tem a lógica; quem
-//! pergunta as coisas ao Windows é `win/lan_win.rs`. Os códigos estão explicados no README.
+//! pergunta as coisas ao Windows é `win/lan_win.rs`. Os códigos estão explicados em docs/guia/online.md.
 
 use std::net::{IpAddr, Ipv4Addr};
 
